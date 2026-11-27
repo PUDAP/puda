@@ -332,7 +332,7 @@ Pause **holds the queue**; resume continues it in order.
 
 On `estop` the edge MUST, in this order:
 
-1. Set the **estop latch** before anything else, so no queued command can start.
+1. Set the **estop latch** before anything else, so no queued command can start. The edge MUST check the latch, and whether the running command was marked stopped (step 3, §9.8), immediately before it hands a queued command to the driver, with nothing that can yield in between (no I/O, no `await`). A check made earlier, for example before putting `busy`, misses an estop that arrives in the meantime. A command stopped this way never reaches the driver; it is answered as in step 3, with `data: null`.
 2. Issue the hardware stop without waiting behind the running queued command or any other immediate command (§8.3). The reference uses a dedicated thread pool that nothing else uses.
 3. Mark the running queued command stopped. It is answered `COMMAND_CANCELLED` and its message terminated **when its driver call returns**; the edge MUST NOT start another queued command before then, so a hardware call is never overlapped. The stop in step 2 is what makes it return.
 4. Clear the run, put state `estopped`, and publish `evt.log` at level `CRITICAL`.
@@ -641,6 +641,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-5 | §8.1: the reference dropped unknown `header`, `command` and top-level fields instead of echoing them. | Unreleased |
 | E-6 | §2, §8.6: receivers accept unknown response codes. The reference Python client rejected the whole response, so its wait timed out, and the schema allowed only the 1.0 codes. | Unreleased |
 | E-7 | §14: a malformed update request is answered when correlatable. The reference dropped it, so the CLI waited for its timeout. | Unreleased |
+| E-8 | §9.6 step 1: the latch is checked immediately before the driver call. The reference checked it before putting `busy`, so an estop or `complete --abort` handled during that put did not stop the command from starting. | Unreleased |
 
 ---
 
