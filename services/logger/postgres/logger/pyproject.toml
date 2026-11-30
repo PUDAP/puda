@@ -5,7 +5,7 @@ description = "Logger service that listens to NATS command/response streams and 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "puda==0.1.0rc1",
+    "puda==0.1.0rc2",
     "nats-py>=2.17.0",
     "python-dotenv>=1.2.1",
     "psycopg[binary]>=3.2",
