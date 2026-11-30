@@ -236,6 +236,27 @@ func TestQueueCommandResponseError(t *testing.T) {
 	}
 }
 
+func TestEdgeCommandResultKeepsCodeAndData(t *testing.T) {
+	message := "Tip not attached"
+	code := "EXECUTION_ERROR"
+	failed := &puda.NATSMessage{Response: &puda.CommandResponse{Status: puda.StatusError, Message: &message, Code: &code}}
+	got := edgeCommandResult("first", failed, immediateCommandResponseError(failed))
+	if got.Status != "error" || got.Error != message || got.Code != code {
+		t.Fatalf("error result = %+v, want status error, message and code %s", got, code)
+	}
+
+	ok := &puda.NATSMessage{Response: &puda.CommandResponse{Status: puda.StatusSuccess, Data: map[string]interface{}{"A2": "MEA_cell_MTP"}}}
+	got = edgeCommandResult("first", ok, nil)
+	if got.Status != "ok" || got.Code != "" || got.Data["A2"] != "MEA_cell_MTP" {
+		t.Fatalf("success result = %+v, want status ok with the command's data", got)
+	}
+
+	got = edgeCommandResult("first", nil, errors.New("no responders"))
+	if got.Status != "error" || got.Code != "" || got.Data != nil {
+		t.Fatalf("transport error result = %+v", got)
+	}
+}
+
 func TestCatalogCommandSafetyUsesMatchingConfirmCommand(t *testing.T) {
 	doc := "Move."
 	catalog := nats.MachineCommands{

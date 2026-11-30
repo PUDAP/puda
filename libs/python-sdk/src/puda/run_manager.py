@@ -4,7 +4,7 @@ Provides thread-safe run state tracking and validation for machine commands.
 """
 import asyncio
 import logging
-from collections import deque
+from collections import OrderedDict
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -28,8 +28,9 @@ class RunManager:
         self.machine_id = machine_id
         self._active_run_id: Optional[str] = None
         self._lock = asyncio.Lock()
-        # Recently ended runs, so a repeated COMPLETE is idempotent.
-        self._ended: deque[str] = deque(maxlen=64)
+        # Recently ended runs and why they ended, so a repeated COMPLETE is
+        # idempotent and a late queued command is told why its run is gone.
+        self._ended: OrderedDict[str, str] = OrderedDict()
     
     async def start_run(self, run_id: str) -> bool:
         """
@@ -53,12 +54,19 @@ class RunManager:
             logger.info("Started run %s on machine %s", run_id, self.machine_id)
             return True
     
-    async def complete_run(self, run_id: str) -> bool:
+    def _remember_ended(self, run_id: str, reason: str) -> None:
+        self._ended[run_id] = reason
+        self._ended.move_to_end(run_id)
+        while len(self._ended) > 64:
+            self._ended.popitem(last=False)
+
+    async def complete_run(self, run_id: str, reason: str = "completed") -> bool:
         """
         Clear run_id if it matches. Returns True if successful.
         
         Args:
             run_id: Run ID to complete
+            reason: Why the run ended, quoted to later commands of the run
             
         Returns:
             True if run was completed successfully, False if run_id doesn't match active run
@@ -72,11 +80,11 @@ class RunManager:
                 return False
             
             self._active_run_id = None
-            self._ended.append(run_id)
-            logger.info("Completed run %s on machine %s", run_id, self.machine_id)
+            self._remember_ended(run_id, reason)
+            logger.info("Completed run %s on machine %s (%s)", run_id, self.machine_id, reason)
             return True
     
-    async def clear_run(self) -> Optional[str]:
+    async def clear_run(self, reason: str = "cleared by reset") -> Optional[str]:
         """
         Clear the active run_id regardless of value. Used by RESET command.
         
@@ -87,7 +95,7 @@ class RunManager:
             cleared = self._active_run_id
             self._active_run_id = None
             if cleared is not None:
-                self._ended.append(cleared)
+                self._remember_ended(cleared, reason)
                 logger.info("Cleared run %s on machine %s", cleared, self.machine_id)
             return cleared
     
@@ -123,6 +131,10 @@ class RunManager:
     def was_ended(self, run_id: str) -> bool:
         """Return True if *run_id* was active recently and has ended."""
         return run_id in self._ended
+
+    def ended_reason(self, run_id: str) -> Optional[str]:
+        """Why *run_id* ended, if it was active recently and has ended."""
+        return self._ended.get(run_id)
 
     def get_active_run_id(self) -> Optional[str]:
         """

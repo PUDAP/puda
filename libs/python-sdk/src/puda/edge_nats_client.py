@@ -23,7 +23,7 @@ from nats.aio.msg import Msg
 from nats.js.api import ConsumerConfig, StreamConfig
 from nats.js.client import JetStreamContext
 from nats.errors import TimeoutError as NATSTimeoutError
-from nats.js.errors import NotFoundError
+from nats.js.errors import KeyNotFoundError, NotFoundError
 from nats.js.kv import KeyValue
 
 from . import e2e
@@ -651,6 +651,11 @@ class EdgeNatsClient:
             message = {"timestamp": self._format_timestamp(), **data}
             if self.state_handler is not None:
                 message.update(self.state_handler())
+            # SDK-owned (§10): the queued command that has started, if any.
+            message.pop("running", None)
+            marker = self.commands.running_marker()
+            if marker is not None:
+                message["running"] = marker
             if isinstance(message.get("state"), MachineState):
                 message["state"] = message["state"].value
             await self.kv_state.put(
@@ -661,6 +666,31 @@ class EdgeNatsClient:
             self._last_state_data = dict(data)
         except Exception as e:
             logger.error("Error updating status in KV store: %s", e)
+
+    async def read_previous_state(self) -> Optional[Dict[str, Any]]:
+        """The state the previous edge process left in MACHINE_STATE.
+
+        ``{}`` when there is none; None when it cannot be read or opened (then
+        the edge cannot tell which redelivered command may have run).
+        """
+        if not self.kv_state:
+            return None
+        try:
+            entry = await self.kv_state.get(self.machine_id)
+        except KeyNotFoundError:
+            return {}
+        except Exception as e:
+            logger.warning("Cannot read previous state: %s", e)
+            return None
+        if entry is None or not entry.value:
+            return {}
+        try:
+            plain = self.encryption.open_payload(e2e.kv_aad(self.kv_bucket_state, self.machine_id), entry.value)
+            state = json.loads(plain)
+        except Exception as e:
+            logger.warning("Cannot open previous state: %s", e)
+            return None
+        return state if isinstance(state, dict) else None
 
     async def republish_state(self) -> None:
         """Write the last state again after the lab key changes."""

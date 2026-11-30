@@ -79,7 +79,11 @@ new UUIDv4 run ID is generated.
 Pass command parameters as a JSON object, either as the optional argument or
 with --params. Use --kwargs for protocol kwargs when required.
 Commands with safety.confirm=true prompt unless --yes/-y is set.
-Results are a JSON object by default; use --human for a text summary.
+Results are a JSON object by default; use --human for a text summary. Each
+result carries the edge's response "code" on errors (for example
+RUN_ID_MISMATCH: the run is not active, the message says why; COMMAND_CANCELLED:
+the command was stopped or skipped and did not complete) and the command's
+return value in "data".
 
 Examples:
   puda machine run first move_electrode '{"deck_slot":"A2","well_name":"A1"}'
@@ -246,11 +250,7 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	if err == nil {
 		err = queueCommandResponseError(response)
 	}
-	result := machineCommandResult{MachineID: machineID, Status: "ok"}
-	if err != nil {
-		result.Status = "error"
-		result.Error = err.Error()
-	}
+	result := edgeCommandResult(machineID, response, err)
 	if writeErr := writeMachineCommandResults(w, commandName, runID, "completed", []machineCommandResult{result}, machineHuman); writeErr != nil {
 		return writeErr
 	}
@@ -486,6 +486,13 @@ func (result machineCommandResult) withResponse(response *puda.NATSMessage) mach
 	}
 	result.Data = response.Response.Data
 	return result
+}
+
+// edgeCommandResult is the result of a command the edge answered: the error text
+// plus the edge's response code and data, so agents can branch on the code
+// (RUN_ID_MISMATCH, COMMAND_CANCELLED, ...) and read a command's return value.
+func edgeCommandResult(machineID string, response *puda.NATSMessage, err error) machineCommandResult {
+	return machineCommandResultFromError(machineID, err).withResponse(response)
 }
 
 func machineCommandResultFromError(machineID string, err error) machineCommandResult {

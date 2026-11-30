@@ -54,13 +54,13 @@ The `<token>` value in `INFLUXDB_TOKEN` (or `INFLUXDB3_AUTH_TOKEN` for native In
 **Example:** if your JSON file contains:
 
 ```json
-"token": "apiv3_x9K8mL2pQ5rT7vW1zY3aB5cD7eF9gH0i"
+"token": "apiv3_YOUR_GENERATED_SECRET_TOKEN_HERE"
 ```
 
 then set:
 
 ```bash
-INFLUXDB_TOKEN=apiv3_x9K8mL2pQ5rT7vW1zY3aB5cD7eF9gH0i
+INFLUXDB_TOKEN=apiv3_YOUR_GENERATED_SECRET_TOKEN_HERE
 ```
 
 Copy `server/.env.example` → `server/.env` (and `logger/.env.example` → `logger/.env`) and replace `<token>` with that same string. The server healthcheck and the Telegraf logger both use `INFLUXDB_TOKEN`.

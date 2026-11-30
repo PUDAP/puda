@@ -30,6 +30,31 @@
         "string",
         "null"
       ]
+    },
+    "running": {
+      "type": "object",
+      "description": "SDK-owned (\u00a710): the queued command that has started, for the next process of the same edge (\u00a79.2 rows 0b, 0c). Clients MUST NOT require it.",
+      "required": [
+        "run_id",
+        "step_number",
+        "name",
+        "stream_seq"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "step_number": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "stream_seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   },
   "additionalProperties": true
