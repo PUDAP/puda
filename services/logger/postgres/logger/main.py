@@ -131,10 +131,12 @@ class LoggerService(StreamSubscriber):
         self._key_task: Optional[asyncio.Task] = None
 
     async def connect_db(self):
-        """Connect to PostgreSQL database."""
+        """Connect to PostgreSQL and apply idempotent schema migrations."""
         try:
             self.db_client.connect()
             logger.info("Connected to PostgreSQL database")
+            # Additive, idempotent migrations before any insert (e.g. command_log.command_id)
+            self.db_client.ensure_schema()
         except Exception as e:
             logger.error("Failed to connect to PostgreSQL: %s", e)
             raise
