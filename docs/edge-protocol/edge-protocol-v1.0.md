@@ -162,6 +162,7 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 ```
 
 - `header.protocol_version` is required (§2).
+- `header.command_id` is optional and set by the client on queued commands: a UUID, new for each command and kept across publish retries. The edge echoes it like any header field, and clients match the response by it (§8.4; [command](v1.0/examples/command-queue-command-id.json), [response](v1.0/examples/response-queue-command-id.json), captured from SDK 0.1.0rc2+). The reference clients also send it as the JetStream `Nats-Msg-Id`, so a retried publish is not queued twice.
 - `command.kwargs` is optional; the CLI omits it. Before dispatch the edge MUST merge `kwargs` over `params`, with `kwargs` winning on conflict ([transcript 03, `kwargs_merge`](v1.0/transcripts/03-errors.md)).
 - `header.run_id` may be a UUID string, `null`, or the empty string. The CLI sends `""` for `pause`, `resume` and `reset` (observed in every capture of those commands).
 - `command.params` of an immediate verb carries its options. The only one defined is `complete`'s `abort` (§9.3).
@@ -219,7 +220,7 @@ The response is the received message with these changes:
 
 Rules:
 
-- `header.run_id`, `header.machine_id` and `command.step_number` MUST be byte-identical to the request. The CLI correlates responses on the tuple `(run_id, step_number, machine_id)`, and an empty-string `run_id` is a distinct key.
+- `header.run_id`, `header.machine_id`, `command.step_number` and `header.command_id` (when present) MUST be byte-identical to the request. Clients SHOULD set `header.command_id` on queued commands and match a response by it: the tuple `(run_id, step_number, machine_id)` is not unique when one run has several commands with the same step waiting at once. A response without `command_id` comes from an edge that does not echo it; clients then fall back to that tuple plus `command.name`. An empty-string `run_id` is a distinct key.
 - On error, `status` is `"error"`, and `code` (§8.6) and `message` are set.
 - `data` is a JSON object or `null`. A handler result that is not an object MUST be wrapped as `{"result": <value>}`. A handler returning `false` is a **success** with `{"result": false}` ([example](v1.0/examples/response-queue-bool-false.json)).
 - Python adds `"kwargs": {}` to the echoed `command` when it was absent. Edges MAY do the same.
@@ -270,7 +271,7 @@ A later `1.x` minor may add codes (upper case, digits and `_`). A receiver MUST 
 
 ### 9.2 Queued command decision table
 
-The edge MUST evaluate these checks in the order of the table: 0a, 1, 0c, 0b, 2, 3, … A malformed message (row 1) never ran, so it is rejected before rows 0c and 0b. Row 0b comes before the estop latch (row 2), so a command that may already have run is reported as outcome unknown rather than as refused. The edge MUST remember the results of at least its last queued command by stream sequence; the reference keeps 64. Rows 0a and 0b make every queued command run at most once even though results are stored before the ack (§8.4): a redelivery that already has a result is answered again, and one without is never run: it is skipped when the previous process's `running` marker (§10) shows it never started (row 0c), and reported as outcome unknown when it may have started (row 0b). After a restart, every command queued before it is skipped, never run: rows 0c and 5. Clients take the first response per `(run_id, step_number, machine_id)`.
+The edge MUST evaluate these checks in the order of the table: 0a, 1, 0c, 0b, 2, 3, … A malformed message (row 1) never ran, so it is rejected before rows 0c and 0b. Row 0b comes before the estop latch (row 2), so a command that may already have run is reported as outcome unknown rather than as refused. The edge MUST remember the results of at least its last queued command by stream sequence; the reference keeps 64. Rows 0a and 0b make every queued command run at most once even though results are stored before the ack (§8.4): a redelivery that already has a result is answered again, and one without is never run: it is skipped when the previous process's `running` marker (§10) shows it never started (row 0c), and reported as outcome unknown when it may have started (row 0b). After a restart, every command queued before it is skipped, never run: rows 0c and 5. Clients match responses by `header.command_id` (§8.4).
 
 | # | Condition | Ack | Response | Run | State |
 |---|---|---|---|---|---|
@@ -648,6 +649,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-8 | §9.6 step 1: the latch is checked immediately before the driver call. The reference checked it before putting `busy`, so an estop or `complete --abort` handled during that put did not stop the command from starting. | Unreleased |
 | E-9 | §9.2 rows 5 and 6: the message says why the command's run is not active (it ended and why, it was never started, or another run is active) and that the command was not run. The reference answered "Send START command to start a run before sending commands" even when the run had just ended because a command failed. Codes are unchanged. | Unreleased |
 | E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | Unreleased |
+| E-11 | §8.1, §8.4: queued commands carry an optional client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique: the reference CLI's `machine run` always sent step 1, so two commands of one run waiting at once took each other's result. Edges that echo header fields (E-5) need no change; the field MUST NOT be required. | Unreleased |
 
 ---
 

@@ -1,0 +1,30 @@
+{
+  "header": {
+    "protocol_version": "1.0",
+    "message_type": "response",
+    "user_id": "00000000-0000-4000-8000-000000000001",
+    "username": "puda",
+    "machine_id": "proto-test",
+    "run_id": "22222222-2222-4333-8444-555555555555",
+    "timestamp": "2026-11-30T10:21:47.190449838Z",
+    "command_id": "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11"
+  },
+  "command": {
+    "name": "echo",
+    "params": {
+      "message": "hi"
+    },
+    "kwargs": {},
+    "step_number": 1,
+    "machine_id": "proto-test"
+  },
+  "response": {
+    "status": "success",
+    "completed_at": "2026-11-30T10:21:47.190373955Z",
+    "code": null,
+    "message": null,
+    "data": {
+      "message": "hi"
+    }
+  }
+}
