@@ -25,7 +25,8 @@ not ping first: estop is sent to every machine in parallel. On each edge it:
   - latches the machine in state "estopped": queued commands, start and resume
     are rejected until "puda machine reset <machine_id>" succeeds.
 
-A result is "ok" only when the driver estop returned successfully. Errors mean
+A result is "ok" only when the driver estop returned successfully; an error
+result carries the edge's "code" (below). Errors mean
 the hardware stop may not have happened; check the machine physically:
   - ESTOP_NOT_SUPPORTED: the driver has no estop command; the queue is halted
     but no hardware stop was sent.
@@ -81,7 +82,7 @@ func runEstopForMachines(w io.Writer, machineIDs []string, send immediateCommand
 			if err == nil {
 				err = immediateCommandResponseError(response)
 			}
-			results[i] = machineCommandResultFromError(machineID, err)
+			results[i] = edgeCommandResult(machineID, response, err)
 		}(i, machineID)
 	}
 	wg.Wait()

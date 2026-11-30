@@ -1,5 +1,11 @@
 # PUDA CLI changelog
 
+## Unreleased
+
+### Fixed
+
+- `puda machine run` and `puda machine estop` results include the edge's response `code` (for example `RUN_ID_MISMATCH`, `COMMAND_CANCELLED`, `ESTOP_NOT_SUPPORTED`), and `machine run` includes the command's return value in `data`. Before, both showed only the error text, and a successful `machine run` dropped the returned data.
+
 ## 0.2.0-rc2 — 2026-11-30 (prerelease)
 
 Pairs with Python SDK 0.1.0rc2 (Edge Protocol 1.0 errata E-3 to E-8 and `StreamSubscriber` fixes; see the SDK changelog).
