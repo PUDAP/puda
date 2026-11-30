@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import signal
+import uuid
 from typing import Dict, Any, Optional
 import nats
 from nats.js.client import JetStreamContext
@@ -75,52 +76,60 @@ class ResponseHandler:
             raise
     
     async def _handle_message(self, msg: Msg):
-        """Handle incoming response messages."""
+        """Handle incoming response messages.
+
+        A response is matched by the ``header.command_id`` this client set on
+        the command and the edge echoed (§8.4). Edges that do not echo it (SDK
+        older than 0.1.0rc2) are matched by run, step and command name.
+        """
         try:
             message = NATSMessage.model_validate_json(self.encryption.open_payload(msg.subject, msg.data))
             command = message.command.name
             run_id = message.header.run_id
             step_number = message.command.step_number
-            
-            # Check if we have required fields for matching
-            if run_id is None or step_number is None:
-                logger.error(
-                    "Response missing required fields: command=%s, step_number=%s, run_id=%s - putting back in queue",
-                    command, step_number, run_id
-                )
-                await msg.nak()
-                return
-            
-            # Look up pending response
-            key = f"{run_id}:{step_number}"
-            if key in self._pending_responses:
-                
+            command_id = (message.header.model_extra or {}).get("command_id")
+
+            key = None
+            if command_id:
+                if command_id in self._pending_responses:
+                    key = command_id
+            else:
+                if run_id is None or step_number is None:
+                    logger.error(
+                        "Response missing required fields: command=%s, step_number=%s, run_id=%s - putting back in queue",
+                        command, step_number, run_id
+                    )
+                    await msg.nak()
+                    return
+                for candidate, pending in self._pending_responses.items():
+                    if (
+                        pending['response'] is None
+                        and pending['run_id'] == run_id
+                        and pending['step_number'] == step_number
+                        and pending['name'] == command
+                    ):
+                        key = candidate
+                        break
+
+            if key is not None:
                 logger.info(
                     "Response received: command=%s, step_number=%s, run_id=%s, status=%s",
                     command, step_number, run_id, message.response.status
                 )
                 if message.response.status == CommandResponseStatus.ERROR:
-                    logger.error("Error Code: %s, Message: %s", message.response.code.name, message.response.message)
-                
-                # Get the pending response
+                    logger.error("Error Code: %s, Message: %s", message.response.code, message.response.message)
                 pending = self._pending_responses[key]
-                # Store the NATSMessage directly
-                pending['response'] = message
-                # Signal that response was received
                 # Don't delete here - let get_response() delete it after retrieval
+                pending['response'] = message
                 pending['event'].set()
-                
-                # Acknowledge the message since we matched it
-                await msg.ack()
             else:
-                # No matching pending command - acknowledge to remove from queue
-                # This response is likely from a previous run or different session
+                # Another client's command, or a stale response.
                 logger.debug(
                     "Unmatched response (acknowledging): command=%s, step_number=%s, run_id=%s",
                     command, step_number, run_id
                 )
-                await msg.ack()
-            
+            await msg.ack()
+
         except (json.JSONDecodeError, KeyError, AttributeError) as e:
             logger.error("Error processing response message: %s", e)
             try:
@@ -133,52 +142,28 @@ class ResponseHandler:
                 await msg.ack()
             except Exception:
                 pass
-    
-    def register_pending(self, run_id: str, step_number: int) -> asyncio.Event:
-        """
-        Register a pending response and return event.
-        
-        Args:
-            run_id: Run ID for the command
-            step_number: Step number for the command
-        
-        Returns:
-            Event that will be set when the response is received
-        """
-        key = f"{run_id}:{str(step_number)}"
+
+    def register_pending(self, command_id: str, run_id: str, step_number: int, name: str) -> asyncio.Event:
+        """Register the queued command *command_id* as waiting; return its event."""
         event = asyncio.Event()
-        # Store None initially, will be updated with the response
-        self._pending_responses[key] = {
+        self._pending_responses[command_id] = {
             'event': event,
-            'response': None
+            'response': None,
+            'run_id': run_id,
+            'step_number': step_number,
+            'name': name,
         }
         return event
-    
-    def get_response(self, run_id: str, step_number: int) -> Optional[NATSMessage]:
-        """
-        Get the response for a pending command.
-        
-        Args:
-            run_id: Run ID for the command
-            step_number: Step number for the command
-        
-        Returns:
-            The NATSMessage if available, None otherwise
-        """
-        key = f"{run_id}:{str(step_number)}"
-        if key in self._pending_responses:
-            response = self._pending_responses[key].get('response')
-            # Delete after retrieval to clean up
-            del self._pending_responses[key]
-            return response
-        return None
-    
-    def remove_pending(self, run_id: str, step_number: int):
+
+    def get_response(self, command_id: str) -> Optional[NATSMessage]:
+        """Return (and forget) the response received for *command_id*, if any."""
+        pending = self._pending_responses.pop(command_id, None)
+        return pending.get('response') if pending is not None else None
+
+    def remove_pending(self, command_id: str):
         """Remove a pending response registration."""
-        key = f"{run_id}:{str(step_number)}"
-        if key in self._pending_responses:
-            del self._pending_responses[key]
-    
+        self._pending_responses.pop(command_id, None)
+
     def cancel_all_pending(self):
         """Cancel all pending responses by setting their events. This wakes up any waiting tasks immediately."""
         for pending in self._pending_responses.values():
@@ -365,17 +350,21 @@ class CommandService:
         
         # Get or create response handler for this machine
         response_handler = await self._get_response_handler(request.machine_id)
-        # Register pending response
-        response_event = response_handler.register_pending(run_id, request.step_number)
-        
+        # Echoed by the edge, so the response is matched to this command only (§8.4).
+        command_id = str(uuid.uuid4())
+        response_event = response_handler.register_pending(command_id, run_id, request.step_number, request.name)
+
         # Build payload
         payload = self._build_command_payload(request, request.machine_id, run_id, user_id, username)
+        payload.header = payload.header.model_copy(update={"command_id": command_id})
 
         try:
             # Publish to JetStream
             await self.js.publish(
                 subject,
                 self.encryption.seal(subject, payload.model_dump_json().encode()),
+                # A retried publish the broker already stored is dropped as a duplicate.
+                headers={"Nats-Msg-Id": command_id},
             )
             
             logger.info("Command published (step_number: %s), waiting for response...", request.step_number)
@@ -385,18 +374,18 @@ class CommandService:
                 await asyncio.wait_for(response_event.wait(), timeout=timeout)
             except asyncio.TimeoutError:
                 logger.error("Timeout waiting for response after %s seconds", timeout)
-                response_handler.remove_pending(run_id, request.step_number)
+                response_handler.remove_pending(command_id)
                 return None
             
             # Give a small delay to ensure any pending messages are processed
             await asyncio.sleep(0.1)
             
             # Get the response
-            return response_handler.get_response(run_id, request.step_number)
+            return response_handler.get_response(command_id)
 
         except Exception as e:
             logger.error("Error sending queue command: %s", e)
-            response_handler.remove_pending(run_id, request.step_number)
+            response_handler.remove_pending(command_id)
             return None
     
     async def start_run(

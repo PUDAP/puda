@@ -77,3 +77,28 @@ func TestEnsureRunReportsDatabaseErrors(t *testing.T) {
 		t.Fatal("expected an error from the closed database")
 	}
 }
+
+func TestNextStepNumberFollowsTheRunsLoggedSteps(t *testing.T) {
+	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	if next, err := store.NextStepNumber("run-a"); err != nil || next != 1 {
+		t.Fatalf("new run: next=%d err=%v, want 1", next, err)
+	}
+	for _, row := range []struct {
+		run  string
+		step int
+	}{{"run-a", 1}, {"run-a", 4}, {"run-b", 9}} {
+		if _, err := store.db.Exec(`INSERT INTO run (run_id, created_at) VALUES (?, CURRENT_TIMESTAMP) ON CONFLICT(run_id) DO NOTHING`, row.run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`INSERT INTO command_log (run_id, step_number, command_name, payload, machine_id, command_type, created_at) VALUES (?, ?, 'x', '{}', 'm', 'queue', CURRENT_TIMESTAMP)`, row.run, row.step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if next, err := store.NextStepNumber("run-a"); err != nil || next != 5 {
+		t.Fatalf("run-a: next=%d err=%v, want 5", next, err)
+	}
+}

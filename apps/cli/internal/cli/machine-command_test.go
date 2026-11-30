@@ -179,22 +179,17 @@ func TestMachineRunCommand(t *testing.T) {
 	if machineRunCmd.Flags().Lookup("kwargs") == nil {
 		t.Fatal("expected --kwargs flag")
 	}
-	step := machineRunCmd.Flags().Lookup("step")
-	if step == nil || step.DefValue != "1" {
-		t.Fatalf("--step flag = %+v, want default 1", step)
+	if machineRunCmd.Flags().Lookup("step") != nil {
+		t.Fatal("--step is gone: steps are picked automatically and replies matched by command_id")
 	}
-	if !strings.Contains(machineRunCmd.Long, "give each its own step number") {
-		t.Fatal("run help must explain when to set --step")
+	if !strings.Contains(machineRunCmd.Long, "picked automatically") {
+		t.Fatal("run help must say how the step number is chosen")
 	}
 }
 
-func TestMachineRunRejectsStepBelowOne(t *testing.T) {
-	previous := machineRunStep
-	machineRunStep = 0
-	defer func() { machineRunStep = previous }()
-	err := machineRunCmd.RunE(machineRunCmd, []string{"first", "home"})
-	if err == nil || !strings.Contains(err.Error(), "--step must be 1 or greater") {
-		t.Fatalf("err = %v, want --step validation error before any NATS work", err)
+func TestNextMachineRunStepWithoutProjectIsOne(t *testing.T) {
+	if got := nextMachineRunStep(nil, "run"); got != 1 {
+		t.Fatalf("nextMachineRunStep(nil) = %d, want 1", got)
 	}
 }
 

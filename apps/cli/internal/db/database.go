@@ -243,6 +243,20 @@ func (s *Store) EnsureRun(runID string) error {
 	return nil
 }
 
+// NextStepNumber returns one more than the highest step number logged for the
+// run (1 for a new run). Concurrent callers can get the same number; replies
+// are matched by command_id, so that only affects how history reads.
+func (s *Store) NextStepNumber(runID string) (int, error) {
+	var next int
+	err := s.db.QueryRow(`
+		SELECT COALESCE(MAX(step_number), 0) + 1 FROM command_log WHERE run_id = ?
+	`, runID).Scan(&next)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read step numbers: %w", err)
+	}
+	return next, nil
+}
+
 // InsertSample inserts a new sample into the sample table.
 func (s *Store) InsertSample(runID string, dataPayload interface{}) (string, error) {
 	sampleID := uuid.New().String()

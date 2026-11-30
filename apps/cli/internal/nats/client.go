@@ -12,6 +12,7 @@ import (
 
 	"github.com/PUDAP/puda/apps/cli/internal/db"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 )
 
@@ -166,6 +167,8 @@ func isQueueFull(err error) bool {
 func SendQueueCommandWithContext(ctx context.Context, interlock *sync.Mutex, js nats.JetStreamContext, dispatcher *ResponseDispatcher, request puda.CommandRequest, runID, userID, username string, store *db.Store) (*puda.NATSMessage, error) {
 	subject := fmt.Sprintf("puda.%s.cmd.queue", request.MachineID)
 	payload := BuildCommandPayload(request, request.MachineID, runID, userID, username)
+	// Echoed by the edge, so the response is matched to this command only (§8.4).
+	payload.Header.CommandID = uuid.New().String()
 
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
@@ -176,15 +179,16 @@ func SendQueueCommandWithContext(ctx context.Context, interlock *sync.Mutex, js 
 		return nil, err
 	}
 
-	responseCh := dispatcher.Register(runID, request.StepNumber, request.MachineID)
-	defer dispatcher.Unregister(runID, request.StepNumber, request.MachineID)
+	responseCh := dispatcher.Register(payload.Header.CommandID, runID, request.StepNumber, request.MachineID, request.Name)
+	defer dispatcher.Unregister(payload.Header.CommandID)
 
 	// Publish command with ack wait long enough for busy streams (default is 5s), retry up to 3 times
 	const publishAckWait = 10 * time.Second
 	const maxPublishRetries = 3
 	for attempt := 1; attempt <= maxPublishRetries; attempt++ {
 		err = publishQueueCommandWithCancellation(ctx, interlock, func() error {
-			_, publishErr := js.Publish(subject, payloadJSON, nats.AckWait(publishAckWait))
+			// MsgId: a retried publish the broker already stored is dropped as a duplicate.
+			_, publishErr := js.Publish(subject, payloadJSON, nats.AckWait(publishAckWait), nats.MsgId(payload.Header.CommandID))
 			return publishErr
 		})
 		if err == nil {

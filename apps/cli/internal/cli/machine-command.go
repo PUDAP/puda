@@ -25,7 +25,6 @@ var machineCompleteAbort bool
 var machineRunID string
 var machineRunParams string
 var machineRunKwargs string
-var machineRunStep int
 
 var machinePauseCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	name:   "pause",
@@ -77,11 +76,10 @@ var machineRunCmd = &cobra.Command{
 Use --run-id to associate the command with an existing run; if it is omitted, a
 new UUIDv4 run ID is generated.
 
-Use --step to set the command's step number (default 1). The CLI matches the
-edge's reply by run ID, step number and machine, so when several commands of
-one run can be waiting at the same time (for example a manual UI queuing a
-command while another runs), give each its own step number; otherwise one
-command can receive another's result.
+The step number is picked automatically: one more than the highest step logged
+for the run in this project (1 for a new run, or without a project). Replies
+are matched to each command by its command_id, so commands of one run can be
+queued at the same time from different processes.
 
 Pass command parameters as a JSON object, either as the optional argument or
 with --params. Use --kwargs for protocol kwargs when required.
@@ -95,8 +93,7 @@ return value in "data".
 Examples:
   puda machine run first move_electrode '{"deck_slot":"A2","well_name":"A1"}'
   puda machine run biologic CV --params '{"voltage_min":-0.1,"voltage_max":0.1,"cycles":1}' --kwargs '{"channels":[0]}'
-  puda machine run first home --yes
-  puda machine run first get_deck --run-id manual --step 7`,
+  puda machine run first home --yes`,
 	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paramsJSON := machineRunParams
@@ -116,12 +113,8 @@ Examples:
 			return err
 		}
 
-		if machineRunStep < 1 {
-			return fmt.Errorf("--step must be 1 or greater, got %d", machineRunStep)
-		}
-
 		runID := resolveRunID(machineRunID)
-		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, runID, machineRunStep)
+		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, runID)
 	},
 }
 
@@ -132,7 +125,6 @@ func init() {
 	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Optional run ID (default: random UUIDv4)")
 	machineRunCmd.Flags().StringVar(&machineRunParams, "params", "", "Command parameters as a JSON object")
 	machineRunCmd.Flags().StringVar(&machineRunKwargs, "kwargs", "", "Command keyword arguments as a JSON object")
-	machineRunCmd.Flags().IntVar(&machineRunStep, "step", 1, "Step number; use a distinct one per command when commands of one run overlap")
 	machineCmd.AddCommand(machinePauseCmd)
 	machineCmd.AddCommand(machineResumeCmd)
 	machineCmd.AddCommand(machineResetCmd)
@@ -209,7 +201,7 @@ func parseMachineRunObject(field, value string) (map[string]interface{}, error) 
 	return object, nil
 }
 
-func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, params, kwargs map[string]interface{}, runID string, stepNumber int) error {
+func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, params, kwargs map[string]interface{}, runID string) error {
 	w := cmd.OutOrStdout()
 	globalConfig, err := puda.LoadGlobalConfig()
 	if err != nil {
@@ -224,11 +216,18 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	}
 	defer nc.Close()
 
+	store, err := db.Connect()
+	if err != nil {
+		store = nil
+	} else {
+		defer store.Disconnect()
+	}
+
 	request := puda.CommandRequest{
 		Name:       commandName,
 		Params:     params,
 		Kwargs:     kwargs,
-		StepNumber: stepNumber,
+		StepNumber: nextMachineRunStep(store, runID),
 		MachineID:  machineID,
 	}
 	if catalog, err := pudanats.GetMachineCommands(nc, machineID); err == nil {
@@ -237,12 +236,7 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	if err := confirmMachineCommand(cmd, request); err != nil {
 		return err
 	}
-
-	store, err := db.Connect()
-	if err != nil {
-		store = nil
-	} else {
-		defer store.Disconnect()
+	if store != nil {
 		if err := store.EnsureRun(runID); err != nil {
 			return fmt.Errorf("failed to create run for command: %w", err)
 		}
@@ -271,6 +265,19 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		return fmt.Errorf("%s command failed: %w", commandName, err)
 	}
 	return nil
+}
+
+// nextMachineRunStep is the step number for the next machine run command of
+// runID: one past the run's highest logged step, or 1 without a project.
+func nextMachineRunStep(store *db.Store, runID string) int {
+	if store == nil {
+		return 1
+	}
+	next, err := store.NextStepNumber(runID)
+	if err != nil || next < 1 {
+		return 1
+	}
+	return next
 }
 
 func newImmediateMachineCommand(config immediateMachineCommandConfig) *cobra.Command {
