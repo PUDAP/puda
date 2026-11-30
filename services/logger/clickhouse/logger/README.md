@@ -7,7 +7,7 @@ unchanged rollback path; native ingestion is not enabled by this Compose file.
 
 Requires **PUDA Edge Protocol 1.0** (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+); see
 [Upgrading to 0.2.x](../README.md#upgrading-to-02x) for breaking changes.
-Python 3.11+ and `puda==0.1.0rc1`, matching the existing InfluxDB logger's E2EE
+Python 3.11+ and `puda==0.1.0rc2`, matching the existing InfluxDB logger's E2EE
 wire implementation. No Telegraf or ClickHouse client SDK is required. The
 standard-library HTTP transport sends `JSONEachRow` batches synchronously with
 `async_insert=0` and `wait_end_of_query=1`; it checks both HTTP status and an empty
