@@ -33,6 +33,7 @@ If `puda machine start` or `puda machine complete` is missing / unknown, check `
 
 - `puda machine run` queues exactly one command and does not send START or COMPLETE; invoke it only after manual Start succeeds.
 - Always pass `--run-id manual` so actions belong to the open manual session.
+- Give every action in the session its own `--step` (an increasing counter). The CLI matches replies by run ID, step and machine, so two actions with the same step that are waiting at once can receive each other's result.
 - Serialize parameters as a JSON object with `--params`; use `--kwargs '<json-object>'` only when a command requires keyword arguments. Commands with `safety.confirm=true` prompt unless `--yes` is set; obtain operator confirmation in the UI before passing `--yes`.
 - Use a subprocess call with an argument list (no shell), `cwd=<PUDA project root>`, captured output, and a per-command timeout.
 - Record the invoked CLI command, exit code, stdout, and stderr in the operator-facing command log. Surface failures without changing session state.

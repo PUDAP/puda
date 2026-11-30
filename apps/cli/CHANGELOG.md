@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `puda machine run --step <n>` sets the command's step number (default 1). The CLI matches replies by run ID, step number and machine, so commands of one run that wait at the same time need distinct steps; with the fixed step 1, a command could receive another's result (a failed `aspirate_from` was reported ok).
+
 ### Fixed
 
 - `puda machine run` and `puda machine estop` results include the edge's response `code` (for example `RUN_ID_MISMATCH`, `COMMAND_CANCELLED`, `ESTOP_NOT_SUPPORTED`), and `machine run` includes the command's return value in `data`. Before, both showed only the error text, and a successful `machine run` dropped the returned data.
