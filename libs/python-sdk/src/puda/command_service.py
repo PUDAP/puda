@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import signal
-from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 import nats
 from nats.js.client import JetStreamContext
@@ -26,6 +25,7 @@ from .constants import (
     IMMEDIATE_COMMAND_TIMEOUT,
 )
 from .models import (
+    _get_current_timestamp,
     CommandRequest,
     CommandResponseStatus,
     NATSMessage,
@@ -824,7 +824,7 @@ class CommandService:
         header = MessageHeader(
             message_type=MessageType.COMMAND,
             protocol_version=PROTOCOL_VERSION,
-            timestamp=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+            timestamp=_get_current_timestamp(),
             user_id=user_id,
             username=username,
             machine_id=machine_id,
