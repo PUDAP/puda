@@ -23,7 +23,7 @@ flowchart TD
     
     ValidateRunId -->|No| CheckActiveRun{Active run_id<br/>is None?}
     CheckActiveRun -->|Yes| AckNoActive[msg.ack]
-    AckNoActive --> ResponseNoActive[Publish Response:<br/>RUN_ID_MISMATCH<br/>'Send START command first']
+    AckNoActive --> ResponseNoActive[Publish Response:<br/>RUN_ID_MISMATCH<br/>why the run is not active,<br/>or COMMAND_CANCELLED 'Skipped'<br/>after a restart]
     ResponseNoActive --> End3([End])
     
     CheckActiveRun -->|No| ValidateMatch{run_id matches<br/>active run_id?}

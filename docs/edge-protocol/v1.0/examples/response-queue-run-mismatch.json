@@ -21,7 +21,7 @@
     "status": "error",
     "completed_at": "2026-11-23T13:26:01Z",
     "code": "RUN_ID_MISMATCH",
-    "message": "Run ID mismatch: expected active run, got 99999999-2222-4333-8444-555555555555",
+    "message": "Run ID mismatch: run 22222222-2222-4333-8444-555555555555 is active, got 99999999-2222-4333-8444-555555555555. This command was not run",
     "data": null
   }
 }

@@ -271,6 +271,14 @@ class EdgeRunner:
     async def run(self) -> None:
         """Subscribe to commands and run the main loop."""
         self.nats_client.set_keyring_listener(self._republish_after_keyring)
+        # Before consuming commands or overwriting it: which queued command, if
+        # any, the previous edge process had started (§9.2 rows 0b, 0c, 5).
+        # Unreadable keeps row 0b cautious.
+        read_previous = getattr(self.nats_client, "read_previous_state", None)
+        commands = getattr(self.nats_client, "commands", None)
+        previous = await read_previous() if read_previous is not None else None
+        if previous is not None and commands is not None:
+            commands.set_previous_state(previous)
         await self._setup_subscriptions()
         # publish commands to KV store (only need to do this once on startup)
         await self._publish_commands()
@@ -287,7 +295,8 @@ class EdgeRunner:
         logger.info("Shutting down edge runner...")
         await self._stop_tlm_streams()
         try:
-            await self._publish_state(MachineState.OFFLINE)
+            # The active run, so after a restart its queued commands are skipped.
+            await self._publish_state(MachineState.OFFLINE, self._active_run_id())
         except Exception as e:
             logger.warning("Failed to publish offline state: %s", e)
         await self._driver_shutdown()

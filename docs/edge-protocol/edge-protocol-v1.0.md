@@ -125,7 +125,7 @@ The reference calls `STREAM.INFO` on the three command and response streams and 
 
 On every successful connect, and after every reconnect, an edge MUST:
 
-1. If E2E is configured, read `E2E_KEYRING/current` and adopt it (§13.5) **before** consuming commands.
+1. If E2E is configured, read `E2E_KEYRING/current` and adopt it (§13.5) **before** consuming commands. On process start, also read its own `MACHINE_STATE/<id>` before consuming commands or putting state: the `run_id` and `running` marker the previous process left there decide §9.2 rows 0b, 0c and 5. If the value cannot be read or opened, row 0c does not apply.
 2. Subscribe to `puda.<id>.cmd.ping` and `puda.cmd.ping`.
 3. Subscribe to `puda.<id>.cmd.immediate` (§8.3) and bind the queue consumer (§8.2).
 4. Subscribe to `puda.<id>.update` if it supports updates.
@@ -266,28 +266,31 @@ A later `1.x` minor may add codes (upper case, digits and `_`). A receiver MUST 
 
 - An edge holds at most one active `run_id`. It lives in memory only; after an edge restart there is no active run.
 - Queued commands MUST carry the active `run_id`. `start` sets it, and `complete`, `reset` and `estop` clear it.
-- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. The edge clears the run and terminates the message, and clients must send a new `start` to continue ([transcript 03, `run2_unknown` → `run2_fail`](v1.0/transcripts/03-errors.md)). Rejections before anything runs (rows 1–6) leave the run unchanged.
+- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. A later queued command of that run is answered with why the run ended (row 5). The edge clears the run and terminates the message, and clients must send a new `start` to continue ([transcript 03, `run2_unknown` → `run2_fail`](v1.0/transcripts/03-errors.md)). Rejections before anything runs (rows 1–6) leave the run unchanged.
 
 ### 9.2 Queued command decision table
 
-The edge MUST evaluate these checks in the order of the table: 0a, 1, 0b, 2, 3, … A malformed message (row 1) never ran, so it is rejected before row 0b. Row 0b comes before the estop latch (row 2), so a command that may already have run is reported as outcome unknown rather than as refused. The edge MUST remember the results of at least its last queued command by stream sequence; the reference keeps 64. Rows 0a and 0b make every queued command run at most once even though results are stored before the ack (§8.4): a redelivery that already has a result is answered again, and one without (the edge restarted mid-command, so the hardware may have acted) is reported, not run. Clients take the first response per `(run_id, step_number, machine_id)`.
+The edge MUST evaluate these checks in the order of the table: 0a, 1, 0c, 0b, 2, 3, … A malformed message (row 1) never ran, so it is rejected before rows 0c and 0b. Row 0b comes before the estop latch (row 2), so a command that may already have run is reported as outcome unknown rather than as refused. The edge MUST remember the results of at least its last queued command by stream sequence; the reference keeps 64. Rows 0a and 0b make every queued command run at most once even though results are stored before the ack (§8.4): a redelivery that already has a result is answered again, and one without is never run: it is skipped when the previous process's `running` marker (§10) shows it never started (row 0c), and reported as outcome unknown when it may have started (row 0b). After a restart, every command queued before it is skipped, never run: rows 0c and 5. Clients take the first response per `(run_id, step_number, machine_id)`.
 
 | # | Condition | Ack | Response | Run | State |
 |---|---|---|---|---|---|
 | 0a | Redelivered, and this edge has the result of that stream sequence | as before | the same result again (same `Nats-Msg-Id`) | — | — |
 | 1 | Payload unreadable or not a valid envelope | `+TERM` | `EXECUTION_ERROR` if correlatable (§8.4), else none | — | — |
-| 0b | Redelivered (delivery count > 1: the `<delivered>` token of the reply subject `$JS.ACK.<stream>.<consumer>.<delivered>.…`) with no result on record and not NAKed by this edge on pause | `+TERM` | `EXECUTION_ERROR` "Redelivered without a result: the edge restarted while handling this command. Outcome unknown; it was not run again" | cleared | — |
+| 0c | Redelivered (delivery count > 1: the `<delivered>` token of the reply subject `$JS.ACK.<stream>.<consumer>.<delivered>.…`) with no result on record, not NAKed by this edge on pause, the previous state was read (§7) and its `running.stream_seq` is not this message's stream sequence | `+TERM` | `COMMAND_CANCELLED` "Skipped: delivered before the edge restarted, or in a lost delivery, and never started; it was not run" | — | — |
+| 0b | As 0c, but `running.stream_seq` is this message, or the previous state could not be read | `+TERM` | `EXECUTION_ERROR` "Redelivered without a result: the edge restarted while handling this command. Outcome unknown; it was not run again" | cleared | — |
 | 2 | Estop latch set | `+TERM` | `MACHINE_ESTOPPED` "Machine emergency stopped; send reset before queuing commands" | — | — |
 | 3 | Paused | `-NAK`, confirmed (§9.4) | none; redelivered after resume | — | — |
 | 4 | `run_id` is `null` | `+ACK` | `EXECUTION_ERROR` "Command requires run_id" | — | — |
-| 5 | No active run | `+ACK` | `RUN_ID_MISMATCH` "Send START command to start a run before sending commands" | — | — |
-| 6 | `run_id` ≠ active run | `+ACK` | `RUN_ID_MISMATCH` "Run ID mismatch: expected active run, got <run_id>" | — | — |
+| 5 | `run_id` is not the active run | `+ACK` | the first that applies: `COMMAND_CANCELLED` "Skipped: run <run_id> was active when the edge restarted; this command was not run. Send start to begin a new run" (the previous state's `run_id` or `running.run_id`, §7); `RUN_ID_MISMATCH` "Run <run_id> ended: <reason>. This command was not run; send start to begin a new run" (a run this edge ended; reasons below); `RUN_ID_MISMATCH` "No active run: run <run_id> was never started on this edge, or the edge restarted since. This command was not run; send start first" (no run is active) | — | — |
+| 6 | Another run is active, and neither of row 5's first two messages applies | `+ACK` | `RUN_ID_MISMATCH` "Run ID mismatch: run <active> is active, got <run_id>. This command was not run" | — | — |
 | 7 | Command is a lifecycle hook (§11.2) | `+TERM` | `EXECUTION_ERROR` naming the CLI action (§8.5) | cleared | — |
 | 8 | Name not dispatchable | `+TERM` | `UNKNOWN_COMMAND` | cleared | `busy` → `error` |
 | 9 | Handler raises | `+TERM` | `EXECUTION_ERROR` | cleared | `busy` → `error` |
 | 10 | Stopped by `estop` or `complete` with `abort`, answered when the driver call returns | `+TERM` | `COMMAND_CANCELLED` "Stopped by estop" / "Stopped by complete --abort" (`data` is the handler's result) | cleared | `estopped`, or `idle` + `null` after abort |
 | 10b | Edge shut down gracefully while the command ran | `+ACK` | `COMMAND_CANCELLED` "Command cancelled", best effort (§8.4) | cleared | `offline` |
 | 11 | Success | `+ACK` | `success`, `data` | kept | `busy` → `idle` |
+
+Row 5 reasons, from the reference: `completed`, `aborted by complete --abort`, `cleared by reset`, `cleared by estop`, `step <n> (<name>) failed with <code>`, `step <n> (<name>) was redelivered with its outcome unknown`, `the edge shut down during step <n> (<name>)`. The texts are informative; clients branch on the code.
 
 Row 3 only applies to a message delivered at the instant the edge paused; otherwise a paused edge does not pull (§9.4). When the message is redelivered, rows 2 and 3 apply again, so after an estop it is terminated with `MACHINE_ESTOPPED`.
 
@@ -384,7 +387,8 @@ The value is published to KV `MACHINE_STATE`, key `<id>` ([schema](v1.0/schemas/
 ```
 
 - `state` is one of `idle`, `busy`, `paused`, `error`, `estopped`, `offline`.
-- Machine-specific fields MAY be merged at the top level, as `homed` is above. They MUST NOT reuse `timestamp`, `state` or `run_id`.
+- Machine-specific fields MAY be merged at the top level, as `homed` is above. They MUST NOT reuse `timestamp`, `state`, `run_id` or `running`.
+- `running` is `{"run_id", "step_number", "name", "stream_seq"}` of the queued command that has started, put with every state from just before its driver call until its result is stored, and absent otherwise. It stays in the `offline` state when a graceful shutdown could not store that command's result. `offline` carries the active `run_id`. Both exist for the next process of the same edge (§7, §9.2 rows 0b, 0c, 5); clients MUST NOT require them.
 - The edge MUST put state at each of these points:
   - startup: `idle`;
   - queued command start: `busy` + run;
@@ -395,7 +399,7 @@ The value is published to KV `MACHINE_STATE`, key `<id>` ([schema](v1.0/schemas/
   - `resume`: `idle` + active run, or `busy` + run while a command is running;
   - `reset`: `idle` or `error`;
   - `estop`: `estopped`;
-  - graceful shutdown: `offline`.
+  - graceful shutdown: `offline` + active run.
 - The value is overwritten (history 1). Clients read it with `DIRECT.GET`.
 - After an E2E key switch the edge MUST re-put its last state, sealed with the new key.
 - `offline` is only published on graceful shutdown. A crashed edge leaves its last state behind, so clients MUST treat ping as the liveness signal, not state.
@@ -642,6 +646,8 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-6 | §2, §8.6: receivers accept unknown response codes. The reference Python client rejected the whole response, so its wait timed out, and the schema allowed only the 1.0 codes. | Unreleased |
 | E-7 | §14: a malformed update request is answered when correlatable. The reference dropped it, so the CLI waited for its timeout. | Unreleased |
 | E-8 | §9.6 step 1: the latch is checked immediately before the driver call. The reference checked it before putting `busy`, so an estop or `complete --abort` handled during that put did not stop the command from starting. | Unreleased |
+| E-9 | §9.2 rows 5 and 6: the message says why the command's run is not active (it ended and why, it was never started, or another run is active) and that the command was not run. The reference answered "Send START command to start a run before sending commands" even when the run had just ended because a command failed. Codes are unchanged. | Unreleased |
+| E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | Unreleased |
 
 ---
 

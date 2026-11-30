@@ -11,6 +11,13 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Fixed
+
+Edge Protocol 1.0 errata (spec §19); the protocol version stays `1.0`:
+
+- A queued command whose run is not active is told why, and that it was not run: the run ended (completed, aborted, cleared by reset or estop, or a step failed, naming the step and code), it was never started on this edge, or another run is active. Before, a command sent after a failed step got "Send START command to start a run before sending commands", which hid the failure (E-9).
+- After an edge restart, commands queued before it are skipped with `COMMAND_CANCELLED` "Skipped: …; it was not run". The edge reads its previous `MACHINE_STATE` at start: the new `running` marker names the one queued command that may have started, and only that command is still reported as outcome unknown. Before, every redelivered command was outcome unknown, including commands NAKed on pause that never ran, and commands of the interrupted run got "Send START …". `offline` state now carries the active `run_id` (E-10).
+
 ## [0.1.0rc2] - 2026-11-30
 
 ### Changed
