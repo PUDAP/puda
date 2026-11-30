@@ -23,24 +23,76 @@ type responseKey struct {
 	machineID  string
 }
 
+// waiter is one queued command waiting for its response.
+type waiter struct {
+	commandID string
+	key       responseKey
+	name      string
+	ch        chan *puda.NATSMessage
+}
+
 // ResponseDispatcher manages a single long-lived JetStream subscription on the
-// queue response stream and routes incoming responses to the correct caller
-// via a correlation map keyed on (runID, stepNumber, machineID). Immediate
-// commands do not use it: their replies arrive on a request inbox.
+// queue response stream and routes each response to the command that caused
+// it. A response is matched by the header.command_id the CLI set on the
+// command and the edge echoed (§8.4). Edges that do not echo it (SDK older
+// than 0.1.0rc2) are matched by (runID, stepNumber, machineID) and the command
+// name, oldest waiter first. Immediate commands do not use it: their replies
+// arrive on a request inbox.
 type ResponseDispatcher struct {
 	js       nats.JetStreamContext
 	userID   string
 	mu       sync.Mutex
-	pending  map[responseKey]chan *puda.NATSMessage
+	byID     map[string]*waiter
+	byKey    map[responseKey][]*waiter
 	queueSub *nats.Subscription
 }
 
 func NewResponseDispatcher(js nats.JetStreamContext, userID string) *ResponseDispatcher {
 	return &ResponseDispatcher{
-		js:      js,
-		userID:  userID,
-		pending: make(map[responseKey]chan *puda.NATSMessage),
+		js:     js,
+		userID: userID,
+		byID:   make(map[string]*waiter),
+		byKey:  make(map[responseKey][]*waiter),
 	}
+}
+
+// route delivers a decoded response to its waiter, if any. It returns false
+// when no waiting command matches (another client's, or a stale response).
+func (d *ResponseDispatcher) route(response *puda.NATSMessage) bool {
+	d.mu.Lock()
+	var target *waiter
+	if id := response.Header.CommandID; id != "" {
+		target = d.byID[id]
+	} else {
+		var runID, name string
+		var stepNumber int
+		if response.Header.RunID != nil {
+			runID = *response.Header.RunID
+		}
+		if response.Command != nil {
+			stepNumber = response.Command.StepNumber
+			name = response.Command.Name
+		}
+		key := responseKey{runID: runID, stepNumber: stepNumber, machineID: response.Header.MachineID}
+		for _, w := range d.byKey[key] {
+			if w.name == name {
+				target = w
+				break
+			}
+		}
+	}
+	if target != nil {
+		d.removeLocked(target)
+	}
+	d.mu.Unlock()
+	if target == nil {
+		return false
+	}
+	select {
+	case target.ch <- response:
+	default:
+	}
+	return true
 }
 
 // Start creates an ephemeral push subscription on the queue response stream.
@@ -59,28 +111,7 @@ func (d *ResponseDispatcher) Start() error {
 			msg.Ack()
 			return
 		}
-
-		var runID string
-		if response.Header.RunID != nil {
-			runID = *response.Header.RunID
-		}
-		var stepNumber int
-		if response.Command != nil {
-			stepNumber = response.Command.StepNumber
-		}
-
-		key := responseKey{runID: runID, stepNumber: stepNumber, machineID: response.Header.MachineID}
-
-		d.mu.Lock()
-		ch, ok := d.pending[key]
-		d.mu.Unlock()
-
-		if ok {
-			select {
-			case ch <- &response:
-			default:
-			}
-		}
+		d.route(&response)
 		msg.Ack()
 	}
 
@@ -105,20 +136,43 @@ func (d *ResponseDispatcher) Close() {
 	}
 }
 
-// Register returns a buffered channel that will receive the response matching
-// the given (runID, stepNumber, machineID) tuple. Caller must defer Unregister.
-func (d *ResponseDispatcher) Register(runID string, stepNumber int, machineID string) <-chan *puda.NATSMessage {
-	ch := make(chan *puda.NATSMessage, 1)
-	key := responseKey{runID: runID, stepNumber: stepNumber, machineID: machineID}
+// Register returns a buffered channel that receives the response to the queued
+// command with this commandID (see route for edges that do not echo it).
+// Caller must defer Unregister.
+func (d *ResponseDispatcher) Register(commandID, runID string, stepNumber int, machineID, name string) <-chan *puda.NATSMessage {
+	w := &waiter{
+		commandID: commandID,
+		key:       responseKey{runID: runID, stepNumber: stepNumber, machineID: machineID},
+		name:      name,
+		ch:        make(chan *puda.NATSMessage, 1),
+	}
 	d.mu.Lock()
-	d.pending[key] = ch
+	d.byID[commandID] = w
+	d.byKey[w.key] = append(d.byKey[w.key], w)
 	d.mu.Unlock()
-	return ch
+	return w.ch
 }
 
-func (d *ResponseDispatcher) Unregister(runID string, stepNumber int, machineID string) {
-	key := responseKey{runID: runID, stepNumber: stepNumber, machineID: machineID}
+func (d *ResponseDispatcher) Unregister(commandID string) {
 	d.mu.Lock()
-	delete(d.pending, key)
+	if w, ok := d.byID[commandID]; ok {
+		d.removeLocked(w)
+	}
 	d.mu.Unlock()
+}
+
+func (d *ResponseDispatcher) removeLocked(w *waiter) {
+	delete(d.byID, w.commandID)
+	list := d.byKey[w.key]
+	for i, other := range list {
+		if other == w {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(d.byKey, w.key)
+	} else {
+		d.byKey[w.key] = list
+	}
 }

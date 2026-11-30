@@ -73,6 +73,9 @@ type MessageHeader struct {
 	MachineID       string      `json:"machine_id"`
 	RunID           *string     `json:"run_id,omitempty"`
 	Timestamp       string      `json:"timestamp"`
+	// CommandID is set by the client on queued commands and echoed by the
+	// edge (§8.1), so a reply is matched to exactly the command that caused it.
+	CommandID string `json:"command_id,omitempty"`
 }
 
 // NATSMessage represents a complete NATS message
