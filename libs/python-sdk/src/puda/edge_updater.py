@@ -26,7 +26,6 @@ import asyncio
 import logging
 import os
 import sys
-from datetime import datetime, timezone
 from typing import Awaitable, Callable, Literal, Optional
 
 from nats.aio.msg import Msg
@@ -35,6 +34,7 @@ from pydantic import ValidationError
 from .command_processor import CommandProcessor
 from .edge_nats_client import EdgeNatsClient
 from .models import (
+    _get_current_timestamp,
     CommandResponse,
     CommandResponseCode,
     CommandResponseStatus,
@@ -189,7 +189,7 @@ class EdgeUpdater:
             response_header = original.header.model_copy(
                 update={
                     'message_type': MessageType.RESPONSE,
-                    'timestamp': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                    'timestamp': _get_current_timestamp(),
                 }
             )
             response_message = original.model_copy(

@@ -6,9 +6,12 @@ import (
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 )
 
-// GetCurrentTimestamp returns the current timestamp in UTC format
+// GetCurrentTimestamp returns the current UTC time as ISO 8601 with nanoseconds
+// (YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ). Whole seconds made two commands sent in
+// the same second identical in time, so loggers keyed on (tags, timestamp)
+// overwrote one with the other (Edge Protocol §4.3).
 func GetCurrentTimestamp() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
 // BuildCommandPayload builds a NATS message payload from a command request

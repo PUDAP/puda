@@ -2,9 +2,9 @@
 Models for Puda Comms.
 """
 
+import time
 from enum import Enum
 from typing import Optional, Dict, Any
-from datetime import datetime, timezone
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .constants import PROTOCOL_VERSION
@@ -70,8 +70,14 @@ class MachineState(str, Enum):
 
 
 def _get_current_timestamp() -> str:
-    """Get current timestamp in ISO 8601 UTC format."""
-    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    """Current UTC time, ISO 8601 with nanoseconds: YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ.
+
+    Whole seconds made two messages from one second identical in time, so
+    loggers keyed on (tags, timestamp) overwrote one with the other (§4.3).
+    """
+    seconds, nanos = divmod(time.time_ns(), 1_000_000_000)
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(seconds)) + f'.{nanos:09d}Z'
+
 
 
 class CommandRequest(BaseModel):

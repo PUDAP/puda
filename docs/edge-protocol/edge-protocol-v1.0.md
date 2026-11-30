@@ -65,7 +65,7 @@ The broker allows 64 MB payloads. An edge MUST accept command messages of at lea
 
 ### 4.3 Time
 
-Every timestamp in this protocol is UTC ISO 8601. The reference format is `YYYY-MM-DDTHH:MM:SSZ` at second precision; receivers MUST also accept fractional seconds.
+Every timestamp in this protocol is UTC ISO 8601, `YYYY-MM-DDTHH:MM:SS[.f]Z`; receivers MUST accept whole and fractional seconds (up to 9 digits). The reference SDK and CLI emit nanoseconds (`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`), so messages from the same second still differ in time; loggers that key rows on a timestamp need this. Earlier references, and the examples and transcripts here, use whole seconds.
 
 An edge MUST have a synchronised wall clock (for example SNTP on an ESP32) before it publishes state or responses. Until then it MAY publish only heartbeats.
 

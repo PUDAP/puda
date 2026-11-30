@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Command headers carry nanosecond timestamps (`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`) instead of whole seconds, so loggers keyed on the timestamp no longer merge two commands sent in the same second.
+
 ### Added
 
 - `puda machine run --step <n>` sets the command's step number (default 1). The CLI matches replies by run ID, step number and machine, so commands of one run that wait at the same time need distinct steps; with the fixed step 1, a command could receive another's result (a failed `aspirate_from` was reported ok).
