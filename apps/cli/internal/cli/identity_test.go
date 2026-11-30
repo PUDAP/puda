@@ -248,7 +248,7 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 		"run": func() error {
 			cmd := &cobra.Command{Use: "run"}
 			cmd.SetOut(io.Discard)
-			return runSingleMachineCommand(cmd, "m1", "noop", nil, nil, "")
+			return runSingleMachineCommand(cmd, "m1", "noop", nil, nil, "", 1)
 		},
 		"immediate": func() error {
 			_, err := sendImmediateCommandToMachines([]string{"m1"}, "Start", "", nil)

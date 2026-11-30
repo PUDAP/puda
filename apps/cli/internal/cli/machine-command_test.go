@@ -179,6 +179,23 @@ func TestMachineRunCommand(t *testing.T) {
 	if machineRunCmd.Flags().Lookup("kwargs") == nil {
 		t.Fatal("expected --kwargs flag")
 	}
+	step := machineRunCmd.Flags().Lookup("step")
+	if step == nil || step.DefValue != "1" {
+		t.Fatalf("--step flag = %+v, want default 1", step)
+	}
+	if !strings.Contains(machineRunCmd.Long, "give each its own step number") {
+		t.Fatal("run help must explain when to set --step")
+	}
+}
+
+func TestMachineRunRejectsStepBelowOne(t *testing.T) {
+	previous := machineRunStep
+	machineRunStep = 0
+	defer func() { machineRunStep = previous }()
+	err := machineRunCmd.RunE(machineRunCmd, []string{"first", "home"})
+	if err == nil || !strings.Contains(err.Error(), "--step must be 1 or greater") {
+		t.Fatalf("err = %v, want --step validation error before any NATS work", err)
+	}
 }
 
 func TestImmediateCommandResponseError(t *testing.T) {

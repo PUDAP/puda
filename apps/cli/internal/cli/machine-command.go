@@ -25,6 +25,7 @@ var machineCompleteAbort bool
 var machineRunID string
 var machineRunParams string
 var machineRunKwargs string
+var machineRunStep int
 
 var machinePauseCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	name:   "pause",
@@ -76,6 +77,12 @@ var machineRunCmd = &cobra.Command{
 Use --run-id to associate the command with an existing run; if it is omitted, a
 new UUIDv4 run ID is generated.
 
+Use --step to set the command's step number (default 1). The CLI matches the
+edge's reply by run ID, step number and machine, so when several commands of
+one run can be waiting at the same time (for example a manual UI queuing a
+command while another runs), give each its own step number; otherwise one
+command can receive another's result.
+
 Pass command parameters as a JSON object, either as the optional argument or
 with --params. Use --kwargs for protocol kwargs when required.
 Commands with safety.confirm=true prompt unless --yes/-y is set.
@@ -88,7 +95,8 @@ return value in "data".
 Examples:
   puda machine run first move_electrode '{"deck_slot":"A2","well_name":"A1"}'
   puda machine run biologic CV --params '{"voltage_min":-0.1,"voltage_max":0.1,"cycles":1}' --kwargs '{"channels":[0]}'
-  puda machine run first home --yes`,
+  puda machine run first home --yes
+  puda machine run first get_deck --run-id manual --step 7`,
 	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paramsJSON := machineRunParams
@@ -108,8 +116,12 @@ Examples:
 			return err
 		}
 
+		if machineRunStep < 1 {
+			return fmt.Errorf("--step must be 1 or greater, got %d", machineRunStep)
+		}
+
 		runID := resolveRunID(machineRunID)
-		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, runID)
+		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, runID, machineRunStep)
 	},
 }
 
@@ -120,6 +132,7 @@ func init() {
 	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Optional run ID (default: random UUIDv4)")
 	machineRunCmd.Flags().StringVar(&machineRunParams, "params", "", "Command parameters as a JSON object")
 	machineRunCmd.Flags().StringVar(&machineRunKwargs, "kwargs", "", "Command keyword arguments as a JSON object")
+	machineRunCmd.Flags().IntVar(&machineRunStep, "step", 1, "Step number; use a distinct one per command when commands of one run overlap")
 	machineCmd.AddCommand(machinePauseCmd)
 	machineCmd.AddCommand(machineResumeCmd)
 	machineCmd.AddCommand(machineResetCmd)
@@ -196,7 +209,7 @@ func parseMachineRunObject(field, value string) (map[string]interface{}, error) 
 	return object, nil
 }
 
-func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, params, kwargs map[string]interface{}, runID string) error {
+func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, params, kwargs map[string]interface{}, runID string, stepNumber int) error {
 	w := cmd.OutOrStdout()
 	globalConfig, err := puda.LoadGlobalConfig()
 	if err != nil {
@@ -215,7 +228,7 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		Name:       commandName,
 		Params:     params,
 		Kwargs:     kwargs,
-		StepNumber: 1,
+		StepNumber: stepNumber,
 		MachineID:  machineID,
 	}
 	if catalog, err := pudanats.GetMachineCommands(nc, machineID); err == nil {
