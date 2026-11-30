@@ -27,6 +27,7 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | tag | `msg_type` | static (`command` or `response`) |
 | tag | `status` | `sent` for requests; `response.status` for responses |
 | tag | `protocol_version` | `header.protocol_version` (`MAJOR.MINOR`; absent only on an edge's reply to a malformed command) |
+| tag | `command_id` | `header.command_id` (when present; spec §8.1, §8.4) |
 | tag | `run_id` | `header.run_id` (when present) |
 | tag | `username` | `header.username` (when present) |
 | field | `user_id` | `header.user_id` |
@@ -38,6 +39,8 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 A `header.protocol_version` that is not `MAJOR.MINOR` makes the message invalid and it is dropped. A missing one is logged without the tag, because an edge's `EXECUTION_ERROR` reply to a malformed command echoes the command as received (spec §8.4).
 The tag records the version as sent, so a major mismatch stays visible. Immediate
 commands appear only as `response.immediate` rows (§8.3).
+
+`command_id` is the client-set UUID of a queued command, echoed unchanged by the edge in its response, so the `msg_type=command` row and its `msg_type=response` row share it: join on `command_id` to pair a command with its result. As a tag it is also part of the point identity, so two commands with the same timestamp and context are kept as separate rows. It is optional: older clients, immediate commands and an edge's reply to a malformed command may lack it, and those rows are stored without the tag (fall back to `run_id`, `machine_id`, `step_number` and `cmd_name`). A `command_id` that is not a string makes the message invalid and it is dropped.
 
 Tags identify the context used to group/filter commands, including `run_id` and `username`. A run ID is shared by the commands within a run, and a username can recur across runs. InfluxDB 3 does not have the same tag-cardinality limitation as older engines. The subscriber adds a `subject` tag internally and drops it on write (`tagexclude`).
 

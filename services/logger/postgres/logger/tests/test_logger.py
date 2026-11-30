@@ -14,7 +14,7 @@ from puda import e2e
 from puda.models import NATSMessage
 
 import main
-from db_client import DatabaseClient
+from db_client import SCHEMA_MIGRATIONS, DatabaseClient
 from main import LoggerService, NatsConfig
 
 INIT_SQL = Path(__file__).resolve().parents[2] / "server" / "init.sql"
@@ -231,6 +231,62 @@ def test_insert_command_log_maps_protocol_version_and_fields():
     assert json.loads(params["payload"])["header"]["protocol_version"] == "1.0"
     assert not any(k in params for k in ("version", "command_version", "header_version"))
     conn.commit.assert_called_once()
+
+
+COMMAND_ID = "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11"
+
+
+def mock_client():
+    client = DatabaseClient(host="localhost", database="puda", user="u", password="***")
+    cursor = MagicMock()
+    conn = MagicMock(closed=False)
+    conn.cursor.return_value.__enter__.return_value = cursor
+    client._conn = conn
+    return client, conn, cursor
+
+
+@pytest.mark.parametrize("header, expected", [({"command_id": COMMAND_ID}, COMMAND_ID), ({}, None)])
+def test_insert_command_log_stores_optional_command_id(header, expected):
+    client, conn, cursor = mock_client()
+    client.insert_command_log(message=NATSMessage.model_validate_json(response(**header)), command_type="queue")
+    sql, params = cursor.execute.call_args.args
+    assert "command_id" in sql and "%(command_id)s" in sql
+    assert params["command_id"] == expected
+    conn.commit.assert_called_once()
+
+
+async def test_response_without_command_id_is_still_stored_and_acked():
+    svc = service()
+    msg = fake_msg(response())
+    await svc.handle_message(msg, "RESPONSE_QUEUE", main.RESPONSE_QUEUE_PATTERN)
+    svc.db_client.insert_command_log.assert_called_once()
+    msg.ack.assert_awaited_once()
+
+
+def test_init_sql_has_nullable_command_id_and_index():
+    sql = INIT_SQL.read_text()
+    assert "command_id TEXT," in sql
+    assert "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)" in sql
+
+
+def test_schema_migrations_are_additive_and_idempotent():
+    assert "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT" in SCHEMA_MIGRATIONS
+    assert "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)" in SCHEMA_MIGRATIONS
+    for statement in SCHEMA_MIGRATIONS:
+        assert "IF NOT EXISTS" in statement
+        assert not any(word in statement.upper() for word in ("DROP", "DELETE", "TRUNCATE", "UPDATE "))
+    client, conn, cursor = mock_client()
+    client.ensure_schema()
+    client.ensure_schema()  # re-running is safe
+    assert [c.args[0] for c in cursor.execute.call_args_list] == list(SCHEMA_MIGRATIONS) * 2
+    assert conn.commit.call_count == 2
+
+
+async def test_connect_db_applies_migrations_before_inserts():
+    svc = service()
+    await svc.connect_db()
+    svc.db_client.connect.assert_called_once()
+    svc.db_client.ensure_schema.assert_called_once()
 
 
 def test_init_sql_has_protocol_version_and_no_legacy_version_columns():

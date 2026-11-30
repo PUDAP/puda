@@ -55,7 +55,8 @@ as a workaround.
   **not performance-tuned defaults**. A poison response blocks its durable until
   repaired. There is no automatic quarantine or destructive poison-message ACK.
 - Storage keeps exact plaintext `raw_json`, subject, SHA256 event ID, nanosecond
-  timestamp, receipt timestamp and `header.protocol_version`. Health/stream
+  timestamp, receipt timestamp, `header.protocol_version` and the optional
+  `header.command_id` (`''` when absent; non-string values throw). Health/stream
   messages must use the `{timestamp, data}` wrapper (string timestamp, object
   `data`), as in the Python logger; anything else throws.
   Metadata duplicate object fields use Python's last-member-wins behavior.

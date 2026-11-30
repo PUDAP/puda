@@ -278,6 +278,9 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
         "protocol_version": header.get("protocol_version"),
         "username": header.get("username"),
         "run_id": header.get("run_id"),
+        # Optional client-set UUID echoed by the edge (§8.1, §8.4, E-11): joins a
+        # command record to its response. Absent/empty -> no label.
+        "command_id": header.get("command_id"),
         "subject": subject,
         "user_id": header.get("user_id"),
         "step_number": command.get("step_number"),

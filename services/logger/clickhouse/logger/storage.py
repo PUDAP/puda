@@ -234,9 +234,11 @@ class ClickHouse:
             raise RuntimeError("ClickHouse insert was not confirmed")
 
     def check(self):
-        # Selecting protocol_version fails fast on a pre-1.0 command table.
+        # Fails fast on a pre-1.0 command table (no protocol_version) or one
+        # missing the additive command_id migration (server/initdb/003).
         for table, column in (
             (self.config.command_table, "protocol_version"),
+            (self.config.command_table, "command_id"),
             (self.config.telemetry_table, ""),
         ):
             if self.request(
@@ -370,6 +372,8 @@ def to_row(subject, payload):
         ("user_id", header, "user_id"),
         # Required by 1.0 edges; an echoed malformed command may lack it ("").
         ("protocol_version", header, "protocol_version"),
+        # Optional (erratum E-11): joins a queued command to its response.
+        ("command_id", header, "command_id"),
         ("cmd_name", command, "name"),
     ):
         value = source.get(source_field)

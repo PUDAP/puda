@@ -131,6 +131,39 @@ async def test_response_data_label_when_no_message():
     assert labels["response"] == '{"a":1}'
 
 
+CMD_ID = "8f9c2a4e-1b3d-4c5e-9f60-7a8b9c0d1e2f"
+
+
+async def test_command_id_label_joins_command_and_response():
+    service = make_service()
+    await service._on_command_request(core_msg("puda.first.cmd.queue", envelope(command_id=CMD_ID)))
+    command_labels = service.db.write.await_args.args[3]
+    msg = js_msg("puda.first.cmd.response.queue", envelope(response={"status": "success"}, command_id=CMD_ID))
+    await service._on_response(msg)
+    response_labels = service.db.write.await_args.args[3]
+    assert command_labels["command_id"] == response_labels["command_id"] == CMD_ID
+    msg.ack.assert_awaited_once()
+
+
+@pytest.mark.parametrize("header", [{}, {"command_id": None}, {"command_id": ""}])
+async def test_missing_command_id_still_stored_without_label(header):
+    service = make_service()
+    msg = js_msg("puda.first.cmd.response.queue", envelope(response={"status": "success"}, **header))
+    await service._on_response(msg)
+    labels = service.db.write.await_args.args[3]
+    assert labels.get("command_id") in (None, "")  # ReductClient drops None/"" labels
+    msg.ack.assert_awaited_once()
+
+
+async def test_reduct_client_omits_empty_labels():
+    from reduct_client import ReductClient
+    client = ReductClient("http://unused", "t", "b")
+    client._bucket = SimpleNamespace(write=AsyncMock())
+    await client.write("commands", b"{}", dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
+                       {"command_id": None, "run_id": "", "machine_id": "first"})
+    assert client._bucket.write.await_args.kwargs["labels"] == {"machine_id": "first"}
+
+
 @pytest.mark.parametrize("raw", [
     b"not json",
     json.dumps({"data": {"header": {}, "command": {}}}).encode(),  # legacy wrapper

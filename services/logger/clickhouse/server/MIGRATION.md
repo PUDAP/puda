@@ -16,3 +16,21 @@ legacy `puda.events` table and the history backfill converter were removed.
   (`header.version`/`command.version`) are not valid 1.0 messages; query the old
   history separately if needed.
 - Never delete volumes to upgrade; back up before switching.
+
+## Adding `command_id` (Edge Protocol 1.0 erratum E-11)
+
+`command_logs.command_id` (`String DEFAULT ''`) stores the optional
+`header.command_id` of queued commands and their responses. New volumes get it
+from `002-split-events.sql`. Existing 1.0 volumes do not rerun init scripts, so
+apply the additive, idempotent migration once before starting the new logger:
+
+```sh
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-command-id.sql
+```
+
+It only runs `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`; existing rows keep
+their data and read `command_id = ''`. The logger's `--healthcheck`/startup check
+fails until the column exists (it does not alter the schema itself; the writer
+needs only `INSERT, SELECT`). Native ingestion views created before the
+migration keep inserting `''`; recreate them from the current
+`native_sql.py` to populate `command_id`.

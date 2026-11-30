@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS command_log (
     step_number INTEGER,
     command_name TEXT,
     protocol_version TEXT NOT NULL,  -- header.protocol_version (PUDA Edge Protocol, e.g. '1.0')
+    command_id TEXT,                 -- optional header.command_id (UUID, erratum E-11); NULL when absent
     payload JSONB,
     machine_id TEXT,
     command_type TEXT CHECK (command_type IN ('queue', 'immediate')),
@@ -26,3 +27,4 @@ CREATE INDEX IF NOT EXISTS idx_command_log_machine_id ON command_log(machine_id)
 CREATE INDEX IF NOT EXISTS idx_command_log_run_id ON command_log(run_id);
 CREATE INDEX IF NOT EXISTS idx_command_log_step_number ON command_log(step_number);
 CREATE INDEX IF NOT EXISTS idx_command_log_created_at ON command_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id);

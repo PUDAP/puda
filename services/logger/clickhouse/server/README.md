@@ -44,7 +44,9 @@ GRANT INSERT, SELECT ON puda.telemetry TO puda_logger;
 ```
 
 The initialization SQL creates the Edge Protocol 1.0 schema, `puda.command_logs`
-(with `protocol_version`) and `puda.telemetry`, only on a **new** data volume.
+(with `protocol_version` and `command_id`) and `puda.telemetry`, only on a **new**
+data volume. `003-command-id.sql` is the additive `command_id` migration for
+existing volumes (a no-op on new ones); see [MIGRATION.md](MIGRATION.md).
 Changing the SQL is not a migration. To apply additive changes to an existing
 instance, review and run them with `clickhouse-client --multiquery`; never delete
 volumes to apply a schema change. `CLICKHOUSE_DB` is intentionally fixed to `puda`
@@ -89,6 +91,16 @@ ORDER BY event_time DESC LIMIT 100;
 SELECT event_time, user_id, username, protocol_version, cmd_name, status
 FROM puda.command_logs WHERE run_id = 'run-1'
 ORDER BY event_time;
+
+-- Join each queued command to its response(s) by header.command_id (E-11).
+SELECT c.command_id, c.cmd_name, c.event_time AS sent_at,
+       r.event_time AS responded_at, r.status
+FROM puda.command_logs AS c
+INNER JOIN puda.command_logs AS r
+  ON r.command_id = c.command_id AND r.machine_id = c.machine_id
+WHERE c.msg_type = 'command' AND r.msg_type = 'response' AND c.command_id != ''
+  AND c.run_id = 'run-1'
+ORDER BY sent_at;
 ```
 
 ## Official references

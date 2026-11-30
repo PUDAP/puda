@@ -10,6 +10,23 @@ from puda.models import NATSMessage
 
 logger = logging.getLogger(__name__)
 
+# Additive, idempotent schema migrations applied at logger startup (see README).
+# init.sql only runs on a fresh database; these bring existing databases up to date.
+# Never drop or rewrite tables here.
+SCHEMA_MIGRATIONS = (
+    # Edge Protocol 1.0 erratum E-11: header.command_id joins a command and its response.
+    "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT",
+    "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)",
+)
+
+
+def header_command_id(message: NATSMessage) -> Optional[str]:
+    """Return the optional header.command_id (extra field on MessageHeader), else None."""
+    extra = message.header.model_extra or {}
+    value = extra.get("command_id", getattr(message.header, "command_id", None))
+    return None if value is None else str(value)
+
+
 class DatabaseClient:
     """Client for interacting with PostgreSQL database."""
 
@@ -48,6 +65,23 @@ class DatabaseClient:
                 password=self.password,
                 row_factory=dict_row,
             )
+
+    def ensure_schema(self) -> None:
+        """Apply SCHEMA_MIGRATIONS (idempotent, additive) in one transaction."""
+        self.connect()
+        conn = self._conn
+        if conn is None:
+            raise RuntimeError("Failed to establish database connection")
+        try:
+            with conn.cursor() as cur:  # type: ignore[attr-defined]  # pylint: disable=no-member
+                for statement in SCHEMA_MIGRATIONS:
+                    cur.execute(statement)
+            conn.commit()  # type: ignore[attr-defined]  # pylint: disable=no-member
+            logger.info("Database schema is up to date")
+        except Exception:
+            conn.rollback()  # type: ignore[attr-defined]  # pylint: disable=no-member
+            logger.exception("Schema migration failed; transaction rolled back")
+            raise
 
     def close(self) -> None:
         """Close the database connection."""
@@ -127,6 +161,7 @@ class DatabaseClient:
         step_number = message.command.step_number if message.command else None
         command_name = message.command.name if message.command else None
         protocol_version = message.header.protocol_version
+        command_id = header_command_id(message)  # optional (erratum E-11); absent -> NULL
         payload = message.model_dump_json()
         
         conn = self._conn
@@ -137,8 +172,8 @@ class DatabaseClient:
             with conn.cursor() as cur:  # type: ignore[attr-defined]  # pylint: disable=no-member
                 cur.execute(
                     """
-                    INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, payload, machine_id, command_type)
-                    VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
+                    INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, command_id, payload, machine_id, command_type)
+                    VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(command_id)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
                     """,
                     {
                         'run_id': run_id,
@@ -148,6 +183,7 @@ class DatabaseClient:
                         'step_number': step_number,
                         'command_name': command_name,
                         'protocol_version': protocol_version,
+                        'command_id': command_id,
                         'payload': payload
                     }
                 )

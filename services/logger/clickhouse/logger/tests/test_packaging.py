@@ -13,10 +13,18 @@ def test_server_pins_verified_latest_stable_image():
 
 def test_protocol_1_0_schema_is_fresh_split_tables_only():
     initdb = ROOT.parent / "server/initdb"
-    assert sorted(p.name for p in initdb.glob("*.sql")) == ["002-split-events.sql"]
+    assert sorted(p.name for p in initdb.glob("*.sql")) == ["002-split-events.sql", "003-command-id.sql"]
     text = (initdb / "002-split-events.sql").read_text()
     assert "puda.command_logs" in text and "puda.telemetry" in text
     assert "data String" in text and "protocol_version LowCardinality(String)" in text
+    assert "command_id String DEFAULT ''" in text
+    # Existing volumes: additive, idempotent migration only.
+    migration = "\n".join(
+        line for line in (initdb / "003-command-id.sql").read_text().splitlines()
+        if not line.startswith("--")
+    )
+    assert "ADD COLUMN IF NOT EXISTS command_id String DEFAULT ''" in migration
+    assert "DROP" not in migration.upper() and "CREATE" not in migration.upper()
     assert "cmd_version" not in text and "puda.events" not in text
     assert "DROP" not in text.upper()
     assert not (ROOT / "backfill.py").exists()
