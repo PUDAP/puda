@@ -129,8 +129,12 @@ incompatible ClickHouse consumers fail closed rather than resetting their cursor
 
 `puda.command_logs` keeps commands and responses together, exposing
 machine/run/user/command/step/status/topic metadata, including `user_id`,
-`username` and `protocol_version` (`header.protocol_version`; empty only for an
-edge's echo of a malformed command). `puda.telemetry` exposes machine/time/msg_type/topic
+`username`, `protocol_version` (`header.protocol_version`; empty only for an
+edge's echo of a malformed command) and `command_id` (`header.command_id`,
+Edge Protocol 1.0 erratum E-11). `command_id` is optional: absent or `null`
+stores `''` and the message is still logged; a non-string value is invalid like
+other malformed header strings. Clients set it on queued commands and edges echo
+it, so `command_id` joins a command row to its response row exactly. `puda.telemetry` exposes machine/time/msg_type/topic
 and `stream` (`health` for health; the complete suffix for named streams).
 Telemetry `data` is **JSON text in a String**, not ClickHouse native JSON, and has
 no fixed CPU/memory/temperature columns. Nested objects, arrays, nulls, status,
@@ -154,7 +158,9 @@ provision retention/backups explicitly. `received_ns` records receipt time.
 `command_logs` and `telemetry`. They must differ. The retired `CLICKHOUSE_TABLE`
 is rejected, even if empty. The 1.0 schema needs a fresh database; see
 [MIGRATION.md](../server/MIGRATION.md). `--healthcheck` fails against a pre-1.0
-`command_logs` table (no `protocol_version` column).
+`command_logs` table (no `protocol_version` column) and against a table missing
+the additive `command_id` column; apply `server/initdb/003-command-id.sql` (see
+[MIGRATION.md](../server/MIGRATION.md)) before starting this logger version.
 
 A mixed batch makes two independent synchronous INSERTs, commands first. There
 is no cross-table transaction. If the second insert fails, responses are NAKed

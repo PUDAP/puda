@@ -1,6 +1,8 @@
 import json
 import pytest
 
+COMMAND_ID = "6f1c2a4e-9b7d-4c3e-8a5f-1d2e3f4a5b6c"
+
 
 def command():
     return {
@@ -10,6 +12,7 @@ def command():
             "run_id": "run-1",
             "username": "tester",
             "user_id": "user-1",
+            "command_id": COMMAND_ID,
             "timestamp": "2026-07-07T09:41:42.123456789Z",
         },
         "command": {
@@ -51,6 +54,26 @@ def test_missing_protocol_version_is_stored_empty():
     payload["header"]["protocol_version"] = 1
     with pytest.raises(ValueError):
         to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())
+
+
+@pytest.mark.parametrize(
+    "subject", ["puda.robot.cmd.queue", "puda.robot.cmd.response.queue"]
+)
+def test_command_id_joins_command_and_response(subject):
+    # Erratum E-11: optional header.command_id; absent/null -> "", non-string rejected.
+    from subscriber import to_row
+
+    payload = command()
+    assert to_row(subject, json.dumps(payload).encode())["command_id"] == COMMAND_ID
+    for absent in (True, False):
+        if absent:
+            del payload["header"]["command_id"]
+        else:
+            payload["header"]["command_id"] = None
+        assert to_row(subject, json.dumps(payload).encode())["command_id"] == ""
+    payload["header"]["command_id"] = 7
+    with pytest.raises(ValueError):
+        to_row(subject, json.dumps(payload).encode())
 
 
 @pytest.mark.parametrize(

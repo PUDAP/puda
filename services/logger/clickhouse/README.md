@@ -19,6 +19,12 @@ Breaking release, no backward compatibility:
   backfill converter are removed. Use a fresh database; see
   [server/MIGRATION.md](server/MIGRATION.md).
 - Telemetry must use the `{timestamp, data}` wrapper; flattened messages are dropped.
+- Erratum E-11: `command_logs` gains `command_id` (`String DEFAULT ''`, from the
+  optional `header.command_id` that clients set on queued commands and edges
+  echo in responses), so a command row and its response row join exactly on it.
+  Existing databases must apply the additive
+  [server/initdb/003-command-id.sql](server/initdb/003-command-id.sql) before
+  upgrading the logger (see [server/MIGRATION.md](server/MIGRATION.md)).
 - Immediate commands are recorded only from `RESPONSE_IMMEDIATE`; the logger never
   subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
 - Response streams belong to the provisioner (`setup_streams.sh`). The logger never

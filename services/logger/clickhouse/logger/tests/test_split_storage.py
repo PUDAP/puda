@@ -5,7 +5,7 @@ import pytest
 
 from storage import to_row, ClickHouse, Config
 from test_http import http_server
-from test_logger import command
+from test_logger import COMMAND_ID, command
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -15,10 +15,13 @@ def test_check_requires_both_tables(http_server):
     client = ClickHouse(Config([], f"http://127.0.0.1:{server.server_port}", "test", "fake"))
     client.check()
     queries = [parse_qs(urlsplit(path).query)["query"][0] for path, _, _ in records]
-    assert len(queries) == 2
-    assert "`command_logs`" in queries[0] and "`telemetry`" in queries[1]
-    # A pre-1.0 command table without protocol_version fails the check.
+    assert len(queries) == 3
+    assert "`command_logs`" in queries[0] and "`command_logs`" in queries[1]
+    assert "`telemetry`" in queries[2]
+    # A pre-1.0 command table without protocol_version fails the check, as does
+    # one missing the additive command_id migration.
     assert "count(protocol_version)" in queries[0]
+    assert "count(command_id)" in queries[1]
 
 
 def test_mixed_batch_routes_to_separate_tables(http_server):
@@ -39,6 +42,7 @@ def test_mixed_batch_routes_to_separate_tables(http_server):
     assert [row["msg_type"] for row in commands] == ["command", "response"]
     assert [(row["user_id"], row["username"]) for row in commands] == [("user-1", "tester")] * 2
     assert [row["protocol_version"] for row in commands] == ["1.0", "1.0"]
+    assert [row["command_id"] for row in commands] == [COMMAND_ID] * 2
     assert not any("cmd_version" in row for row in commands)
     assert not any("stream" in row or "data" in row for row in commands)
     assert len(telemetry) == 1 and json.loads(telemetry[0]["data"]) == {"status": "ready"}

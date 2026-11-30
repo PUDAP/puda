@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS puda.command_logs
     username String,
     user_id String,
     protocol_version LowCardinality(String),
+    command_id String DEFAULT '',
     status LowCardinality(String),
     raw_json String CODEC(ZSTD(3))
 )

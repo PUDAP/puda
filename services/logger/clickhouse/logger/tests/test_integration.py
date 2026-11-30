@@ -133,12 +133,27 @@ def test_protocol_1_0_schema_against_real_database(services):
     # Fresh 1.0 schema only: no legacy table, protocol_version column present.
     assert db.request("EXISTS TABLE puda.events").strip() == b"0"
     assert db.request("SELECT count(protocol_version) FROM puda.command_logs WHERE 0").strip() == b"0"
-    # DDL is repeatable.
+    assert db.request("SELECT count(command_id) FROM puda.command_logs WHERE 0").strip() == b"0"
+    # DDL and the additive command_id migration are repeatable.
     schema = (ROOT / "server/initdb/002-split-events.sql").read_text()
+    migration = (ROOT / "server/initdb/003-command-id.sql").read_text()
     for _ in range(2):
-        for sql in schema.split(";"):
+        for sql in (schema + migration).split(";"):
             if sql.strip():
                 db.request(sql)
+    # Migrate a pre-E-11 table in place: existing rows read command_id ''.
+    legacy = schema.split("CREATE TABLE IF NOT EXISTS puda.telemetry")[0]
+    legacy = legacy.replace("    command_id String DEFAULT '',\n", "").replace("puda.", "puda_legacy.")
+    db.request("CREATE DATABASE IF NOT EXISTS puda_legacy")
+    for sql in legacy.split(";")[1:]:
+        if sql.strip():
+            db.request(sql)
+    db.request("INSERT INTO puda_legacy.command_logs (event_id, event_ns, received_ns, cmd_name) VALUES ('x', 0, 0, 'old')")
+    for sql in migration.replace("puda.", "puda_legacy.").split(";"):
+        if sql.strip():
+            db.request(sql)
+    assert db.request("SELECT cmd_name, command_id FROM puda_legacy.command_logs FORMAT TSV") == b"old\t\n"
+    db.request("DROP DATABASE puda_legacy")
     # Exercise the executable query examples against the real schema.
     examples = (ROOT / "server/README.md").read_text().split("## Query examples", 1)[1].split("```sql", 1)[1].split("```", 1)[0]
     for sql in examples.split(";"):
