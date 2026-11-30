@@ -150,12 +150,12 @@ def test_response_handler_shares_service_context(tmp_path):
         with patch.object(ResponseHandler, "initialize", AsyncMock()):
             handler = await service._get_response_handler("test")
         assert handler.encryption is service.encryption
-        event = handler.register_pending("run", 1)
+        event = handler.register_pending("cid-1", "run", 1, "move")
         message = NATSMessage(
             header=MessageHeader(
                 protocol_version="1.0",
                 message_type=MessageType.RESPONSE, machine_id="test",
-                user_id="test", username="test", run_id="run",
+                user_id="test", username="test", run_id="run", command_id="cid-1",
             ),
             command=CommandRequest(name="move", machine_id="test", step_number=1),
             response={"status": "success"},
@@ -167,7 +167,7 @@ def test_response_handler_shares_service_context(tmp_path):
         )
         await handler._handle_message(msg)
         assert event.is_set()
-        assert handler.get_response("run", 1).command.name == "move"
+        assert handler.get_response("cid-1").command.name == "move"
 
     asyncio.run(exercise())
 

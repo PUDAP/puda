@@ -19,6 +19,7 @@ judge compatibility by that, not by package versions.
 
 Edge Protocol 1.0 errata (spec §19); the protocol version stays `1.0`:
 
+- `CommandService` sets a `header.command_id` (UUID) on each queued command, also as its `Nats-Msg-Id`, and matches the response by the echoed ID. It matched by run and step only, so two clients waiting on commands of one run with the same step could take each other's result. Responses from edges that do not echo the ID (before 0.1.0rc2) are matched by run, step and command name. `ResponseHandler.register_pending`, `get_response` and `remove_pending` now take the command ID (E-11).
 - A queued command whose run is not active is told why, and that it was not run: the run ended (completed, aborted, cleared by reset or estop, or a step failed, naming the step and code), it was never started on this edge, or another run is active. Before, a command sent after a failed step got "Send START command to start a run before sending commands", which hid the failure (E-9).
 - After an edge restart, commands queued before it are skipped with `COMMAND_CANCELLED` "Skipped: …; it was not run". The edge reads its previous `MACHINE_STATE` at start: the new `running` marker names the one queued command that may have started, and only that command is still reported as outcome unknown. Before, every redelivered command was outcome unknown, including commands NAKed on pause that never ran, and commands of the interrupted run got "Send START …". `offline` state now carries the active `run_id` (E-10).
 
