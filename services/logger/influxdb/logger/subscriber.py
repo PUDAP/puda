@@ -199,6 +199,13 @@ def to_line(subject: str, payload: bytes) -> str:
             if not isinstance(version, str) or not PROTOCOL_VERSION.fullmatch(version):
                 raise ValueError("header.protocol_version must be MAJOR.MINOR")
             tags["protocol_version"] = version
+        # Optional client-set ID echoed by the edge (spec 8.1, 8.4, E-11): a tag, so it
+        # joins a command to its response and keeps same-timestamp rows distinct.
+        command_id = header.get("command_id")
+        if command_id is not None:
+            if not isinstance(command_id, str):
+                raise ValueError("header.command_id must be a string")
+            tags["command_id"] = command_id
         tags.update(
             machine_id=header["machine_id"],
             cmd_name=command["name"],

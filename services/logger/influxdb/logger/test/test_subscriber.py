@@ -164,6 +164,30 @@ def test_optional_command_context_tags(command, value):
     assert "username=" not in line
 
 
+@pytest.mark.parametrize(
+    "subject", ["puda.first.cmd.queue", "puda.first.cmd.response.queue"]
+)
+def test_command_id_tag(command, subject):
+    command["header"]["command_id"] = "7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6"
+    line = to_line(subject, json.dumps(command).encode())
+    assert ",command_id=7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6," in line
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_command_id_absent_has_no_tag(command, value):
+    if value is not None:
+        command["header"]["command_id"] = value
+    line = to_line("puda.first.cmd.response.queue", json.dumps(command).encode())
+    assert line.startswith("commands,") and "command_id=" not in line
+
+
+@pytest.mark.parametrize("value", [1, True, {"id": "x"}])
+def test_command_id_invalid(command, value):
+    command["header"]["command_id"] = value
+    with pytest.raises(ValueError):
+        to_line("puda.first.cmd.queue", json.dumps(command).encode())
+
+
 def test_command_context_tag_escaping(command):
     command["header"]["run_id"] = "run = 1,2"
     command["header"]["username"] = "test user"
