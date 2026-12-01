@@ -30,7 +30,7 @@ def test_protocol_1_0_schema_is_fresh_split_tables_only():
 
 def test_pins_and_docs_target_edge_protocol_1_0():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    assert {"puda==0.1.0rc2", "nats-py==2.17.0"} <= set(project["dependencies"])
+    assert {"puda==0.1.0rc3", "nats-py==2.17.0"} <= set(project["dependencies"])
     for doc in (ROOT / "README.md", ROOT.parent / "README.md"):
         assert "Edge Protocol 1.0" in doc.read_text()
     for path in ROOT.glob("*.py"):
@@ -52,4 +52,4 @@ def test_container_uses_locked_uv_project():
     names = {package["name"] for package in lock["package"]}
     assert {"puda", "nats-py"} <= names
     versions = {package["name"]: package.get("version") for package in lock["package"]}
-    assert versions["puda"] == "0.1.0rc2" and versions["nats-py"] == "2.17.0"
+    assert versions["puda"] == "0.1.0rc3" and versions["nats-py"] == "2.17.0"
