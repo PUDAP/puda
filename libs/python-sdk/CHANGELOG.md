@@ -11,6 +11,8 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+## [0.1.0rc3] - 2026-12-01
+
 ### Changed
 
 - Protocol timestamps (message headers, `completed_at`, state, telemetry, events) carry nanoseconds: `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ` instead of whole seconds. Two responses in the same second had identical timestamps, so the InfluxDB logger, which keys a row on its tags and timestamp, kept only one of them. Spec §4.3 already required receivers to accept fractional seconds; every logger template parses them.
