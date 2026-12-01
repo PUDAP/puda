@@ -22,13 +22,15 @@ legacy `puda.events` table and the history backfill converter were removed.
 `command_logs.command_id` (`String DEFAULT ''`) stores the optional
 `header.command_id` of queued commands and their responses. New volumes get it
 from `002-split-events.sql`. Existing 1.0 volumes do not rerun init scripts, so
-apply the additive, idempotent migration once before starting the new logger:
+run `002-split-events.sql` once before starting the new logger. Its `CREATE TABLE
+IF NOT EXISTS` statements do nothing there, and its final `ALTER TABLE ... ADD
+COLUMN IF NOT EXISTS` adds the column:
 
 ```sh
-docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-command-id.sql
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/002-split-events.sql
 ```
 
-It only runs `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`; existing rows keep
+It is idempotent and changes nothing else; existing rows keep
 their data and read `command_id = ''`. The logger's `--healthcheck`/startup check
 fails until the column exists (it does not alter the schema itself; the writer
 needs only `INSERT, SELECT`). Native ingestion views created before the

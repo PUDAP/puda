@@ -134,15 +134,15 @@ def test_protocol_1_0_schema_against_real_database(services):
     assert db.request("EXISTS TABLE puda.events").strip() == b"0"
     assert db.request("SELECT count(protocol_version) FROM puda.command_logs WHERE 0").strip() == b"0"
     assert db.request("SELECT count(command_id) FROM puda.command_logs WHERE 0").strip() == b"0"
-    # DDL and the additive command_id migration are repeatable.
+    # The single schema file is repeatable.
     schema = (ROOT / "server/initdb/002-split-events.sql").read_text()
-    migration = (ROOT / "server/initdb/003-command-id.sql").read_text()
     for _ in range(2):
-        for sql in (schema + migration).split(";"):
+        for sql in schema.split(";"):
             if sql.strip():
                 db.request(sql)
     # Migrate a pre-E-11 table in place: existing rows read command_id ''.
     legacy = schema.split("CREATE TABLE IF NOT EXISTS puda.telemetry")[0]
+    migration = schema.replace(legacy, "")
     legacy = legacy.replace("    command_id String DEFAULT '',\n", "").replace("puda.", "puda_legacy.")
     db.request("CREATE DATABASE IF NOT EXISTS puda_legacy")
     for sql in legacy.split(";")[1:]:
