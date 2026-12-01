@@ -404,8 +404,8 @@ async def test_subscribe_incompatible_durable_is_error_not_deleted():
 
 
 def test_never_subscribes_to_immediate_ping_or_update_subjects():
-    subjects = [sub for sub, _, _ in main.SUBSCRIPTIONS.values()]
-    assert subjects == ["puda.*.cmd.response.queue", "puda.*.cmd.response.immediate"]
+    subjects = [sub for sub, _, _ in main.SUBSCRIPTIONS.values()] + [main.COMMAND_QUEUE_PATTERN]
+    assert subjects == ["puda.*.cmd.response.queue", "puda.*.cmd.response.immediate", "puda.*.cmd.queue"]
     for subject in subjects:
         assert not subject.endswith(".cmd.immediate")
         assert "ping" not in subject and "update" not in subject
@@ -429,3 +429,55 @@ async def test_keyring_rotation_record_is_adopted(tmp_path):
     await svc.sync_keyring()
     assert svc.encryption.current().encrypt == new
     kv.get.assert_awaited_once_with("current")
+
+
+# ---------------- Queued commands ----------------
+
+def command(**header):
+    body = json.loads(response(**header))
+    body["header"]["message_type"] = "command"
+    del body["response"]
+    return json.dumps(body).encode()
+
+
+async def test_queued_command_is_stored_as_command():
+    svc = service()
+    await svc.handle_command(fake_msg(command(command_id=COMMAND_ID), "puda.m1.cmd.queue"))
+    kwargs = svc.db_client.insert_command_log.call_args.kwargs
+    assert kwargs["command_type"] == "queue"
+    assert kwargs["message"].header.message_type.value == "command"
+
+
+async def test_unreadable_or_unstorable_command_is_skipped_not_raised():
+    svc = service()
+    await svc.handle_command(fake_msg(b"garbage", "puda.m1.cmd.queue"))
+    svc.db_client.insert_command_log.assert_not_called()
+    svc.db_client.insert_command_log.side_effect = RuntimeError("db down")
+    await svc.handle_command(fake_msg(command(), "puda.m1.cmd.queue"))  # logged, not raised
+
+
+async def test_commands_are_tapped_on_core_nats_in_a_queue_group():
+    svc = service()
+    svc.nc = MagicMock()
+    svc.nc.subscribe = AsyncMock(return_value=MagicMock())
+    await svc.subscribe_commands()
+    call = svc.nc.subscribe.await_args
+    assert call.args[0] == "puda.*.cmd.queue"
+    assert call.kwargs["queue"] == main.COMMAND_QUEUE_GROUP
+    assert len(svc._subscriptions) == 1
+
+
+def test_insert_creates_the_run_and_records_message_type():
+    client, conn, cursor = mock_client()
+    client.insert_command_log(message=NATSMessage.model_validate_json(command(command_id=COMMAND_ID)), command_type="queue")
+    (run_sql, run_params), (log_sql, params) = [c.args for c in cursor.execute.call_args_list]
+    assert run_sql.startswith("INSERT INTO run") and "ON CONFLICT (run_id) DO NOTHING" in run_sql
+    assert run_params == {"run_id": "r1"}
+    assert params["message_type"] == "command" and params["command_id"] == COMMAND_ID
+
+
+def test_empty_run_id_is_stored_null_without_a_run_row():
+    client, conn, cursor = mock_client()
+    client.insert_command_log(message=NATSMessage.model_validate_json(response(run_id="")), command_type="immediate")
+    (log_sql, params), = [c.args for c in cursor.execute.call_args_list]
+    assert params["run_id"] is None

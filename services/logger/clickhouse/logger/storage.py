@@ -235,7 +235,7 @@ class ClickHouse:
 
     def check(self):
         # Fails fast on a pre-1.0 command table (no protocol_version) or one
-        # missing the additive command_id migration (server/initdb/003).
+        # missing command_id (rerun server/initdb/002-split-events.sql once).
         for table, column in (
             (self.config.command_table, "protocol_version"),
             (self.config.command_table, "command_id"),

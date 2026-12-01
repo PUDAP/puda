@@ -43,3 +43,10 @@ CREATE TABLE IF NOT EXISTS puda.telemetry
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (machine_id, stream, event_time, event_id);
+
+-- Existing 1.0 volumes (created before command_id, erratum E-11) do not rerun
+-- init scripts: run this whole file once with clickhouse-client --multiquery.
+-- The CREATEs are no-ops there, and this ALTER adds the column (existing rows
+-- read ''). On a fresh volume it does nothing.
+ALTER TABLE puda.command_logs
+    ADD COLUMN IF NOT EXISTS command_id String DEFAULT '' AFTER protocol_version;

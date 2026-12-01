@@ -159,7 +159,7 @@ provision retention/backups explicitly. `received_ns` records receipt time.
 is rejected, even if empty. The 1.0 schema needs a fresh database; see
 [MIGRATION.md](../server/MIGRATION.md). `--healthcheck` fails against a pre-1.0
 `command_logs` table (no `protocol_version` column) and against a table missing
-the additive `command_id` column; apply `server/initdb/003-command-id.sql` (see
+the additive `command_id` column; run `server/initdb/002-split-events.sql` once (see
 [MIGRATION.md](../server/MIGRATION.md)) before starting this logger version.
 
 A mixed batch makes two independent synchronous INSERTs, commands first. There

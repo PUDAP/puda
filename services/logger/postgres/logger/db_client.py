@@ -17,6 +17,8 @@ SCHEMA_MIGRATIONS = (
     # Edge Protocol 1.0 erratum E-11: header.command_id joins a command and its response.
     "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)",
+    # Commands are logged as well as responses; header.message_type tells them apart.
+    "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS message_type TEXT",
 )
 
 
@@ -154,14 +156,16 @@ class DatabaseClient:
         if self._conn is None or getattr(self._conn, 'closed', False):
             raise RuntimeError("Failed to establish database connection")
         
-        # Extract fields from NATSMessage
-        run_id = message.header.run_id
+        # Extract fields from NATSMessage. An empty run_id (pause, resume, reset)
+        # is stored as NULL; the payload keeps the original.
+        run_id = message.header.run_id or None
         machine_id = message.header.machine_id
         created_at = message.header.timestamp
         step_number = message.command.step_number if message.command else None
         command_name = message.command.name if message.command else None
         protocol_version = message.header.protocol_version
         command_id = header_command_id(message)  # optional (erratum E-11); absent -> NULL
+        message_type = getattr(message.header.message_type, "value", message.header.message_type)
         payload = message.model_dump_json()
         
         conn = self._conn
@@ -170,10 +174,16 @@ class DatabaseClient:
         
         try:
             with conn.cursor() as cur:  # type: ignore[attr-defined]  # pylint: disable=no-member
+                if run_id is not None:
+                    # command_log.run_id references run; nothing else creates runs.
+                    cur.execute(
+                        "INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
+                        {'run_id': run_id},
+                    )
                 cur.execute(
                     """
-                    INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, command_id, payload, machine_id, command_type)
-                    VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(command_id)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
+                    INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, command_id, message_type, payload, machine_id, command_type)
+                    VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(command_id)s, %(message_type)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
                     """,
                     {
                         'run_id': run_id,
@@ -184,6 +194,7 @@ class DatabaseClient:
                         'command_name': command_name,
                         'protocol_version': protocol_version,
                         'command_id': command_id,
+                        'message_type': message_type,
                         'payload': payload
                     }
                 )

@@ -45,8 +45,8 @@ GRANT INSERT, SELECT ON puda.telemetry TO puda_logger;
 
 The initialization SQL creates the Edge Protocol 1.0 schema, `puda.command_logs`
 (with `protocol_version` and `command_id`) and `puda.telemetry`, only on a **new**
-data volume. `003-command-id.sql` is the additive `command_id` migration for
-existing volumes (a no-op on new ones); see [MIGRATION.md](MIGRATION.md).
+data volume. Run the same file once on an
+existing volume to add `command_id` (idempotent); see [MIGRATION.md](MIGRATION.md).
 Changing the SQL is not a migration. To apply additive changes to an existing
 instance, review and run them with `clickhouse-client --multiquery`; never delete
 volumes to apply a schema change. `CLICKHOUSE_DB` is intentionally fixed to `puda`
