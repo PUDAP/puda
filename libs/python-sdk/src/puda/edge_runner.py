@@ -285,6 +285,8 @@ class EdgeRunner:
         # publish initial state so CLI state lookups work before the first command
         await self._publish_state(MachineState.IDLE, self._active_run_id())
         self._start_tlm_streams()
+        # Last, so a pong means the edge is ready for commands.
+        await self.nats_client.subscribe_ping()
         try:
             await self._run_main_loop()
         finally:
@@ -311,7 +313,6 @@ class EdgeRunner:
     # -- subscription / connection -------------------------------------------
 
     async def _setup_subscriptions(self) -> None:
-        await self.nats_client.subscribe_ping()
         # Immediate first: a backlog of stale immediates is discarded before the
         # queue starts pulling, so queued work never races a replayed start.
         await self.nats_client.subscribe_immediate(self._handle_immediate)
@@ -362,6 +363,7 @@ class EdgeRunner:
             logger.info("Reconnected and re-subscribed")
             await self._publish_commands()
             await self._publish_state(MachineState.IDLE, self._active_run_id())
+            await self.nats_client.subscribe_ping()
             return True
         logger.error("Reconnection failed, retrying in 5 seconds...")
         await asyncio.sleep(5)

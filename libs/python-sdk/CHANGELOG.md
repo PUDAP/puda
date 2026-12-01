@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- An edge answers pings only once it is ready for commands: after its command subscriptions, command catalog and initial state, at startup and after a reconnect. It answered pings first, so for a few milliseconds `puda machine info` and `list` showed it online while `start` still got no responder.
+
 ## [0.1.0rc3] - 2026-12-01
 
 ### Changed
