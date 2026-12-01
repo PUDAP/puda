@@ -145,7 +145,8 @@ async def test_command_id_label_joins_command_and_response():
     msg.ack.assert_awaited_once()
 
 
-@pytest.mark.parametrize("header", [{}, {"command_id": None}, {"command_id": ""}])
+@pytest.mark.parametrize("header", [{}, {"command_id": None}, {"command_id": ""}, {"command_id": 7},
+                                    {"command_id": "has space"}, {"command_id": "é"}, {"command_id": "x" * 129}])
 async def test_missing_command_id_still_stored_without_label(header):
     service = make_service()
     msg = js_msg("puda.first.cmd.response.queue", envelope(response={"status": "success"}, **header))

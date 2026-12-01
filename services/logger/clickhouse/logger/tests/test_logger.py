@@ -60,7 +60,7 @@ def test_missing_protocol_version_is_stored_empty():
     "subject", ["puda.robot.cmd.queue", "puda.robot.cmd.response.queue"]
 )
 def test_command_id_joins_command_and_response(subject):
-    # Erratum E-11: optional header.command_id; absent/null -> "", non-string rejected.
+    # Erratum E-11: optional header.command_id; absent, null or malformed -> "" (row kept).
     from subscriber import to_row
 
     payload = command()
@@ -71,9 +71,9 @@ def test_command_id_joins_command_and_response(subject):
         else:
             payload["header"]["command_id"] = None
         assert to_row(subject, json.dumps(payload).encode())["command_id"] == ""
-    payload["header"]["command_id"] = 7
-    with pytest.raises(ValueError):
-        to_row(subject, json.dumps(payload).encode())
+    for bad in (7, True, {"a": 1}, "", "has space", "é", "x" * 129):
+        payload["header"]["command_id"] = bad
+        assert to_row(subject, json.dumps(payload).encode())["command_id"] == ""
 
 
 @pytest.mark.parametrize(

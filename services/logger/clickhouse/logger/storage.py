@@ -295,6 +295,22 @@ async def ensure_response_streams(js, log):
             )
 
 
+
+def valid_command_id(value):
+    """header.command_id if usable, else None (erratum E-11).
+
+    It is an optional matching field set by clients: a malformed one (not a
+    string, empty, or not 1-128 printable ASCII characters without spaces) is
+    ignored with a warning and the message is stored without it, so a bad
+    client field never loses a command or its result.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and 0 < len(value) <= 128 and all("!" <= ch <= "~" for ch in value):
+        return value
+    logging.getLogger(__name__).warning("Ignoring malformed header.command_id %r", value)
+    return None
+
 def timestamp_ns(value):
     if value is None:
         return time.time_ns()
@@ -372,8 +388,6 @@ def to_row(subject, payload):
         ("user_id", header, "user_id"),
         # Required by 1.0 edges; an echoed malformed command may lack it ("").
         ("protocol_version", header, "protocol_version"),
-        # Optional (erratum E-11): joins a queued command to its response.
-        ("command_id", header, "command_id"),
         ("cmd_name", command, "name"),
     ):
         value = source.get(source_field)
@@ -390,6 +404,8 @@ def to_row(subject, payload):
     ):
         raise ValueError("step_number must be int64")
     row["step_number"] = step
+    # Optional (erratum E-11): joins a queued command to its response.
+    row["command_id"] = valid_command_id(header.get("command_id")) or ""
     row["event_ns"] = timestamp_ns(header["timestamp"])
     row["msg_type"] = "response" if len(parts) == 5 else "command"
     row["status"] = "sent"

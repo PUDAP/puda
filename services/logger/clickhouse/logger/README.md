@@ -132,8 +132,8 @@ machine/run/user/command/step/status/topic metadata, including `user_id`,
 `username`, `protocol_version` (`header.protocol_version`; empty only for an
 edge's echo of a malformed command) and `command_id` (`header.command_id`,
 Edge Protocol 1.0 erratum E-11). `command_id` is optional: absent or `null`
-stores `''` and the message is still logged; a non-string value is invalid like
-other malformed header strings. Clients set it on queued commands and edges echo
+stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`
+(native ingestion applies the same rule). Clients set it on queued commands and edges echo
 it, so `command_id` joins a command row to its response row exactly. `puda.telemetry` exposes machine/time/msg_type/topic
 and `stream` (`health` for health; the complete suffix for named streams).
 Telemetry `data` is **JSON text in a String**, not ClickHouse native JSON, and has
