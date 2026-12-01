@@ -138,6 +138,23 @@ def field_value(value):
     raise ValueError("unsupported field value")
 
 
+
+def valid_command_id(value):
+    """header.command_id if usable, else None (erratum E-11).
+
+    It is an optional matching field set by clients: a malformed one (not a
+    string, empty, or not 1-128 printable ASCII characters without spaces) is
+    ignored with a warning and the message is stored without it, so a bad
+    client field never loses a command or its result.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and 0 < len(value) <= 128 and all("!" <= ch <= "~" for ch in value):
+        return value
+    logging.getLogger(__name__).warning("Ignoring malformed header.command_id %r", value)
+    return None
+
+
 def to_line(subject: str, payload: bytes) -> str:
     """Map raw PUDA wire payloads to Influx measurements."""
     data = json.loads(payload)
@@ -201,10 +218,8 @@ def to_line(subject: str, payload: bytes) -> str:
             tags["protocol_version"] = version
         # Optional client-set ID echoed by the edge (spec 8.1, 8.4, E-11): a tag, so it
         # joins a command to its response and keeps same-timestamp rows distinct.
-        command_id = header.get("command_id")
+        command_id = valid_command_id(header.get("command_id"))
         if command_id is not None:
-            if not isinstance(command_id, str):
-                raise ValueError("header.command_id must be a string")
             tags["command_id"] = command_id
         tags.update(
             machine_id=header["machine_id"],

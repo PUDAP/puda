@@ -181,11 +181,11 @@ def test_command_id_absent_has_no_tag(command, value):
     assert line.startswith("commands,") and "command_id=" not in line
 
 
-@pytest.mark.parametrize("value", [1, True, {"id": "x"}])
-def test_command_id_invalid(command, value):
+@pytest.mark.parametrize("value", [1, True, {"id": "x"}, "has space", "é", "x" * 129])
+def test_malformed_command_id_is_stored_without_tag(command, value):
     command["header"]["command_id"] = value
-    with pytest.raises(ValueError):
-        to_line("puda.first.cmd.queue", json.dumps(command).encode())
+    line = to_line("puda.first.cmd.queue", json.dumps(command).encode())
+    assert line.startswith("commands,") and "command_id=" not in line
 
 
 def test_command_context_tag_escaping(command):

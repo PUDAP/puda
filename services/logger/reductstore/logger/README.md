@@ -41,7 +41,7 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `protocol_version` | `header.protocol_version` (e.g. `1.0`) |
 | `username` | `header.username` |
 | `run_id` | `header.run_id` |
-| `command_id` | `header.command_id` (optional, §8.1/§8.4 erratum E-11): client-set UUID on queued commands, echoed by the edge in the response. Join a command to its response with `command_id == <uuid>`. No label when the header lacks it (older clients/edges, immediate commands); such messages are still stored. |
+| `command_id` | `header.command_id` (optional, §8.1/§8.4 erratum E-11): client-set UUID on queued commands, echoed by the edge in the response. Join a command to its response with `command_id == <uuid>`. No label when the header lacks it (older clients/edges, immediate commands); such messages are still stored. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, without the label. |
 | `subject` | NATS subject |
 | `user_id` | `header.user_id` |
 | `step_number` | `command.step_number` |

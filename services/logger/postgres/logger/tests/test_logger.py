@@ -481,3 +481,11 @@ def test_empty_run_id_is_stored_null_without_a_run_row():
     client.insert_command_log(message=NATSMessage.model_validate_json(response(run_id="")), command_type="immediate")
     (log_sql, params), = [c.args for c in cursor.execute.call_args_list]
     assert params["run_id"] is None
+
+
+@pytest.mark.parametrize("bad", [7, True, "", "has space", "é", "x" * 129])
+def test_malformed_command_id_is_stored_as_null(bad):
+    client, conn, cursor = mock_client()
+    client.insert_command_log(message=NATSMessage.model_validate_json(command(command_id=bad)), command_type="queue")
+    params = cursor.execute.call_args_list[-1].args[1]
+    assert params["command_id"] is None and params["command_name"]

@@ -10,7 +10,7 @@ def test_installation_sql_characterization():
     # Timestamp validation has its own differential execution tests.
     sql = sql.replace(native_ingest.timestamp_expression('h'), 'TIMESTAMP_H')
     sql = sql.replace(native_ingest.timestamp_expression('doc'), 'TIMESTAMP_DOC')
-    assert hashlib.sha256(sql.encode()).hexdigest() == '6c36b6c7b21bf187d7ffc8d3bbe3fc9e4f9212d588c66e9dbf02e0f76cf2422a'
+    assert hashlib.sha256(sql.encode()).hexdigest() == 'd14c14869e3029892a1c241a0778dded3d1e00758e750a208b762cb626250ad4'
 
 
 def test_pure_sql_select_api_and_compatibility():
@@ -42,8 +42,8 @@ def test_native_sources_follow_edge_protocol_1_0():
     assert 'cmd.immediate' not in sql.replace('cmd.response.immediate', '')
     assert 'ping' not in sql and 'update' not in sql
     assert "JSONExtractString(h,'protocol_version') AS protocol_version" in sql
-    assert "JSONExtractString(h,'command_id') AS command_id" in sql
-    assert "JSONType(h,'command_id') NOT IN ('String','Null')" in sql
+    assert "match(JSONExtractString(h,'command_id'),'^[!-~]{1,128}$')" in sql
+    assert "JSONType(h,'command_id') NOT IN" not in sql  # malformed command_id never drops a row
     assert 'cmd_version' not in sql
     # Telemetry requires the {timestamp, data} wrapper; no flattened fallback.
     assert "JSONType(doc,'data')!='Object'" in sql and 'arrayFilter' not in sql

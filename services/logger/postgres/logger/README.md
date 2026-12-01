@@ -36,7 +36,7 @@ on first use (`command_log.run_id` references it).
 Clients set `header.command_id` on queued commands and edges echo it in the response, so rows for a
 command and its response can be joined exactly on `command_id` (`idx_command_log_command_id`).
 Messages without `command_id` (older clients/edges, immediate commands) are still stored with
-`command_id = NULL`; never rely on it being present.
+`command_id = NULL`; never rely on it being present. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `NULL`.
 
 ### Schema migrations
 

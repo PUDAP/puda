@@ -22,11 +22,26 @@ SCHEMA_MIGRATIONS = (
 )
 
 
+def valid_command_id(value):
+    """header.command_id if usable, else None (erratum E-11).
+
+    It is an optional matching field set by clients: a malformed one (not a
+    string, empty, or not 1-128 printable ASCII characters without spaces) is
+    ignored with a warning and the message is stored without it, so a bad
+    client field never loses a command or its result.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and 0 < len(value) <= 128 and all("!" <= ch <= "~" for ch in value):
+        return value
+    logging.getLogger(__name__).warning("Ignoring malformed header.command_id %r", value)
+    return None
+
+
 def header_command_id(message: NATSMessage) -> Optional[str]:
     """Return the optional header.command_id (extra field on MessageHeader), else None."""
     extra = message.header.model_extra or {}
-    value = extra.get("command_id", getattr(message.header, "command_id", None))
-    return None if value is None else str(value)
+    return valid_command_id(extra.get("command_id", getattr(message.header, "command_id", None)))
 
 
 class DatabaseClient:

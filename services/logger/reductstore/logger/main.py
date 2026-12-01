@@ -78,6 +78,23 @@ KEYRING_POLL_SECONDS = 2
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
+
+def valid_command_id(value):
+    """header.command_id if usable, else None (erratum E-11).
+
+    It is an optional matching field set by clients: a malformed one (not a
+    string, empty, or not 1-128 printable ASCII characters without spaces) is
+    ignored with a warning and the message is stored without it, so a bad
+    client field never loses a command or its result.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and 0 < len(value) <= 128 and all("!" <= ch <= "~" for ch in value):
+        return value
+    logging.getLogger(__name__).warning("Ignoring malformed header.command_id %r", value)
+    return None
+
+
 @dataclass
 class Config:
     servers: list[str]
@@ -280,7 +297,7 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
         "run_id": header.get("run_id"),
         # Optional client-set UUID echoed by the edge (§8.1, §8.4, E-11): joins a
         # command record to its response. Absent/empty -> no label.
-        "command_id": header.get("command_id"),
+        "command_id": valid_command_id(header.get("command_id")),
         "subject": subject,
         "user_id": header.get("user_id"),
         "step_number": command.get("step_number"),
