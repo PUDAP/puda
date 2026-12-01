@@ -1,6 +1,8 @@
 # PUDA CLI changelog
 
-## Unreleased
+## 0.2.0-rc3 — 2026-12-01 (prerelease)
+
+Pairs with Python SDK 0.1.0rc3 (Edge Protocol 1.0 errata E-9 to E-11, nanosecond timestamps; see the SDK changelog).
 
 ### Changed
 
@@ -10,7 +12,6 @@
 
 - Each queued command carries a `header.command_id` (a UUID) that the edge echoes, and the CLI matches its response by that ID, for `machine run` and `protocol run`. Before, responses were matched by run ID, step number and machine only, and `machine run` always sent step 1, so two commands of one run waiting at once could take each other's result: on `first` a failed `aspirate_from` (no tip) was reported ok. Edges older than Python SDK 0.1.0rc2 do not echo the ID; for them the command name must also match. The ID is also the publish `Nats-Msg-Id`, so a retried publish is not queued twice.
 - `puda machine run` numbers steps itself: one past the run's highest logged step (1 for a new run or without a project), so manual sessions read in order in run history.
-
 - `puda machine run` and `puda machine estop` results include the edge's response `code` (for example `RUN_ID_MISMATCH`, `COMMAND_CANCELLED`, `ESTOP_NOT_SUPPORTED`), and `machine run` includes the command's return value in `data`. Before, both showed only the error text, and a successful `machine run` dropped the returned data.
 
 ## 0.2.0-rc2 — 2026-11-30 (prerelease)
