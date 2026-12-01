@@ -1,6 +1,6 @@
 # postgres-logger
 
-Listens to NATS response streams and logs all command responses to PostgreSQL.
+Logs queued commands and all command responses seen on NATS to PostgreSQL.
 
 Requires PUDA Edge Protocol 1.0 (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+). Messages without a
 supported `header.protocol_version` (major `1`) are rejected and not stored.
@@ -8,25 +8,29 @@ supported `header.protocol_version` (major `1`) are rejected and not stored.
 ## Overview
 
 The logger subscribes to:
-- `puda.*.cmd.response.queue`
-- `puda.*.cmd.response.immediate`
+- `puda.*.cmd.response.queue` and `puda.*.cmd.response.immediate` (durable consumers, explicit acks)
+- `puda.*.cmd.queue` on core NATS, in the queue group `puda_logger_postgres_commands`, so replicas
+  store each command once. `COMMAND_QUEUE` is a work queue and is never consumed. Core NATS has no
+  redelivery: a command that arrives while the logger is down, or that cannot be stored, is skipped
+  (logged); its response is still recorded.
 
-It extracts response data and stores them in PostgreSQL:
-- `command_log`: Stores all command responses received from machines, including `header.protocol_version`
+It stores both in `command_log`, told apart by `message_type`. Each row's run is created in `run`
+on first use (`command_log.run_id` references it).
 
 ### `command_log` table
 
 | Column | Type | Source |
 |---|---|---|
 | `command_log_id` | `SERIAL` PK | generated |
-| `run_id` | `TEXT` FK `run(run_id)` | `header.run_id` |
+| `run_id` | `TEXT` FK `run(run_id)` | `header.run_id`; `NULL` for the empty run ID of pause/resume/reset |
 | `step_number` | `INTEGER` | `command.step_number` |
 | `command_name` | `TEXT` | `command.name` |
 | `protocol_version` | `TEXT NOT NULL` | `header.protocol_version` |
 | `command_id` | `TEXT` (nullable, indexed) | `header.command_id` (UUID, Edge Protocol 1.0 erratum E-11); `NULL` when absent |
+| `message_type` | `TEXT` | `header.message_type`: `command` or `response` (`NULL` on rows written before it was added) |
 | `payload` | `JSONB` | full envelope |
 | `machine_id` | `TEXT` | `header.machine_id` |
-| `command_type` | `TEXT` (`queue`/`immediate`) | stream the message came from |
+| `command_type` | `TEXT` (`queue`/`immediate`) | queued command or immediate command |
 | `created_at` | `TIMESTAMP NOT NULL` | `header.timestamp` |
 
 Clients set `header.command_id` on queued commands and edges echo it in the response, so rows for a
@@ -43,12 +47,13 @@ so existing databases are upgraded in place; no table is dropped or rewritten:
 ```sql
 ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id);
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS message_type TEXT;
 ```
 
 The logger's database user must own `command_log` (or have `ALTER`/`CREATE` rights) for this; otherwise
 run the two statements once as the owner. Building the index briefly blocks writes on a large table.
 
-Note: The service only listens to response streams (`{namespace}.*.cmd.response.*`), not command streams. It never subscribes to `puda.*.cmd.immediate`, `cmd.ping` or `update` subjects; immediate commands are recorded from `RESPONSE_IMMEDIATE`.
+Note: It never subscribes to `puda.*.cmd.immediate`, `cmd.ping` or `update` subjects; immediate commands are recorded from `RESPONSE_IMMEDIATE`.
 
 The `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`). The logger only checks them (`STREAM.INFO`) and never creates, updates or deletes a stream; startup fails if one is missing. It uses one durable consumer per stream (`logger_resp_queue`, `logger_resp_immediate`) with explicit acks, so interest retention keeps messages while the logger is down (up to the 24 h `max_age`). Failed decrypts or database inserts are redelivered; invalid envelopes are terminated.
 

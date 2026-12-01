@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS run (
 );
 
 -- 2. THE COMMAND_LOG TABLE
--- Logs all command responses received from machines via NATS
+-- Logs queued commands and all command responses seen on NATS
 CREATE TABLE IF NOT EXISTS command_log (
     command_log_id SERIAL PRIMARY KEY,
     run_id TEXT REFERENCES run(run_id) ON DELETE CASCADE,
@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS command_log (
     command_name TEXT,
     protocol_version TEXT NOT NULL,  -- header.protocol_version (PUDA Edge Protocol, e.g. '1.0')
     command_id TEXT,                 -- optional header.command_id (UUID, erratum E-11); NULL when absent
+    message_type TEXT,               -- header.message_type: 'command' or 'response'
     payload JSONB,
     machine_id TEXT,
     command_type TEXT CHECK (command_type IN ('queue', 'immediate')),

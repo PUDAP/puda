@@ -1,11 +1,12 @@
 """
-Logger service that listens to NATS response streams
-and logs command responses to PostgreSQL database.
+Logger service that logs queued commands and command responses to PostgreSQL.
 
-PUDA Edge Protocol 1.0 observer: it only reads RESPONSE_QUEUE and
-RESPONSE_IMMEDIATE through its own durable consumers, never subscribes to
-puda.*.cmd.immediate, cmd.ping or update subjects, and never creates,
-updates or deletes streams (they belong to the provisioner).
+PUDA Edge Protocol 1.0 observer: it reads RESPONSE_QUEUE and RESPONSE_IMMEDIATE
+through its own durable consumers and taps queued commands on the core subject
+puda.*.cmd.queue (a queue group, so replicas store each once). It never
+consumes COMMAND_QUEUE, never subscribes to puda.*.cmd.immediate, cmd.ping or
+update subjects, and never creates, updates or deletes streams (they belong
+to the provisioner).
 """
 import asyncio
 import logging
@@ -96,6 +97,10 @@ STREAM_RESPONSE_IMMEDIATE = "RESPONSE_IMMEDIATE"
 NAMESPACE = "puda"
 RESPONSE_QUEUE_PATTERN = f"{NAMESPACE}.*.cmd.response.queue"
 RESPONSE_IMMEDIATE_PATTERN = f"{NAMESPACE}.*.cmd.response.immediate"
+# Queued commands, tapped on core NATS. COMMAND_QUEUE is a work queue: consuming
+# it would take commands away from the edges.
+COMMAND_QUEUE_PATTERN = f"{NAMESPACE}.*.cmd.queue"
+COMMAND_QUEUE_GROUP = "puda_logger_postgres_commands"
 
 # stream -> (subject, durable consumer, command_type)
 SUBSCRIPTIONS = {
@@ -289,14 +294,39 @@ class LoggerService(StreamSubscriber):
             return
         await msg.ack()
 
+    async def handle_command(self, msg: Msg):
+        """Store a queued command seen on puda.*.cmd.queue.
+
+        Core NATS has no redelivery: a command that cannot be opened, parsed or
+        stored is logged and skipped. Its response is still recorded from
+        RESPONSE_QUEUE (malformed commands are answered there when correlatable).
+        """
+        try:
+            payload = await self.open_payload(msg)
+            nats_message = NATSMessage.model_validate_json(payload)
+        except Exception as exc:
+            logger.error("Skipping unreadable command on %s (%s)", msg.subject, type(exc).__name__)
+            return
+        try:
+            self.db_client.insert_command_log(message=nats_message, command_type="queue")
+        except Exception:
+            logger.exception("Database insert failed; command on %s not stored", msg.subject)
+
+    async def subscribe_commands(self):
+        """Tap queued commands (core subscription, restored by nats-py on reconnect)."""
+        sub = await self.nc.subscribe(COMMAND_QUEUE_PATTERN, queue=COMMAND_QUEUE_GROUP, cb=self.handle_command)
+        self._subscriptions.append(sub)
+        logger.info("Subscribed to %s (queue group %s)", COMMAND_QUEUE_PATTERN, COMMAND_QUEUE_GROUP)
+
     async def on_start(self):
-        """Check streams, load keys and set up durable subscriptions."""
+        """Check streams, load keys and set up subscriptions."""
         await self.check_streams()
         await self.sync_keyring()
         if self.encryption.enabled():
             self._key_task = asyncio.create_task(self._watch_keys())
         for stream in SUBSCRIPTIONS:
             await self.subscribe_stream(stream)
+        await self.subscribe_commands()
         logger.info("Logger ready (%s)", "E2EE" if self.encryption.enabled() else "plaintext")
 
     async def _resubscribe_all(self):
