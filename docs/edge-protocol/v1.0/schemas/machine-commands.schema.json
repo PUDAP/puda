@@ -71,6 +71,17 @@
             }
           ]
         },
+        "data": {
+          "description": "Optional. What the command produces (@data). Absent or null when undeclared.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/data"
+            }
+          ]
+        },
         "parameters": {
           "type": "object",
           "description": "Optional explicit parameter schemas; override signature annotations.",
@@ -126,6 +137,35 @@
         },
         "confirm": {
           "type": "boolean"
+        }
+      }
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "summary",
+        "format",
+        "uses"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the data is and means."
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text form of the data, e.g. csv, png, xy, mpr, json."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the data can be used for."
         }
       }
     },

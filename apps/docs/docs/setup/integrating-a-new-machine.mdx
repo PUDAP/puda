@@ -110,6 +110,7 @@ When writing the driver class:
 - Add a class docstring whose first paragraph is a one-sentence summary of what the machine does.
 - Mark remotely callable methods with `@command`. Undecorated methods are not advertised.
 - Attach `@safety` to commands that can cause harm so agents check preconditions and optionally confirm with the operator first.
+- Attach `@data` to commands that produce data (measurements, images, files) so agents know what it means and what it is for.
 - Add docstrings for every `@command` method to provide context.
 - Document each parameter, error thrown and return object in the docstring.
 - Keep commands atomic, with each method performing one clear machine action.
@@ -303,6 +304,32 @@ def move_to(self, x_mm: float, y_mm: float, z_mm: float) -> bool:
 ```
 
 The agent should run the vision analyse skill, confirm the path is clear, then call `move_to`. Because `confirm=True`, the agent then prompts the operator for confirmation before it proceeds with the move.
+
+
+## `@data` decorator
+
+Attach `@data` to a `@command` method to describe the data it produces, so agents know what the machine's output means and what it is for. Agents read it with `puda machine data <machine_id>`. It does not change dispatch, and `@data` without `@command` is ignored.
+
+All three fields are keyword-only:
+
+| Field | Type | Required | Role |
+|---|---|---|---|
+| `summary` | `str` | yes | What the data is and means, with units where they matter |
+| `format` | `str` | no | Free-text form of the data, such as `csv`, `png`, `xy`, `mpr` or `json` |
+| `uses` | `list[str]` | no | What the data can be used for |
+
+```python title="driver.py"
+from puda import command, data
+
+@command
+@data(
+    summary="Cyclic voltammogram: current (mA) vs working electrode potential (V vs ref) per cycle.",
+    format="csv",
+    uses=["Redox potentials", "Reversibility (peak separation, peak current ratio)", "ECSA estimation"],
+)
+def run_cv(self, start_v: float, vertex_v: float, scan_rate_mv_s: float, cycles: int) -> dict:
+    ...
+```
 
 ## Configure the edge service
 

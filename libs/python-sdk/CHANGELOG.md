@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Added
+
+- `@data` decorator for `@command` methods: `summary` (what the data means), optional `format` (free text, e.g. `csv`, `png`, `xy`) and optional `uses` (what it can be used for). Published as the optional `data` field of each catalog entry (spec §11.1) and read with `puda machine data`. It does not change dispatch.
+
 ### Fixed
 
 - An edge answers pings only once it is ready for commands: after its command subscriptions, command catalog and initial state, at startup and after a reconnect. It answered pings first, so for a few milliseconds `puda machine info` and `list` showed it online while `start` still got no responder.

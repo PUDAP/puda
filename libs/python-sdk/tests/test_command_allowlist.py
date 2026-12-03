@@ -9,6 +9,8 @@ from puda.command import (
     SDK_UPDATE_ERROR,
     build_command_catalog,
     command,
+    data,
+    get_data,
     get_safety,
     iter_command_methods,
     require_command_names,
@@ -299,6 +301,64 @@ class SafetyDecoratorTest(unittest.TestCase):
         move_to = text[text.index("move_to(") :]
         self.assertLess(move_to.index("    Move to an absolute position."), move_to.index("    safety:"))
         self.assertLess(move_to.index("        Collision risk."), move_to.index("    Args:"))
+
+
+class DataDriver(SerialDevice):
+    @command
+    @data(
+        summary="Powder XRD pattern, intensity vs 2theta (degrees).",
+        format="xy",
+        uses=["Phase identification", "Lattice parameters"],
+    )
+    def scan(self, start: float, end: float) -> dict:
+        """Run a scan."""
+        return {}
+
+    @command
+    @data(summary="Top-down image of the deck.")
+    def capture(self) -> dict:
+        """Capture an image."""
+        return {}
+
+    @command
+    def home(self) -> None:
+        """No data tag."""
+
+
+class DataDecoratorTest(unittest.TestCase):
+    def test_fields_and_defaults(self) -> None:
+        meta = get_data(DataDriver.scan)
+        self.assertEqual(meta.format, "xy")
+        self.assertEqual(meta.uses, ("Phase identification", "Lattice parameters"))
+        bare = get_data(DataDriver.capture)
+        self.assertIsNone(bare.format)
+        self.assertEqual(bare.uses, ())
+        self.assertIsNone(get_data(DataDriver.home))
+
+    def test_invalid_arguments(self) -> None:
+        with self.assertRaises(TypeError):
+            data("positional summary is not allowed")
+        with self.assertRaises(TypeError):
+            data(summary="ok", extra=True)
+        with self.assertRaises(ValueError):
+            data(summary="   ")
+        with self.assertRaises(TypeError):
+            data(summary="ok", uses="not a list")
+
+    def test_catalog_entry(self) -> None:
+        text, catalog = build_command_catalog(DataDriver())
+        by_name = {entry["name"]: entry for entry in catalog}
+        self.assertEqual(
+            by_name["scan"]["data"],
+            {
+                "summary": "Powder XRD pattern, intensity vs 2theta (degrees).",
+                "format": "xy",
+                "uses": ["Phase identification", "Lattice parameters"],
+            },
+        )
+        self.assertEqual(by_name["capture"]["data"], {"summary": "Top-down image of the deck.", "format": None, "uses": []})
+        self.assertIsNone(by_name["home"]["data"])
+        self.assertNotIn("Powder XRD", text)
 
 
 if __name__ == "__main__":

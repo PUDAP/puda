@@ -5,19 +5,35 @@
       "name": "echo",
       "signature": "(self, message: 'str' = '') -> 'dict'",
       "doc": "Echo a string inside a dict. Useful for round-trip command tests.\n\nArgs:\n    message: Payload to return\n\nReturns:\n    dict: The same message",
-      "safety": null
+      "safety": null,
+      "data": null
+    },
+    {
+      "name": "get_position",
+      "signature": "(self) -> 'dict[str, float]'",
+      "doc": "Current simulated cartesian position.\n\nReturns:\n    dict[str, float]: Keys x, y, z",
+      "safety": null,
+      "data": {
+        "summary": "Simulated gantry position: x, y and z in mm.",
+        "format": "json",
+        "uses": [
+          "Checking the machine reached a target before the next step"
+        ]
+      }
     },
     {
       "name": "echo_bool",
       "signature": "(self, enabled: 'bool') -> 'bool'",
       "doc": "Round-trip a boolean.\n\nArgs:\n    enabled: Boolean payload\n\nReturns:\n    bool: The same value",
-      "safety": null
+      "safety": null,
+      "data": null
     },
     {
       "name": "home",
       "signature": "(self) -> 'dict'",
       "doc": "Home the machine. Used by ``puda machine home <machine-id>``.\n\nReturns:\n    dict: Homed flag and origin position",
-      "safety": null
+      "safety": null,
+      "data": null
     },
     {
       "name": "move_to",
@@ -31,7 +47,8 @@
         "requires": "Machine must just have been homed.",
         "forbidden_when": "Do not move if the workspace is occupied or human movement is detected.",
         "confirm": true
-      }
+      },
+      "data": null
     },
     {
       "name": "set_heater",
@@ -45,7 +62,8 @@
         "requires": "Workspace must be clear of flammable material.",
         "forbidden_when": "Do not heat if a thermal interlock is active.",
         "confirm": false
-      }
+      },
+      "data": null
     }
   ],
   "hooks": [

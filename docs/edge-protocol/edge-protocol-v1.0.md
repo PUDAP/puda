@@ -436,6 +436,7 @@ The catalog is put once per connect to KV `MACHINE_COMMANDS`, key `<id>` ([schem
 - Each `catalog` entry MUST contain `name`, `signature`, `doc` and `safety`. `doc` and `safety` MAY be `null` but MUST be present; the CLI rejects entries missing them.
 - A non-null `safety` MUST contain all five fields. `summary` is a non-empty string, `hazards` is an array, and `confirm` is a boolean.
 - `confirm: true` makes the CLI ask the operator before sending the command. It is advisory metadata and does not change edge dispatch.
+- An entry MAY contain `data`, describing what the command produces (`@data`). A non-null `data` MUST contain `summary` (non-empty string), `format` (free-text string such as `csv`, `png`, `xy`, or `null`) and `uses` (array of strings). Clients treat a missing `data` as `null`; agents read it through `puda machine data`.
 - `hooks` MUST list the lifecycle hooks the edge implements (§11.2), sorted, and MAY be empty. Clients treat a missing `hooks` field as unknown; SDK 0.0.23 and older do not send it.
 - Lifecycle hooks MUST NOT appear in `catalog` or `commands`. `home` is an ordinary command.
 

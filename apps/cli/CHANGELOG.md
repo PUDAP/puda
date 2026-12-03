@@ -1,5 +1,11 @@
 # PUDA CLI changelog
 
+## Unreleased
+
+### Added
+
+- `puda machine data <machine_id> [--command <names>]` lists what each command produces, as declared with `@data` in the driver: `summary`, `format` and `uses`. Commands without `@data`, and edges older than the SDK that adds it, show no entries.
+
 ## 0.2.0-rc3 — 2026-12-01 (prerelease)
 
 Pairs with Python SDK 0.1.0rc3 (Edge Protocol 1.0 errata E-9 to E-11, nanosecond timestamps; see the SDK changelog).
