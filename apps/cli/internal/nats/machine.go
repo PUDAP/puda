@@ -62,10 +62,13 @@ type MachineCommands struct {
 }
 
 type MachineCommand struct {
-	Name          string                      `json:"name"`
-	Signature     string                      `json:"signature"`
-	Doc           *string                     `json:"doc"`
-	Safety        *MachineCommandSafety       `json:"safety"`
+	Name      string                `json:"name"`
+	Signature string                `json:"signature"`
+	Doc       *string               `json:"doc"`
+	Safety    *MachineCommandSafety `json:"safety"`
+	// Data describes what the command produces. Nil when the driver has no
+	// @data or the edge predates it.
+	Data          *MachineCommandData         `json:"data,omitempty"`
 	Parameters    map[string]CatalogParameter `json:"parameters,omitempty"`
 	DocPresent    bool                        `json:"-"`
 	SafetyPresent bool                        `json:"-"`
@@ -82,6 +85,13 @@ type MachineCommandSafety struct {
 	Requires      *string  `json:"requires"`
 	ForbiddenWhen *string  `json:"forbidden_when"`
 	Confirm       *bool    `json:"confirm"`
+}
+
+// MachineCommandData describes the data a command produces (@data).
+type MachineCommandData struct {
+	Summary string   `json:"summary"`
+	Format  *string  `json:"format"`
+	Uses    []string `json:"uses"`
 }
 
 // WatchEvent represents a single message from a machine (telemetry, event, or command).

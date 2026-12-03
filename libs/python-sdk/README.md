@@ -312,6 +312,23 @@ def move(self, x: float, y: float, z: float) -> dict:
 
 `summary`, `hazards`, `requires`, `forbidden_when`, and `confirm` are the only `@safety` fields, and they are keyword-only. `confirm` defaults to `false`. Agents must prompt the user before executing a tagged command only when the driver sets `confirm=True`. `hazards`, `requires`, and `forbidden_when` are optional natural-language context.
 
+Optional `@data` metadata describes what a command produces. It is published in the catalog's `data` field and read by agents with `puda machine data <machine_id>`. It does not change dispatch.
+
+```python
+from puda import command, data
+
+@command
+@data(
+    summary="Powder XRD pattern, intensity vs 2theta (degrees).",
+    format="xy",
+    uses=["Phase identification", "Lattice parameters"],
+)
+def scan(self, start: float, end: float) -> dict:
+    ...
+```
+
+`summary` (required), `format` (free text, e.g. `csv`, `png`, `xy`) and `uses` (list) are the only `@data` fields, and they are keyword-only.
+
 **Failure semantics:** Command handlers must raise an exception to indicate failure. Returning `False` (or any other value) is still a successful PUDA response. A `False` return is serialized as:
 
 ```json

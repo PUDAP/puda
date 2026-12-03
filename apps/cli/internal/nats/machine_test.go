@@ -196,3 +196,20 @@ func TestParseMachineCommandsReadsHooks(t *testing.T) {
 		t.Fatalf("pre-0.1.0 edge: commands = %+v, err = %v", old, err)
 	}
 }
+
+func TestParseMachineCommandsData(t *testing.T) {
+	payload := `{"commands":"","hooks":[],"catalog":[
+		{"name":"scan","signature":"(self) -> dict","doc":null,"safety":null,
+		 "data":{"summary":"Powder XRD pattern.","format":"xy","uses":["Phase identification"]}},
+		{"name":"home","signature":"(self) -> dict","doc":null,"safety":null}]}`
+	parsed, err := parseMachineCommands([]byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Catalog[0].Data == nil || *parsed.Catalog[0].Data.Format != "xy" {
+		t.Fatalf("scan data=%+v", parsed.Catalog[0].Data)
+	}
+	if parsed.Catalog[1].Data != nil {
+		t.Fatalf("home data=%+v, want nil", parsed.Catalog[1].Data)
+	}
+}

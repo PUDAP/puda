@@ -28,6 +28,7 @@ from typing import Any, TypeVar
 
 _COMMAND_ATTR = "__puda_command__"
 _SAFETY_ATTR = "__puda_safety__"
+_DATA_ATTR = "__puda_data__"
 
 LIFECYCLE_HOOKS = ("pause", "resume", "reset", "estop", "abort", "shutdown")
 
@@ -77,6 +78,18 @@ class CommandSafety:
         return lines
 
 
+@dataclass(frozen=True)
+class CommandData:
+    """Description of the data a ``@command`` method produces."""
+
+    summary: str
+    format: str | None = None
+    uses: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"summary": self.summary, "format": self.format, "uses": list(self.uses)}
+
+
 def command(func: F) -> F:
     """Mark a driver method as a remotely callable PUDA command.
 
@@ -120,6 +133,38 @@ def safety(
     return decorator
 
 
+def data(
+    *,
+    summary: str,
+    format: str | None = None,
+    uses: Sequence[str] | None = None,
+) -> Callable[[F], F]:
+    """Describe the data a ``@command`` method produces.
+
+    ``summary`` says what the data is and means, ``format`` names its form
+    (free text, e.g. ``csv``, ``png``, ``xy``, ``mpr``, ``json``), and
+    ``uses`` lists what it can be used for. All fields are keyword-only.
+    """
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("@data requires a non-empty summary")
+    if format is not None and not isinstance(format, str):
+        raise TypeError("@data format must be a string")
+    if isinstance(uses, str):
+        raise TypeError("@data uses must be a list of strings")
+
+    meta = CommandData(
+        summary=summary.strip(),
+        format=(format or "").strip() or None,
+        uses=tuple(uses or ()),
+    )
+
+    def decorator(func: F) -> F:
+        setattr(func, _DATA_ATTR, meta)
+        return func
+
+    return decorator
+
+
 def is_command(func: Any) -> bool:
     """Return True if *func* was decorated with :func:`command`."""
     return bool(getattr(inspect.unwrap(func), _COMMAND_ATTR, False))
@@ -129,6 +174,12 @@ def get_safety(func: Any) -> CommandSafety | None:
     """Return ``@safety`` metadata, or ``None`` if the method has none."""
     value = getattr(inspect.unwrap(func), _SAFETY_ATTR, None)
     return value if isinstance(value, CommandSafety) else None
+
+
+def get_data(func: Any) -> CommandData | None:
+    """Return ``@data`` metadata, or ``None`` if the method has none."""
+    value = getattr(inspect.unwrap(func), _DATA_ATTR, None)
+    return value if isinstance(value, CommandData) else None
 
 
 def iter_command_methods(driver: Any) -> list[tuple[str, Any]]:
@@ -192,6 +243,7 @@ def build_command_catalog(driver: Any) -> tuple[str, list[dict[str, Any]]]:
         signature = str(inspect.signature(func))
         doc = inspect.getdoc(func)
         meta = get_safety(func)
+        data_meta = get_data(func)
         summary, body = _split_doc(doc)
         lines.append(f"{name}{signature}")
         for line in summary:
@@ -210,6 +262,7 @@ def build_command_catalog(driver: Any) -> tuple[str, list[dict[str, Any]]]:
                 "signature": signature,
                 "doc": doc,
                 "safety": meta.to_dict() if meta else None,
+                "data": data_meta.to_dict() if data_meta else None,
             }
         )
     return "\n".join(lines), catalog

@@ -9,6 +9,7 @@ Command coverage:
 - no safety: readbacks and primitive round-trips
 - safety, ``confirm=False``: ``set_heater``
 - safety, ``confirm=True``: ``move_to``
+- data: ``get_position``
 - JSON primitives on input and output: str, int, float, bool, bytes, dict, list,
   any, null/optional, unions, nested objects/arrays, and ``Dict[str, str]``
 """
@@ -19,7 +20,7 @@ import logging
 import time
 from typing import Any, Dict
 
-from puda import command, machine_state, safety, tlm_stream
+from puda import command, data, machine_state, safety, tlm_stream
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,11 @@ class Driver:
         return True
 
     @command
+    @data(
+        summary="Simulated gantry position: x, y and z in mm.",
+        format="json",
+        uses=["Checking the machine reached a target before the next step"],
+    )
     @tlm_stream(interval=3.0, name="pos")
     def get_position(self) -> dict[str, float]:
         """
