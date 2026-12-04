@@ -1,6 +1,6 @@
 [project]
 name = "puda"
-version = "0.1.0rc3"
+version = "0.1.0rc4"
 description = "Official Python SDK for PUDA, the runtime environment for Physical AI"
 readme = "README.md"
 license = "MIT"

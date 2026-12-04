@@ -336,7 +336,7 @@ wheels = [
 
 [[package]]
 name = "puda"
-version = "0.1.0rc3"
+version = "0.1.0rc4"
 source = { editable = "libs/python-sdk" }
 dependencies = [
     { name = "cryptography" },
