@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.puda.co/schemas/edge-protocol/1.0/entity.schema.json",
+  "title": "Entity registry event (puda.entity.add)",
+  "description": "One version of a registry entity. Versions are append-only; the highest version is current.",
+  "type": "object",
+  "required": [
+    "entity_id",
+    "version",
+    "kind",
+    "label",
+    "attributes",
+    "username",
+    "created_at"
+  ],
+  "properties": {
+    "entity_id": {
+      "type": "string",
+      "pattern": "^puda:[!-~]{1,128}$",
+      "description": "Registry entities use the `puda:` namespace."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Free text, e.g. sample, engine, lot."
+    },
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 256
+    },
+    "attributes": {
+      "type": "object",
+      "description": "Free-form properties of the entity."
+    },
+    "username": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+      "description": "UTC, ISO 8601 (\u00a74.3)."
+    }
+  }
+}

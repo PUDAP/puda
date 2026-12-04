@@ -1,0 +1,12 @@
+{
+  "link_id": "0193a8f4-0000-7000-8000-000000000001",
+  "linked_at": "2026-12-03T11:00:00.000000000Z",
+  "entity_id": "puda:S-0412",
+  "role": "input",
+  "run_id": "7d0c9a7e-3c2b-4b8e-9a51-2f7e6d1c0b44",
+  "machine_id": null,
+  "command_id": null,
+  "source": "cli",
+  "username": "zhao",
+  "retracts": "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10"
+}

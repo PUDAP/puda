@@ -1,0 +1,12 @@
+{
+  "link_id": "0193a8f3-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+  "linked_at": "2026-12-03T14:32:10.000000000Z",
+  "entity_id": "mes:SN-88231",
+  "role": "subject",
+  "run_id": "run-905",
+  "machine_id": "scanner-line2",
+  "command_id": null,
+  "source": "edge",
+  "username": null,
+  "retracts": null
+}

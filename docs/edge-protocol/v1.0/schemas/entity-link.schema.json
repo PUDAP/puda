@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.puda.co/schemas/edge-protocol/1.0/entity-link.schema.json",
+  "title": "Entity link event (puda.entity.link)",
+  "description": "One append-only link between an entity and a run. A row with `retracts` set cancels the link it names and copies that link's entity_id, role, run_id, machine_id and command_id.",
+  "type": "object",
+  "required": [
+    "link_id",
+    "linked_at",
+    "entity_id",
+    "role",
+    "run_id",
+    "machine_id",
+    "command_id",
+    "source",
+    "username",
+    "retracts"
+  ],
+  "properties": {
+    "link_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID (the CLI uses v7). Unique; receivers de-duplicate on it."
+    },
+    "linked_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+      "description": "When the link was recorded (an edge scan: when it was scanned). Not the execution time."
+    },
+    "entity_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}$",
+      "description": "Namespaced entity ID `prefix:value`, split on the first colon. `puda:` is the built-in registry; other prefixes are external and opaque. Case-sensitive; compared exactly."
+    },
+    "role": {
+      "enum": [
+        "input",
+        "output",
+        "subject",
+        "context"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "machine_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "command_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[!-~]{1,128}$"
+    },
+    "source": {
+      "enum": [
+        "cli",
+        "edge",
+        "external"
+      ]
+    },
+    "username": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "PUDA login of the CLI user; null for edge and external sources."
+    },
+    "retracts": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

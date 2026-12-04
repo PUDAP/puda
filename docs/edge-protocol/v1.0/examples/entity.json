@@ -1,0 +1,12 @@
+{
+  "entity_id": "puda:ENG-88231",
+  "version": 1,
+  "kind": "engine",
+  "label": "2.0L I4, line 2",
+  "attributes": {
+    "model": "EA888",
+    "displacement_l": 2.0
+  },
+  "username": "zhao",
+  "created_at": "2026-12-03T09:00:00.000000000Z"
+}
