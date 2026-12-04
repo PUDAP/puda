@@ -1,7 +1,7 @@
 [project]
 name = "reductstore-logger"
 version = "1.0.0"
-description = "Logger service that listens to NATS command/response/telemetry streams and logs to ReductStore (PUDA Edge Protocol 1.0)"
+description = "Logger service that listens to NATS command/response/telemetry/entity streams and logs to ReductStore (PUDA Edge Protocol 1.0)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

@@ -1,10 +1,10 @@
 """
-Logger service that listens to NATS command, response, and telemetry
+Logger service that listens to NATS command, response, telemetry and entity
 subjects and writes them to ReductStore.
 
 Speaks PUDA Edge Protocol 1.0 (docs/edge-protocol/edge-protocol-v1.0.md) as
 an observer: it never subscribes to `cmd.immediate`, `cmd.ping` or `update`,
-and never updates or deletes the provisioned response streams.
+and never updates or deletes the provisioned response and entity streams.
 """
 from __future__ import annotations
 
@@ -34,7 +34,13 @@ from nats.js.api import (
 from nats.js.errors import NotFoundError
 from puda import e2e
 
-from reduct_client import ENTRY_COMMANDS, ENTRY_TELEMETRY, ReductClient
+from reduct_client import (
+    ENTRY_COMMANDS,
+    ENTRY_ENTITIES,
+    ENTRY_ENTITY_LINKS,
+    ENTRY_TELEMETRY,
+    ReductClient,
+)
 
 load_dotenv()
 
@@ -53,29 +59,75 @@ TELEMETRY_HEALTH_SUBJECT = f"{NAMESPACE}.*.tlm.health"
 TELEMETRY_STREAM_SUBJECT = f"{NAMESPACE}.*.tlm.stream.>"
 RESPONSE_QUEUE_SUBJECT = f"{NAMESPACE}.*.cmd.response.queue"
 RESPONSE_IMMEDIATE_SUBJECT = f"{NAMESPACE}.*.cmd.response.immediate"
+ENTITY_LINK_SUBJECT = f"{NAMESPACE}.entity.link"
+ENTITY_ADD_SUBJECT = f"{NAMESPACE}.entity.add"
+ENTITY_EVENTS_SUBJECT = f"{NAMESPACE}.entity.*"
 
 STREAM_RESPONSE_QUEUE = "RESPONSE_QUEUE"
 STREAM_RESPONSE_IMMEDIATE = "RESPONSE_IMMEDIATE"
-RESPONSE_STREAMS = {
+STREAM_ENTITY_EVENTS = "ENTITY_EVENTS"
+# Stream -> filter subject of this logger's durable consumer.
+STREAMS = {
     STREAM_RESPONSE_QUEUE: RESPONSE_QUEUE_SUBJECT,
     STREAM_RESPONSE_IMMEDIATE: RESPONSE_IMMEDIATE_SUBJECT,
+    STREAM_ENTITY_EVENTS: ENTITY_EVENTS_SUBJECT,
 }
-# Provisioned response stream settings (spec §5).
+# Provisioned stream settings (spec §5, infra/nats/jetstream/streams/*.json),
+# used only to create a missing stream and to report mismatches.
 RESPONSE_STREAM_MAX_AGE = 24 * 3600  # seconds
+ENTITY_STREAM_MAX_AGE = 30 * 24 * 3600  # seconds
+STREAM_CONFIGS = {
+    STREAM_RESPONSE_QUEUE: StreamConfig(
+        name=STREAM_RESPONSE_QUEUE,
+        subjects=[RESPONSE_QUEUE_SUBJECT],
+        retention=RetentionPolicy.INTEREST,
+        storage=StorageType.FILE,
+        max_age=RESPONSE_STREAM_MAX_AGE,
+    ),
+    STREAM_RESPONSE_IMMEDIATE: StreamConfig(
+        name=STREAM_RESPONSE_IMMEDIATE,
+        subjects=[RESPONSE_IMMEDIATE_SUBJECT],
+        retention=RetentionPolicy.INTEREST,
+        storage=StorageType.FILE,
+        max_age=RESPONSE_STREAM_MAX_AGE,
+    ),
+    STREAM_ENTITY_EVENTS: StreamConfig(
+        name=STREAM_ENTITY_EVENTS,
+        subjects=[ENTITY_LINK_SUBJECT, ENTITY_ADD_SUBJECT],
+        retention=RetentionPolicy.INTEREST,
+        storage=StorageType.FILE,
+        max_age=ENTITY_STREAM_MAX_AGE,
+        duplicate_window=120,
+    ),
+}
 
 QUEUE_CMD_REQUESTS = "reductstore_logger_cmd_requests"
 QUEUE_TELEMETRY = "reductstore_logger_telemetry"
 QUEUE_TELEMETRY_STREAM = "reductstore_logger_telemetry_stream"
 DURABLE_RESP_QUEUE = "reductstore_logger_resp_queue"
 DURABLE_RESP_IMMEDIATE = "reductstore_logger_resp_immediate"
-RESPONSE_CONSUMERS = {
+DURABLE_ENTITY_EVENTS = "reductstore_logger_entity_events"
+CONSUMERS = {
     STREAM_RESPONSE_QUEUE: DURABLE_RESP_QUEUE,
     STREAM_RESPONSE_IMMEDIATE: DURABLE_RESP_IMMEDIATE,
+    STREAM_ENTITY_EVENTS: DURABLE_ENTITY_EVENTS,
 }
 
 KEYRING_POLL_SECONDS = 2
 # machine_id and telemetry stream names (spec §3, §12); safe as entry names.
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+# Entity events (spec §12.1, entity-link / entity schemas).
+ENTITY_ID_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}")
+REGISTRY_ID_PATTERN = re.compile(r"puda:[!-~]{1,128}")
+UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+COMMAND_ID_PATTERN = re.compile(r"[!-~]{1,128}")
+TIMESTAMP_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
+LINK_KEYS = ("link_id", "linked_at", "entity_id", "role", "run_id", "machine_id",
+             "command_id", "source", "username", "retracts")
+ENTITY_KEYS = ("entity_id", "version", "kind", "label", "attributes", "username", "created_at")
+LINK_ROLES = ("input", "output", "subject", "context")
+LINK_SOURCES = ("cli", "edge", "external")
 
 
 
@@ -311,6 +363,84 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
     return timestamp, labels
 
 
+def _require(payload: Any, keys: tuple[str, ...], what: str) -> dict:
+    if not isinstance(payload, dict):
+        raise InvalidMessage(f"{what} must be a JSON object")
+    missing = [key for key in keys if key not in payload]
+    if missing:
+        raise InvalidMessage(f"{what} is missing {', '.join(missing)}")
+    return payload
+
+
+def _match(pattern: re.Pattern, value: Any, name: str, nullable: bool = False) -> None:
+    if value is None and nullable:
+        return
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise InvalidMessage(f"invalid {name}")
+
+
+def _optional_str(value: Any, name: str, max_length: int = 0) -> None:
+    if value is not None and (not isinstance(value, str) or (max_length and len(value) > max_length)):
+        raise InvalidMessage(f"invalid {name}")
+
+
+def event_timestamp(value: Any, name: str) -> datetime:
+    """A §4.3 UTC timestamp (`Z`, up to 9 fractional digits)."""
+    _match(TIMESTAMP_PATTERN, value, name)
+    timestamp = parse_iso_timestamp(value)
+    if timestamp is None:
+        raise InvalidMessage(f"invalid {name}")
+    return timestamp
+
+
+def link_labels(payload: Any) -> tuple[datetime, dict]:
+    """Validate a `puda.entity.link` event (§12.1) and map it to labels."""
+    link = _require(payload, LINK_KEYS, "entity link")
+    _match(UUID_PATTERN, link["link_id"], "link_id")
+    timestamp = event_timestamp(link["linked_at"], "linked_at")
+    _match(ENTITY_ID_PATTERN, link["entity_id"], "entity_id")
+    if link["role"] not in LINK_ROLES:
+        raise InvalidMessage("invalid role")
+    run_id = link["run_id"]
+    if not isinstance(run_id, str) or not 0 < len(run_id) <= 128:
+        raise InvalidMessage("invalid run_id")
+    _match(ID_PATTERN, link["machine_id"], "machine_id", nullable=True)
+    _match(COMMAND_ID_PATTERN, link["command_id"], "command_id", nullable=True)
+    if link["source"] not in LINK_SOURCES:
+        raise InvalidMessage("invalid source")
+    _optional_str(link["username"], "username")
+    _match(UUID_PATTERN, link["retracts"], "retracts", nullable=True)
+    labels = {
+        key: link[key]
+        for key in ("link_id", "entity_id", "role", "run_id", "source",
+                    "machine_id", "command_id", "retracts")
+    }
+    return timestamp, labels
+
+
+def entity_labels(payload: Any) -> tuple[datetime, dict]:
+    """Validate a `puda.entity.add` registry version (§12.1) and map it to labels."""
+    entity = _require(payload, ENTITY_KEYS, "entity")
+    _match(REGISTRY_ID_PATTERN, entity["entity_id"], "entity_id")
+    version = entity["version"]
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise InvalidMessage("invalid version")
+    kind = entity["kind"]
+    if not isinstance(kind, str) or not 0 < len(kind) <= 64:
+        raise InvalidMessage("invalid kind")
+    _optional_str(entity["label"], "label", max_length=256)
+    if not isinstance(entity["attributes"], dict):
+        raise InvalidMessage("invalid attributes")
+    _optional_str(entity["username"], "username")
+    timestamp = event_timestamp(entity["created_at"], "created_at")
+    labels = {
+        "entity_id": entity["entity_id"],
+        "version": version,
+        "kind": compact_label(kind),
+    }
+    return timestamp, labels
+
+
 def is_e2e_frame(data: bytes) -> bool:
     return len(data) >= 34 and data[:2] == b"\xe2\x01"
 
@@ -401,8 +531,9 @@ class LoggerService:
     # --- JetStream objects (§5) ----------------------------------------------
 
     async def ensure_streams(self) -> None:
-        """Check the response streams; create only missing ones, never update."""
-        for name, subject in RESPONSE_STREAMS.items():
+        """Check the observed streams; create only missing ones, never update."""
+        for name, subject in STREAMS.items():
+            spec = STREAM_CONFIGS[name]
             try:
                 info = await self.js.stream_info(name)
             except NotFoundError:
@@ -411,28 +542,20 @@ class LoggerService:
                     "with the protocol 1.0 settings",
                     name,
                 )
-                await self.js.add_stream(
-                    config=StreamConfig(
-                        name=name,
-                        subjects=[subject],
-                        retention=RetentionPolicy.INTEREST,
-                        storage=StorageType.FILE,
-                        max_age=RESPONSE_STREAM_MAX_AGE,
-                    )
-                )
+                await self.js.add_stream(config=spec)
             else:
                 cfg = info.config
                 if cfg.retention == RetentionPolicy.WORK_QUEUE:
                     raise ValueError(
                         f"Stream {name} uses workqueue retention; a logger consumer "
-                        "would steal responses from clients. Reprovision it with "
-                        "interest retention"
+                        "would steal messages from other consumers. Reprovision it "
+                        f"with {spec.retention.value} retention"
                     )
                 if (
-                    subject not in (cfg.subjects or [])
-                    or cfg.retention != RetentionPolicy.INTEREST
-                    or cfg.storage != StorageType.FILE
-                    or cfg.max_age != RESPONSE_STREAM_MAX_AGE
+                    not set(spec.subjects) <= set(cfg.subjects or [])
+                    or cfg.retention != spec.retention
+                    or cfg.storage != spec.storage
+                    or cfg.max_age != spec.max_age
                 ):
                     logger.warning(
                         "Stream %s does not match the provisioned settings "
@@ -448,7 +571,7 @@ class LoggerService:
 
     async def ensure_consumer(self, stream: str, subject: str) -> ConsumerConfig:
         """Create this logger's durable push consumer if missing and return it."""
-        durable = RESPONSE_CONSUMERS[stream]
+        durable = CONSUMERS[stream]
         try:
             info = await self.js.consumer_info(stream, durable)
         except NotFoundError:
@@ -490,22 +613,23 @@ class LoggerService:
 
         # Bind to the explicitly created durables; subscribe_bind never creates
         # streams or consumers implicitly.
-        for stream, subject in RESPONSE_STREAMS.items():
+        for stream, subject in STREAMS.items():
             config = await self.ensure_consumer(stream, subject)
             await self.js.subscribe_bind(
                 stream=stream,
                 config=config,
-                consumer=RESPONSE_CONSUMERS[stream],
-                cb=self._on_response,
+                consumer=CONSUMERS[stream],
+                cb=self._on_entity_event if stream == STREAM_ENTITY_EVENTS else self._on_response,
                 manual_ack=True,
             )
         logger.info(
-            "Subscribed to %s, %s, %s, %s, %s",
+            "Subscribed to %s, %s, %s, %s, %s, %s",
             CMD_QUEUE_SUBJECT,
             TELEMETRY_HEALTH_SUBJECT,
             TELEMETRY_STREAM_SUBJECT,
             RESPONSE_QUEUE_SUBJECT,
             RESPONSE_IMMEDIATE_SUBJECT,
+            ENTITY_EVENTS_SUBJECT,
         )
 
     async def _on_command_request(self, msg: Msg) -> None:
@@ -513,6 +637,23 @@ class LoggerService:
 
     async def _on_response(self, msg: Msg) -> None:
         await self._write_command(msg, msg_type="response")
+
+    async def _on_entity_event(self, msg: Msg) -> None:
+        async def write(payload: Any, raw: bytes) -> None:
+            if msg.subject == ENTITY_LINK_SUBJECT:
+                timestamp, labels = link_labels(payload)
+                entry, key = ENTRY_ENTITY_LINKS, ("link_id",)
+            elif msg.subject == ENTITY_ADD_SUBJECT:
+                timestamp, labels = entity_labels(payload)
+                entry, key = ENTRY_ENTITIES, ("entity_id", "version")
+            else:
+                raise InvalidMessage("unsupported entity subject")
+            # Redeliveries and publish retries repeat events (§12.1): an event
+            # already stored is acked without a second record.
+            if not await self.db.write_once(entry, raw, timestamp, labels, key):
+                logger.info("Entity event on %s already stored", msg.subject)
+
+        await self._handle(msg, "entity event", write)
 
     async def _on_telemetry(self, msg: Msg) -> None:
         async def write(payload: Any, raw: bytes) -> None:
