@@ -49,3 +49,36 @@ CREATE INDEX IF NOT EXISTS idx_command_log_machine_id ON command_log(machine_id)
 CREATE INDEX IF NOT EXISTS idx_command_log_run_id ON command_log(run_id);
 CREATE INDEX IF NOT EXISTS idx_command_log_step_number ON command_log(step_number);
 CREATE INDEX IF NOT EXISTS idx_command_log_created_at ON command_log(created_at);
+
+-- 4. THE ENTITY TABLE (Edge Protocol §12.1, puda.entity.add)
+-- Append-only versions of registry entities; the highest version is current.
+CREATE TABLE IF NOT EXISTS entity (
+    entity_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT,
+    attributes TEXT NOT NULL, -- JSON object
+    username TEXT,
+    created_at TEXT NOT NULL, -- UTC ISO 8601 with nanoseconds
+    PRIMARY KEY (entity_id, version)
+);
+
+-- 5. THE ENTITY_LINK TABLE (Edge Protocol §12.1, puda.entity.link)
+-- Append-only links between entities and runs. A row with retracts set
+-- cancels the link it names; a link is active when neither applies.
+CREATE TABLE IF NOT EXISTS entity_link (
+    link_id TEXT PRIMARY KEY,
+    entity_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('input', 'output', 'subject', 'context')),
+    run_id TEXT NOT NULL REFERENCES run(run_id),
+    machine_id TEXT,
+    command_id TEXT,
+    source TEXT NOT NULL CHECK (source IN ('cli', 'edge', 'external')),
+    username TEXT,
+    retracts TEXT REFERENCES entity_link(link_id),
+    linked_at TEXT NOT NULL -- UTC ISO 8601 with nanoseconds
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at);
+CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id);
+CREATE INDEX IF NOT EXISTS idx_entity_link_retracts ON entity_link(retracts);
