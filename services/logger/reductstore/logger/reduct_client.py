@@ -65,9 +65,12 @@ class ReductClient:
         )
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Drop the HTTP client.
+
+        reduct-py's Client has no close(): outside ``async with`` it opens a
+        session per request, so there is nothing left to release.
+        """
         if self._client is not None:
-            await self._client.close()
             self._client = None
             self._bucket = None
             logger.info("Closed ReductStore connection")

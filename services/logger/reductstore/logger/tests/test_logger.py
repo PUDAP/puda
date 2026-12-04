@@ -570,6 +570,15 @@ async def test_write_once_other_errors_propagate():
         await client.write_once("entities", b"{}", TS, {"entity_id": "puda:A"}, ("entity_id",))
 
 
+async def test_close_with_real_client_does_not_raise():
+    from reduct import Client
+    from reduct_client import ReductClient
+    client = ReductClient("http://unused", "t", "b")
+    client._client = Client("http://unused", api_token="t")
+    await client.close()
+    assert client._client is None
+
+
 # --- E2E config -----------------------------------------------------------------------
 
 
