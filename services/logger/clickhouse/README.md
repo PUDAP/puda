@@ -25,8 +25,12 @@ Breaking release, no backward compatibility:
   Existing databases must run
   [server/initdb/002-split-events.sql](server/initdb/002-split-events.sql) once
   (idempotent; it adds the column) before upgrading the logger (see [server/MIGRATION.md](server/MIGRATION.md)).
+- Entity events (§12.1): `puda.entity.link` and `puda.entity.add` are stored in
+  `entity_links` and `entities` from `ENTITY_EVENTS`. Existing databases must run
+  [server/initdb/003-entities.sql](server/initdb/003-entities.sql) once before
+  upgrading the logger.
 - Immediate commands are recorded only from `RESPONSE_IMMEDIATE`; the logger never
   subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
-- Response streams belong to the provisioner (`setup_streams.sh`). The logger never
-  updates or deletes them; a missing one is created with the spec settings
-  (interest retention, file storage, 24 h max age) and a warning.
+- Response streams and `ENTITY_EVENTS` belong to the provisioner (`setup_streams.sh`).
+  The logger never updates or deletes them; a missing one is created with the
+  spec settings and a warning.

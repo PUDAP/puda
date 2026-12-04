@@ -13,7 +13,14 @@ def test_server_pins_verified_latest_stable_image():
 
 def test_protocol_1_0_schema_is_fresh_split_tables_only():
     initdb = ROOT.parent / "server/initdb"
-    assert sorted(p.name for p in initdb.glob("*.sql")) == ["002-split-events.sql"]
+    assert sorted(p.name for p in initdb.glob("*.sql")) == [
+        "002-split-events.sql", "003-entities.sql"]
+    entities = (initdb / "003-entities.sql").read_text()
+    assert "puda.entity_links" in entities and "puda.entities" in entities
+    assert entities.count("ENGINE = ReplacingMergeTree") == 2
+    assert "ORDER BY (entity_id, linked_at, link_id)" in entities
+    assert "ORDER BY (entity_id, version)" in entities
+    assert "DROP" not in entities.upper()
     text = (initdb / "002-split-events.sql").read_text()
     assert "puda.command_logs" in text and "puda.telemetry" in text
     assert "data String" in text and "protocol_version LowCardinality(String)" in text

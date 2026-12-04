@@ -11,9 +11,11 @@ from nats.js.errors import NotFoundError
 from puda import e2e
 
 from storage import (
+    ENTITY_STREAM,
     RESPONSE_STREAMS,
     ClickHouse,
     Config,
+    ensure_entity_stream,
     ensure_response_streams,
     to_row,
     timestamp_ns as timestamp_ns,
@@ -31,6 +33,11 @@ RESPONSE_CONSUMERS = {
     "RESPONSE_QUEUE": "clickhouse_logger_responses_queue",
     "RESPONSE_IMMEDIATE": "clickhouse_logger_responses_immediate",
 }
+# Durable JetStream consumers: (stream, filter subject, durable/queue group).
+DURABLES = (
+    *((stream, subject, RESPONSE_CONSUMERS[stream]) for stream, subject in RESPONSE_STREAMS.items()),
+    (ENTITY_STREAM, "puda.entity.>", "clickhouse_logger_entity_events"),
+)
 
 
 class Subscriber:
@@ -71,8 +78,8 @@ class Subscriber:
 
     async def ensure_streams(self):
         await ensure_response_streams(self.js, log)
-        for stream, subject in RESPONSE_STREAMS.items():
-            durable = RESPONSE_CONSUMERS[stream]
+        await ensure_entity_stream(self.js, log)
+        for stream, subject, durable in DURABLES:
             try:
                 info = await self.js.consumer_info(stream, durable)
             except NotFoundError:
@@ -102,13 +109,13 @@ class Subscriber:
                     or c.max_ack_pending != self.config.max_ack_pending
                 ):
                     raise ValueError(
-                        "Incompatible ClickHouse response consumer; review broker configuration"
+                        "Incompatible ClickHouse durable consumer; review broker configuration"
                     )
 
     async def receive(self, msg):
         await self.queue.put((msg, False))
 
-    async def receive_response(self, msg):
+    async def receive_durable(self, msg):
         await self.queue.put((msg, True))
 
     async def subscribe(self):
@@ -121,15 +128,14 @@ class Subscriber:
             subscriptions.append(
                 await self.nc.subscribe(subject, queue=group, cb=self.receive, **limits)
             )
-        for stream, subject in RESPONSE_STREAMS.items():
-            durable = RESPONSE_CONSUMERS[stream]
+        for stream, subject, durable in DURABLES:
             subscriptions.append(
                 await self.js.subscribe(
                     subject,
                     stream=stream,
                     durable=durable,
                     queue=durable,
-                    cb=self.receive_response,
+                    cb=self.receive_durable,
                     manual_ack=True,
                     **limits,
                 )
@@ -156,14 +162,14 @@ class Subscriber:
                     await self.sync_keyring()
                     plain = self.config.context.open_payload(msg.subject, msg.data)
             except Exception:
-                log.error("Message decryption failed; retrying response if durable")
+                log.error("Message decryption failed; retrying if durable")
                 if jetstream:
                     await self.finish(msg, "nak")
                 continue
             try:
                 rows.append(to_row(msg.subject, plain))
             except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-                log.error("Invalid message discarded; terminating response if durable")
+                log.error("Invalid message discarded; terminating if durable")
                 if jetstream:
                     await self.finish(msg, "term")
                 continue
@@ -176,7 +182,7 @@ class Subscriber:
             await asyncio.to_thread(self.sink.write, rows)
         except Exception:
             log.error(
-                "ClickHouse batch write failed; durable responses retry; core traffic may be lost"
+                "ClickHouse batch write failed; durable messages retry; core traffic may be lost"
             )
             for msg in responses:
                 await self.finish(msg, "nak")
