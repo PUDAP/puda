@@ -31,25 +31,7 @@ CREATE TABLE IF NOT EXISTS run (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 3. THE SAMPLE TABLE (when runs are executed, they create samples)
-CREATE TABLE IF NOT EXISTS sample (
-    sample_id TEXT PRIMARY KEY,
-    run_id TEXT REFERENCES run(run_id) ON DELETE CASCADE,
-    data_payload TEXT, -- JSON object
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- 4. THE MEASUREMENT TABLE
--- A sample can have multiple measurements.
--- Each measurement records a property (what is being measured) and the method used to measure it.
-CREATE TABLE IF NOT EXISTS measurement (
-    measurement_id TEXT PRIMARY KEY,
-    sample_id TEXT REFERENCES sample(sample_id) ON DELETE CASCADE,
-    data_payload TEXT, -- JSON object
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- 5. THE COMMAND_LOG TABLE
+-- 3. THE COMMAND_LOG TABLE
 -- Logs all command responses received from machines via NATS
 CREATE TABLE IF NOT EXISTS command_log (
     command_log_id INTEGER PRIMARY KEY AUTOINCREMENT,
