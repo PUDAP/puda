@@ -1,6 +1,6 @@
 # postgres-logger
 
-Logs queued commands and all command responses seen on NATS to PostgreSQL.
+Logs queued commands, all command responses and entity events seen on NATS to PostgreSQL.
 
 Requires PUDA Edge Protocol 1.0 (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+). Messages without a
 supported `header.protocol_version` (major `1`) are rejected and not stored.
@@ -9,6 +9,8 @@ supported `header.protocol_version` (major `1`) are rejected and not stored.
 
 The logger subscribes to:
 - `puda.*.cmd.response.queue` and `puda.*.cmd.response.immediate` (durable consumers, explicit acks)
+- `puda.entity.link` and `puda.entity.add` on `ENTITY_EVENTS` (durable consumer, explicit acks; see
+  [Entity events](#entity-events))
 - `puda.*.cmd.queue` on core NATS, in the queue group `puda_logger_postgres_commands`, so replicas
   store each command once. `COMMAND_QUEUE` is a work queue and is never consumed. Core NATS has no
   redelivery: a command that arrives while the logger is down, or that cannot be stored, is skipped
@@ -38,6 +40,46 @@ command and its response can be joined exactly on `command_id` (`idx_command_log
 Messages without `command_id` (older clients/edges, immediate commands) are still stored with
 `command_id = NULL`; never rely on it being present. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `NULL`.
 
+### Entity events
+
+Entity events (Edge Protocol 1.0 §12.1) are read from `ENTITY_EVENTS` by the durable consumer
+`logger_entity_events` (filter `puda.entity.*`). Payloads are opened like responses (E2E, subject as AAD)
+and checked against the contract (required keys, entity ID pattern, enums, UUIDs, timestamps, `puda:`
+for registry versions). Invalid payloads are terminated and not stored; failed decrypts and inserts are
+redelivered; a message is acked after its insert commits. Both tables are append-only, and repeats are
+ignored with `ON CONFLICT DO NOTHING`.
+
+`entity_link` (from `puda.entity.link`, de-duplicated on `link_id`):
+
+| Column | Type | Source |
+|---|---|---|
+| `link_id` | `UUID` PK | `link_id` |
+| `entity_id` | `TEXT NOT NULL` | `entity_id` (`prefix:value`) |
+| `role` | `TEXT NOT NULL` (`input`/`output`/`subject`/`context`) | `role` |
+| `run_id` | `TEXT NOT NULL` FK `run(run_id)` | `run_id`; the run is created on first use, as for `command_log` |
+| `machine_id`, `command_id` | `TEXT` | optional scope |
+| `source` | `TEXT NOT NULL` (`cli`/`edge`/`external`) | `source` |
+| `username` | `TEXT` | `username` |
+| `retracts` | `UUID` (no FK: events can arrive out of order) | `link_id` of the link this row cancels |
+| `linked_at` | `TIMESTAMP NOT NULL` | `linked_at` (UTC) |
+
+Indexes: `idx_entity_link_entity (entity_id, linked_at)`, `idx_entity_link_run (run_id)`.
+
+`entity` (from `puda.entity.add`, de-duplicated on `(entity_id, version)`; the highest version is current):
+`entity_id TEXT`, `version INTEGER`, `kind TEXT`, `label TEXT`, `attributes JSONB`, `username TEXT`,
+`created_at TIMESTAMP`, primary key `(entity_id, version)`.
+
+Active links of an entity (not retractions, and not retracted):
+
+```sql
+SELECT l.*
+FROM entity_link l
+WHERE l.entity_id = 'puda:S-0412'
+  AND l.retracts IS NULL
+  AND NOT EXISTS (SELECT 1 FROM entity_link r WHERE r.retracts = l.link_id)
+ORDER BY l.linked_at;
+```
+
 ### Schema migrations
 
 `../server/init.sql` only runs when the database is first created. On startup, before subscribing or
@@ -48,14 +90,15 @@ so existing databases are upgraded in place; no table is dropped or rewritten:
 ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id);
 ALTER TABLE command_log ADD COLUMN IF NOT EXISTS message_type TEXT;
+-- plus CREATE TABLE / CREATE INDEX IF NOT EXISTS for entity and entity_link, as in init.sql
 ```
 
 The logger's database user must own `command_log` (or have `ALTER`/`CREATE` rights) for this; otherwise
-run the two statements once as the owner. Building the index briefly blocks writes on a large table.
+run the statements once as the owner. Building the index briefly blocks writes on a large table.
 
 Note: It never subscribes to `puda.*.cmd.immediate`, `cmd.ping` or `update` subjects; immediate commands are recorded from `RESPONSE_IMMEDIATE`.
 
-The `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`). The logger only checks them (`STREAM.INFO`) and never creates, updates or deletes a stream; startup fails if one is missing. It uses one durable consumer per stream (`logger_resp_queue`, `logger_resp_immediate`) with explicit acks, so interest retention keeps messages while the logger is down (up to the 24 h `max_age`). Failed decrypts or database inserts are redelivered; invalid envelopes are terminated.
+The `RESPONSE_QUEUE`, `RESPONSE_IMMEDIATE` and `ENTITY_EVENTS` streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`). The logger only checks them (`STREAM.INFO`) and never creates, updates or deletes a stream; startup fails if one is missing. It uses one durable consumer per stream (`logger_resp_queue`, `logger_resp_immediate`, `logger_entity_events`) with explicit acks, so interest retention keeps responses while the logger is down (up to the 24 h `max_age`); `ENTITY_EVENTS` uses interest retention too (30-day `max_age`), so nothing is kept while no logger consumer exists. Failed decrypts or database inserts are redelivered; invalid envelopes are terminated.
 
 ## Upgrading to 0.2.x
 
@@ -126,4 +169,4 @@ docker push ghcr.io/pudap/postgres-logger:latest
 - **Durable subscriptions**: Uses durable consumers to ensure no messages are lost
 - **Auto-reconnection**: Automatically reconnects to NATS if connection is lost
 - **Error handling**: Gracefully handles parsing errors and continues logging
-- **Indexed queries**: Database tables include indexes for efficient querying by machine_id, run_id, and timestamps
+- **Indexed queries**: Database tables include indexes for efficient querying by machine_id, run_id, entity_id and timestamps

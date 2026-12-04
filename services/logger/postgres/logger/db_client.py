@@ -1,7 +1,10 @@
 """PostgreSQL database client for PUDA platform."""
 
+import json
 import os
 import logging
+import re
+from datetime import datetime
 from typing import Optional
 import psycopg
 from psycopg.rows import dict_row
@@ -19,7 +22,89 @@ SCHEMA_MIGRATIONS = (
     "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)",
     # Commands are logged as well as responses; header.message_type tells them apart.
     "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS message_type TEXT",
+    # Entity events (Edge Protocol 1.0 §12.1); same statements as init.sql.
+    "CREATE TABLE IF NOT EXISTS entity ( entity_id TEXT NOT NULL, version INTEGER NOT NULL, "
+    "kind TEXT NOT NULL, label TEXT, attributes JSONB NOT NULL, username TEXT, "
+    "created_at TIMESTAMP NOT NULL, PRIMARY KEY (entity_id, version) )",
+    "CREATE TABLE IF NOT EXISTS entity_link ( link_id UUID PRIMARY KEY, entity_id TEXT NOT NULL, "
+    "role TEXT NOT NULL CHECK (role IN ('input', 'output', 'subject', 'context')), "
+    "run_id TEXT NOT NULL REFERENCES run(run_id), machine_id TEXT, command_id TEXT, "
+    "source TEXT NOT NULL CHECK (source IN ('cli', 'edge', 'external')), username TEXT, "
+    "retracts UUID, linked_at TIMESTAMP NOT NULL )",
+    "CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at)",
+    "CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id)",
 )
+
+# Entity event validation (docs/edge-protocol/v1.0/schemas/entity-link.schema.json, entity.schema.json)
+ENTITY_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}$")
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$")
+MACHINE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+COMMAND_ID_RE = re.compile(r"^[!-~]{1,128}$")
+LINK_KEYS = ("link_id", "linked_at", "entity_id", "role", "run_id", "machine_id", "command_id",
+             "source", "username", "retracts")
+ENTITY_KEYS = ("entity_id", "version", "kind", "label", "attributes", "username", "created_at")
+ROLES = ("input", "output", "subject", "context")
+SOURCES = ("cli", "edge", "external")
+MAX_INTEGER = 2**31 - 1  # PostgreSQL INTEGER
+
+
+def _check(ok: bool, field: str) -> None:
+    if not ok:
+        raise ValueError(f"invalid {field}")
+
+
+def _is_str(value, pattern=None, max_len=None, nullable=False) -> bool:
+    if value is None:
+        return nullable
+    return (isinstance(value, str) and (pattern is None or pattern.fullmatch(value) is not None)
+            and (max_len is None or len(value) <= max_len))
+
+
+def _is_timestamp(value) -> bool:
+    if not _is_str(value, TIMESTAMP_RE):
+        return False
+    try:
+        datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return False
+    return True
+
+
+def parse_entity_link(payload: bytes) -> dict:
+    """Parse and validate a puda.entity.link payload; raise ValueError if invalid."""
+    link = json.loads(payload)
+    _check(isinstance(link, dict), "payload")
+    missing = [key for key in LINK_KEYS if key not in link]
+    _check(not missing, f"payload, missing {missing}")
+    _check(_is_str(link["link_id"], UUID_RE), "link_id")
+    _check(_is_timestamp(link["linked_at"]), "linked_at")
+    _check(_is_str(link["entity_id"], ENTITY_ID_RE), "entity_id")
+    _check(link["role"] in ROLES, "role")
+    _check(_is_str(link["run_id"]) and 0 < len(link["run_id"]) <= 128, "run_id")
+    _check(_is_str(link["machine_id"], MACHINE_ID_RE, nullable=True), "machine_id")
+    _check(_is_str(link["command_id"], COMMAND_ID_RE, nullable=True), "command_id")
+    _check(link["source"] in SOURCES, "source")
+    _check(_is_str(link["username"], nullable=True), "username")
+    _check(_is_str(link["retracts"], UUID_RE, nullable=True), "retracts")
+    return link
+
+
+def parse_entity(payload: bytes) -> dict:
+    """Parse and validate a puda.entity.add payload (puda: registry only); raise ValueError if invalid."""
+    entity = json.loads(payload)
+    _check(isinstance(entity, dict), "payload")
+    missing = [key for key in ENTITY_KEYS if key not in entity]
+    _check(not missing, f"payload, missing {missing}")
+    _check(_is_str(entity["entity_id"], ENTITY_ID_RE) and entity["entity_id"].startswith("puda:"), "entity_id")
+    version = entity["version"]
+    _check(isinstance(version, int) and not isinstance(version, bool) and 1 <= version <= MAX_INTEGER, "version")
+    _check(_is_str(entity["kind"], max_len=64) and entity["kind"] != "", "kind")
+    _check(_is_str(entity["label"], max_len=256, nullable=True), "label")
+    _check(isinstance(entity["attributes"], dict), "attributes")
+    _check(_is_str(entity["username"], nullable=True), "username")
+    _check(_is_timestamp(entity["created_at"]), "created_at")
+    return entity
 
 
 def valid_command_id(value):
@@ -141,21 +226,6 @@ class DatabaseClient:
             cur.execute(sql, params)
             return cur.fetchall()
 
-
-    def insert_measurement(self, measurement: dict) -> None:
-        """Insert a measurement into the database."""
-        self.query(
-            "INSERT INTO measurements (measurement_id, measurement_name, measurement_value) VALUES (%(measurement_id)s, %(measurement_name)s, %(measurement_value)s)",
-            measurement
-        )
-
-    def insert_sample(self, sample: dict) -> None:
-        """Insert a sample into the database."""
-        self.query(
-            "INSERT INTO samples (sample_id, sample_name, sample_value) VALUES (%(sample_id)s, %(sample_name)s, %(sample_value)s)",
-            sample
-        )
-    
     def insert_command_log(self, message: NATSMessage, command_type: str) -> None:
         """Insert a command log entry into the database.
         
@@ -222,4 +292,52 @@ class DatabaseClient:
             conn.rollback()  # type: ignore[attr-defined]  # pylint: disable=no-member
             logger.exception("Failed to insert command log for run_id=%s; transaction rolled back", run_id)
             raise
-        
+
+    def _write(self, statements: list[tuple[str, dict]]) -> None:
+        """Execute (sql, params) statements in one transaction; roll back and raise on failure."""
+        if self._conn is None or getattr(self._conn, 'closed', False):
+            self.connect()
+        conn = self._conn
+        if conn is None:
+            raise RuntimeError("Failed to establish database connection")
+        try:
+            with conn.cursor() as cur:  # type: ignore[attr-defined]  # pylint: disable=no-member
+                for sql, params in statements:
+                    cur.execute(sql, params)
+            conn.commit()  # type: ignore[attr-defined]  # pylint: disable=no-member
+        except Exception:
+            conn.rollback()  # type: ignore[attr-defined]  # pylint: disable=no-member
+            raise
+
+    def insert_entity_link(self, link: dict) -> None:
+        """Insert a validated entity link (parse_entity_link); a repeated link_id is ignored.
+
+        entity_link.run_id references run, so the run is created first, as for command_log.
+        """
+        self._write([
+            ("INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
+             {'run_id': link['run_id']}),
+            (
+                """
+                INSERT INTO entity_link (link_id, entity_id, role, run_id, machine_id, command_id, source, username, retracts, linked_at)
+                VALUES (%(link_id)s, %(entity_id)s, %(role)s, %(run_id)s, %(machine_id)s, %(command_id)s, %(source)s, %(username)s, %(retracts)s, %(linked_at)s)
+                ON CONFLICT (link_id) DO NOTHING
+                """,
+                {key: link[key] for key in LINK_KEYS},
+            ),
+        ])
+        logger.info("Inserted entity link %s", link['link_id'])
+
+    def insert_entity(self, entity: dict) -> None:
+        """Insert a validated registry version (parse_entity); a repeated (entity_id, version) is ignored."""
+        params = {key: entity[key] for key in ENTITY_KEYS}
+        params['attributes'] = json.dumps(entity['attributes'])
+        self._write([(
+            """
+            INSERT INTO entity (entity_id, version, kind, label, attributes, username, created_at)
+            VALUES (%(entity_id)s, %(version)s, %(kind)s, %(label)s, %(attributes)s::jsonb, %(username)s, %(created_at)s)
+            ON CONFLICT (entity_id, version) DO NOTHING
+            """,
+            params,
+        )])
+        logger.info("Inserted entity %s version %s", entity['entity_id'], entity['version'])
