@@ -41,6 +41,8 @@ when appropriate (create it interactively; do not put real passwords in Git):
 CREATE USER puda_logger IDENTIFIED WITH sha256_password BY 'replace-me';
 GRANT INSERT, SELECT ON puda.command_logs TO puda_logger;
 GRANT INSERT, SELECT ON puda.telemetry TO puda_logger;
+GRANT INSERT, SELECT ON puda.entity_links TO puda_logger;
+GRANT INSERT, SELECT ON puda.entities TO puda_logger;
 ```
 
 The initialization SQL creates the Edge Protocol 1.0 schema, `puda.command_logs`
@@ -51,6 +53,17 @@ Changing the SQL is not a migration. To apply additive changes to an existing
 instance, review and run them with `clickhouse-client --multiquery`; never delete
 volumes to apply a schema change. `CLICKHOUSE_DB` is intentionally fixed to `puda`
 in Compose to match the checked-in SQL.
+
+`initdb/003-entities.sql` adds the entity tables (Edge Protocol 1.0 §12.1):
+`puda.entity_links` (one row per `puda.entity.link` event; retractions are rows
+whose `retracts` names the cancelled `link_id`) and `puda.entities` (one row per
+`puda.entity.add` registry version). Both are `ReplacingMergeTree`, which removes
+redelivered duplicates only at merge time, so query them with `FINAL` or
+`argMax`. On an existing volume run it once before upgrading the logger:
+
+```sh
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-entities.sql
+```
 
 Logger 1.0 needs this schema in a fresh database; pre-1.0 tables are not
 migrated (see [MIGRATION.md](MIGRATION.md)). Both tables use monthly
@@ -101,6 +114,30 @@ INNER JOIN puda.command_logs AS r
 WHERE c.msg_type = 'command' AND r.msg_type = 'response' AND c.command_id != ''
   AND c.run_id = 'run-1'
 ORDER BY sent_at;
+
+-- Active links of an entity: not a retraction and not retracted (§12.1).
+SELECT link_id, linked_at, role, run_id, machine_id, command_id, source, username
+FROM puda.entity_links FINAL
+WHERE entity_id = 'puda:S-0412' AND retracts = ''
+  AND toString(link_id) NOT IN (
+    SELECT retracts FROM puda.entity_links FINAL
+    WHERE entity_id = 'puda:S-0412' AND retracts != '')
+ORDER BY linked_at;
+
+-- Entities in a run (active links), with the current registry version if any.
+SELECT l.entity_id, l.role, l.machine_id, l.linked_at, e.kind, e.label
+FROM (
+  SELECT * FROM puda.entity_links FINAL
+  WHERE run_id = 'run-1' AND retracts = ''
+    AND toString(link_id) NOT IN (
+      SELECT retracts FROM puda.entity_links FINAL
+      WHERE run_id = 'run-1' AND retracts != '')
+) AS l
+LEFT JOIN (
+  SELECT entity_id, argMax(kind, version) AS kind, argMax(label, version) AS label
+  FROM puda.entities GROUP BY entity_id
+) AS e USING (entity_id)
+ORDER BY l.linked_at;
 ```
 
 ## Official references

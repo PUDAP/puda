@@ -76,6 +76,7 @@ Do not share full Compose config/inspect output; it includes environment secrets
 | `puda.*.tlm.stream.>` | Core NATS, queue `clickhouse_logger_telemetry_stream` |
 | `puda.*.cmd.response.queue` | `RESPONSE_QUEUE`, durable/group `clickhouse_logger_responses_queue` |
 | `puda.*.cmd.response.immediate` | `RESPONSE_IMMEDIATE`, durable/group `clickhouse_logger_responses_immediate` |
+| `puda.entity.link`, `puda.entity.add` | `ENTITY_EVENTS` (filter `puda.entity.>`), durable/group `clickhouse_logger_entity_events` |
 
 Immediate commands (`cmd.immediate`) are core request/reply answered by the
 edge, and are never subscribed to (nor `cmd.ping` or `update`): any other
@@ -86,10 +87,12 @@ command. No command WorkQueue consumer is attached or acknowledged. Queue groups
 response delivery subjects (`puda.logger.clickhouse.deliver.*`) are independent
 of InfluxDB/ReductStore, so other backends still receive their own copies.
 Replicas of this backend share its groups/durables to balance work.
-`RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE` belong to the provisioner
+`RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE` and `ENTITY_EVENTS` belong to the provisioner
 (`infra/nats/jetstream/setup_streams.sh`); the logger never updates or deletes a
-stream. A missing stream is created with the spec settings (interest retention,
-file storage, 24-hour max age) and a warning that the broker is unprovisioned.
+stream. A missing stream is created with the spec settings (responses: interest
+retention, file storage, 24-hour max age; `ENTITY_EVENTS`: interest retention, file
+storage, 30-day max age, 2-minute duplicate window) and a warning that the broker
+is unprovisioned.
 An existing stream must carry the expected subject and must not be WorkQueue
 (fails closed: logging must not compete with machine consumers); any other
 difference is logged as a mismatch and left unchanged. Interest retention preserves messages only while matching consumer
@@ -125,6 +128,20 @@ incompatible ClickHouse consumers fail closed rather than resetting their cursor
   content fingerprint, **not** a unique publisher event ID. Identical legitimate
   messages have the same fingerprint; do not blindly deduplicate telemetry on it.
 
+## Entity events
+
+`puda.entity.link` and `puda.entity.add` (Edge Protocol 1.0 §12.1) use the same
+E2EE path (subject AAD) and the same write-then-ACK, NAK-on-write-failure rule
+as responses. Each payload is validated against the contract: every required
+key, entity ID pattern (`puda:` only for registry events), role and source
+enums, lowercase UUIDs, UTC timestamps, `version` 1..2^32-1 and object
+`attributes`. Invalid payloads are TERMinated, not stored. Links go to
+`entity_links` (nulls stored as `''`), registry versions to `entities`
+(`attributes` as compact JSON text). Both tables are `ReplacingMergeTree`
+keyed on the event identity, so redeliveries and publish retries collapse only
+at merge time: query with `FINAL` or `argMax`. See the
+[query examples](../server/README.md#query-examples).
+
 ## Schema and timestamps
 
 `puda.command_logs` keeps commands and responses together, exposing
@@ -154,13 +171,15 @@ Supported timestamps are nonnegative Int64 nanoseconds (1970 through April
 2262). Both append-only MergeTree tables are partitioned monthly, with **no TTL**;
 provision retention/backups explicitly. `received_ns` records receipt time.
 
-`CLICKHOUSE_COMMAND_TABLE` and `CLICKHOUSE_TELEMETRY_TABLE` default to
-`command_logs` and `telemetry`. They must differ. The retired `CLICKHOUSE_TABLE`
+`CLICKHOUSE_COMMAND_TABLE`, `CLICKHOUSE_TELEMETRY_TABLE`,
+`CLICKHOUSE_ENTITY_LINK_TABLE` and `CLICKHOUSE_ENTITY_TABLE` default to
+`command_logs`, `telemetry`, `entity_links` and `entities`. They must differ. The retired `CLICKHOUSE_TABLE`
 is rejected, even if empty. The 1.0 schema needs a fresh database; see
 [MIGRATION.md](../server/MIGRATION.md). `--healthcheck` fails against a pre-1.0
 `command_logs` table (no `protocol_version` column) and against a table missing
 the additive `command_id` column; run `server/initdb/002-split-events.sql` once (see
-[MIGRATION.md](../server/MIGRATION.md)) before starting this logger version.
+[MIGRATION.md](../server/MIGRATION.md)) before starting this logger version. It
+also fails until the entity tables exist (`server/initdb/003-entities.sql`).
 
 A mixed batch makes two independent synchronous INSERTs, commands first. There
 is no cross-table transaction. If the second insert fails, responses are NAKed
@@ -184,7 +203,7 @@ The SDK validates AES-GCM subject AAD. The logger reads encrypted
 `E2E_KEYRING/current`, adopts and persists rotations, polls every 2 seconds, keeps
 the previous key during the rotation window and drops it when the KV key is
 removed. A missing KV bucket leaves the existing keyring untouched. NATS
-permissions must allow these KV reads, response `STREAM.INFO` and consumer
+permissions must allow these KV reads, response and `ENTITY_EVENTS` `STREAM.INFO` and consumer
 management (stream creation only on an unprovisioned broker).
 
 ## Tests (no production connections)

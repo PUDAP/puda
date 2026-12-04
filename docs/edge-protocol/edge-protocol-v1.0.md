@@ -78,6 +78,7 @@ Provisioning is the operator's job, not the edge's. `setup_streams.sh` applies t
 | `COMMAND_QUEUE` | Stream | `puda.*.cmd.queue` | `workqueue`, file storage, `discard: new`, `max_msgs_per_subject: 10`, `discard_new_per_subject: true` |
 | `RESPONSE_QUEUE` | Stream | `puda.*.cmd.response.queue` | `interest`, file storage, `max_age` 24 h |
 | `RESPONSE_IMMEDIATE` | Stream | `puda.*.cmd.response.immediate` | `interest`, file storage, `max_age` 24 h |
+| `ENTITY_EVENTS` | Stream | `puda.entity.link`, `puda.entity.add` | `interest`, file storage, `max_age` 30 days, `duplicate_window` 2 min (§12.1) |
 | `MACHINE_STATE` | KV | key `<machine_id>` | history 1 |
 | `MACHINE_COMMANDS` | KV | key `<machine_id>` | history 1 |
 | `E2E_KEYRING` | KV | key `current` | history 1 |
@@ -119,6 +120,8 @@ The reference calls `STREAM.INFO` on the three command and response streams and 
 | `puda.<id>.evt.media` | core publish | edge → | `{"timestamp","media_url","media_type",…}` | MAY |
 | `puda.<id>.update` | core publish | client → edge | NATSMessage command `update` | SHOULD |
 | `puda.<id>.update.response` | core publish | edge → client | NATSMessage response | SHOULD, with `update` |
+| `puda.entity.link` | JetStream `ENTITY_EVENTS` | client or edge → observers | [entity link](v1.0/schemas/entity-link.schema.json) (§12.1) | MAY |
+| `puda.entity.add` | JetStream `ENTITY_EVENTS` | client → observers | [entity](v1.0/schemas/entity.schema.json) (§12.1) | — |
 | `$KV.E2E_KEYRING.current` | KV read/watch | → edge | [keyring record](v1.0/schemas/keyring-record.schema.json), sealed | MUST when E2E is on |
 
 ## 7. Startup and reconnect sequence
@@ -492,6 +495,21 @@ All of these use core NATS, fire-and-forget, and are sealed when E2E is enabled.
 Telemetry samples MUST use the `{timestamp, data}` wrapper.
 
 > **Observed.** In the capture, heartbeat and health both had a median interval of 5.04 s, and `pos` (declared at 3 s) had 3.00 s.
+
+### 12.1 Entity events
+
+Entity events record which external things (samples, parts, lots, work orders) a run acted on. They are additive: no edge is required to publish them, and command, response and telemetry handling is unchanged. Edges never receive them.
+
+- **IDs.** An entity ID is `prefix:value` (`^[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}$`), split on the first colon and compared exactly. `puda:` is the built-in registry namespace; any other prefix (`lims:`, `mes:`, `erp:`) names an external system that PUDA never resolves. A link MUST NOT depend on a registry entry existing.
+- **`puda.entity.link`** carries one [link](v1.0/schemas/entity-link.schema.json): `link_id` (UUID), `linked_at`, `entity_id`, `role`, `run_id`, optional `machine_id` and `command_id` that narrow the scope, `source` (`cli`, `edge`, `external`), `username` (PUDA login; null unless `source` is `cli`) and `retracts`. Roles are `input` (used or consumed), `output` (produced), `subject` (processed or measured, not consumed) and `context` (work order, batch record, fixture). Examples: [CLI](v1.0/examples/entity-link.json), [scanner edge](v1.0/examples/entity-link-edge.json), [retraction](v1.0/examples/entity-link-retract.json).
+- **Append-only.** Links are never updated or deleted. A link with `retracts` set cancels the link it names and copies its `entity_id`, `role`, `run_id`, `machine_id` and `command_id`. A link is active when its `retracts` is null and no link retracts it. Retractions are not themselves retracted; link again instead.
+- **`puda.entity.add`** carries one [registry version](v1.0/schemas/entity.schema.json): `entity_id` (`puda:` only), `version` (from 1), `kind`, `label`, free-form `attributes`, `username`, `created_at`. The highest version is current. [Example](v1.0/examples/entity.json).
+- **Publishing.** Publishers MUST publish through JetStream (`ENTITY_EVENTS`) with `Nats-Msg-Id` set to `link_id` for a link and `<entity_id>@<version>` for a registry version, and SHOULD retry until acknowledged. Payloads are sealed when E2E is enabled (§13), with the subject as AAD.
+- **Retention.** `ENTITY_EVENTS` uses interest retention like the response streams: a message is kept until every durable consumer has acked it, and is not kept at all when no consumer exists. A logger therefore records only events published after its durable consumer was first created. `max_age` bounds what an abandoned consumer can hold.
+- **Receiving.** Observers MUST de-duplicate on `link_id`, and on `(entity_id, version)` for registry versions, because redelivery and publish retries repeat messages. Observers SHOULD reject (terminate) payloads that fail the schema rather than store them.
+- **Time.** `linked_at` is when the link was recorded, not when the run executed; scope comes from `run_id`, `machine_id` and `command_id`. A scanner edge sets it to the scan time.
+- **PROV-O mapping** (export only). `output` is `prov:wasGeneratedBy`; `input`, `subject` and `context` are `prov:used` with a qualified usage whose `prov:hadRole` is `puda:input`, `puda:subject` or `puda:context`.
+
 
 ## 13. Payload encryption (E2E)
 

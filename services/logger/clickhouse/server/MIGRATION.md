@@ -36,3 +36,15 @@ fails until the column exists (it does not alter the schema itself; the writer
 needs only `INSERT, SELECT`). Native ingestion views created before the
 migration keep inserting `''`; recreate them from the current
 `native_sql.py` to populate `command_id`.
+
+## Adding the entity tables (Edge Protocol 1.0 §12.1)
+
+New volumes get `puda.entity_links` and `puda.entities` from
+`initdb/003-entities.sql`. On an existing volume run it once (idempotent,
+`CREATE TABLE IF NOT EXISTS` only) before starting the new logger, whose
+startup check fails until both tables exist, and grant the writer
+`INSERT, SELECT` on them (see [README](README.md)):
+
+```sh
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-entities.sql
+```

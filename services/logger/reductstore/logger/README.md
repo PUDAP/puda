@@ -12,7 +12,7 @@ compatibility with 0.1.x setups (CLI 0.1.x, SDK 0.0.x).
   and telemetry are now dropped as invalid.
 - The `nats-stream-init` compose service is gone. Provision streams with
   `infra/nats/jetstream/setup_streams.sh`; the logger never updates or deletes
-  them (it only creates a missing response stream, with a warning).
+  them (it only creates a missing response or `ENTITY_EVENTS` stream, with a warning).
 - Immediate commands are recorded from `RESPONSE_IMMEDIATE` only; the logger no
   longer subscribes to `puda.*.cmd.*`. The `version` handling is replaced by the
   `protocol_version` label.
@@ -28,6 +28,8 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `commands` | `puda.*.cmd.queue` (queued requests), `puda.*.cmd.response.*` (responses) | Command/response log |
 | `telemetry` | `puda.*.tlm.health` | Machine health metrics |
 | `stream__<machine_id>__<name>` | `puda.<machine_id>.tlm.stream.<name>` | Named telemetry streams, one entry per machine and stream |
+| `entity_links` | `puda.entity.link` | Entity links (§12.1), one record per `link_id` |
+| `entities` | `puda.entity.add` | Entity registry versions (§12.1), one record per `(entity_id, version)` |
 
 ### `commands` labels
 
@@ -67,6 +69,39 @@ dashboard reads the `response` label — the same value as the Influx
 
 Telemetry stream entries carry `machine_id`, `stream` and `subject` labels.
 
+### `entity_links` and `entities`
+
+The body is the event JSON unchanged. `entity_links` records are timestamped
+at `linked_at` and labelled `link_id`, `entity_id`, `role`, `run_id`, `source`,
+`machine_id`, `command_id` and `retracts` (the last three only when set).
+`entities` records are timestamped at `created_at` and labelled `entity_id`,
+`version` and `kind` (commas stored as `;`). Links are append-only: a link is
+active when `retracts` is null and no other record's `retracts` names its
+`link_id`.
+
+Events failing the §12.1 schema (required keys, entity ID pattern, `puda:` for
+registry events, role/source enums, UUIDs, `Z` timestamps) are terminated, not
+stored. Redeliveries and publish retries are de-duplicated on `link_id` and on
+`(entity_id, version)`: a write that hits an existing record at the same
+timestamp (ReductStore `409`) reads that record's labels; same key means
+already stored and the message is acked, otherwise another event holds that
+microsecond and the write moves on by 1 µs. Unlike `commands`, entity records
+never move past the last write, so a record timestamp is the event time unless
+two events share a microsecond.
+
+All links of one entity, with reduct-py:
+
+```python
+from reduct import Client
+
+async with Client("http://localhost:8383", api_token="reduct") as client:
+    bucket = await client.get_bucket("puda")
+    async for record in bucket.query(
+        "entity_links", when={"&entity_id": {"$eq": "puda:S-0412"}}
+    ):
+        print(record.labels["link_id"], record.labels["role"], await record.read_all())
+```
+
 Commands and responses must be protocol 1.0 envelopes (`header` and `command`
 objects; responses also `response`). Telemetry must use the `{timestamp, data:
 {...}}` wrapper (§12). Anything else is logged and dropped (JetStream
@@ -92,7 +127,9 @@ The logger never subscribes to `puda.*.cmd.immediate` (§8.3: any subscriber cre
 
 Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on the provisioned `RESPONSE_QUEUE` / `RESPONSE_IMMEDIATE` streams (interest retention, so messages are kept while the logger is down). At startup the logger checks each stream with `STREAM.INFO`: a missing stream is created with the spec settings (interest, file storage, 24 h `max_age`) and a warning; a `workqueue` stream is a startup error; any other mismatch is logged and left unchanged. The durables are created explicitly if missing and bound with `subscribe_bind`, so no stream or consumer is created implicitly.
 
-Durable names are `reductstore_logger_resp_queue` and `reductstore_logger_resp_immediate` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
+Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way; a missing one is created with the settings of `infra/nats/jetstream/streams/ENTITY_EVENTS.json` (interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and a warning. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
+
+Durable names are `reductstore_logger_resp_queue`, `reductstore_logger_resp_immediate` and `reductstore_logger_entity_events` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
 
 Telemetry (`puda.*.tlm.health`, `puda.*.tlm.stream.>`) uses core NATS subscriptions.
 

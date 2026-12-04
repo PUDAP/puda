@@ -16,14 +16,15 @@ var (
 	projectDBPath string
 )
 
-// projectHashCmd hashes the extracted relational project data for a project ID.
+// projectHashCmd hashes the project database file.
 var projectHashCmd = &cobra.Command{
 	Use:   "hash",
 	Short: "Hash project data",
-	Long: `Hash project-linked protocol, run, sample, and measurement data.
+	Long: `Hash the project database.
 
-This command extracts the normalized project dataset from the local database and
-returns a deterministic SHA-256 hash for the result set.
+Returns the SHA-256 of the project's SQLite database file, so it covers every
+table: protocols, runs, command logs, entities and entity links. Any write,
+including a run note or a new link, changes the hash.
 
 Example:
   puda project hash --id <project_id>

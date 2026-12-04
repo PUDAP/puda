@@ -1,0 +1,12 @@
+{
+  "name": "ENTITY_EVENTS",
+  "subjects": [
+    "puda.entity.link",
+    "puda.entity.add"
+  ],
+  "retention": "interest",
+  "max_age": 2592000000000000,
+  "storage": "file",
+  "duplicate_window": 120000000000,
+  "description": "Entity links and registry versions (interest retention, 30 days max-age). Kept only until every logger's durable consumer has acked; with no consumers nothing is kept. Publishers set Nats-Msg-Id (link_id, or entity_id@version)."
+}

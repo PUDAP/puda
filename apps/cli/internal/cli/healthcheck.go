@@ -70,11 +70,12 @@ func init() {
 	healthcheckCmd.Flags().DurationVar(&healthcheckTimeout, "timeout", 2*time.Second, "Timeout for each server probe and the fleet pong collection window")
 }
 
-// Only returned after a complete report was successfully written. Execute keeps
-// the failure exit code without printing a redundant unstructured error.
-type healthcheckReportedError struct{ status string }
+// reportedError is only returned after a complete JSON result was written.
+// Execute keeps the failure exit code without printing a redundant
+// unstructured error.
+type reportedError struct{ msg string }
 
-func (e *healthcheckReportedError) Error() string { return "NATS healthcheck " + e.status }
+func (e *reportedError) Error() string { return e.msg }
 
 func runHealthcheck(cmd *cobra.Command, args []string) error {
 	conn, err := prepareConnection()
@@ -94,7 +95,7 @@ func runHealthcheck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if report.Status != pudanats.HealthOK {
-		return &healthcheckReportedError{status: report.Status}
+		return &reportedError{msg: "NATS healthcheck " + report.Status}
 	}
 	return nil
 }

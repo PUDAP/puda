@@ -1,5 +1,6 @@
 import base64
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,7 +11,7 @@ from nats.js.errors import NotFoundError
 from puda import e2e
 
 from e2e_context import ring_context
-from subscriber import Config, Subscriber, timestamp_ns, to_line
+from subscriber import CONSUMERS, STREAMS, Config, Subscriber, timestamp_ns, to_line
 
 
 @pytest.fixture(autouse=True)
@@ -417,16 +418,16 @@ def test_config_has_no_response_max_age(monkeypatch):
     assert not hasattr(config, "response_max_age")
 
 
-def stream_info(retention=RetentionPolicy.INTEREST, subject=None, **overrides):
+INFRA_STREAMS = Path(__file__).resolve().parents[5] / "infra/nats/jetstream/streams"
+
+
+def stream_info(retention=None, subject=None, **overrides):
     def info(name):
-        config = StreamConfig(
-            name=name,
-            subjects=[subject or f"puda.*.cmd.response.{name.split('_')[1].lower()}"],
-            retention=retention,
-            storage=StorageType.FILE,
-            max_age=86400.0,
-            **overrides,
-        )
+        config = replace(STREAMS[name], **overrides)
+        if retention is not None:
+            config.retention = retention
+        if subject is not None:
+            config.subjects = [subject]
         return SimpleNamespace(config=config)
 
     return AsyncMock(side_effect=info)
@@ -451,7 +452,7 @@ async def test_provisioned_streams_left_unchanged():
     subscriber.js.add_stream.assert_not_awaited()
     subscriber.js.update_stream.assert_not_called()
     subscriber.js.delete_stream.assert_not_called()
-    assert subscriber.js.add_consumer.await_count == 2
+    assert subscriber.js.add_consumer.await_count == 3
 
 
 async def test_missing_streams_created_with_spec_settings(caplog):
@@ -461,14 +462,30 @@ async def test_missing_streams_created_with_spec_settings(caplog):
         call.kwargs["config"].name: call.kwargs["config"]
         for call in subscriber.js.add_stream.await_args_list
     }
-    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE"}
+    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS"}
     for name, config in configs.items():
-        assert config.subjects == [f"puda.*.cmd.response.{name[9:].lower()}"]
-        assert config.retention == RetentionPolicy.INTEREST
-        assert config.storage == StorageType.FILE
-        assert config.max_age == 86400
+        spec = json.loads((INFRA_STREAMS / f"{name}.json").read_text())
+        created = config.as_dict()
+        for key in ("subjects", "retention", "storage", "max_age", "discard",
+                    "duplicate_window"):
+            if key in spec:
+                value = created[key]
+                assert getattr(value, "value", value) == spec[key], (name, key)
     assert "unprovisioned" in caplog.text
     subscriber.js.update_stream.assert_not_called()
+
+
+async def test_entity_consumer_config():
+    subscriber = stream_subscriber(stream_info())
+    await subscriber.ensure_streams()
+    call = subscriber.js.add_consumer.await_args_list[-1]
+    assert call.args == ("ENTITY_EVENTS",)
+    config = call.kwargs["config"]
+    assert config.durable_name == config.deliver_group == "puda_logger_entity_events"
+    assert config.filter_subject == "puda.entity.*"
+    assert config.deliver_subject == "puda.logger.influxdb.deliver.entity_events"
+    assert config.ack_policy.value == "explicit"
+    assert set(CONSUMERS) == set(STREAMS)
 
 
 @pytest.mark.parametrize(
@@ -494,7 +511,7 @@ async def test_mismatched_stream_logged_not_updated(caplog, overrides):
     assert "leaving it unchanged" in caplog.text
     subscriber.js.add_stream.assert_not_awaited()
     subscriber.js.update_stream.assert_not_called()
-    assert subscriber.js.add_consumer.await_count == 2
+    assert subscriber.js.add_consumer.await_count == 3
 
 
 async def test_workqueue_stream_refused():
@@ -507,7 +524,7 @@ async def test_workqueue_stream_refused():
 
 async def test_stream_without_expected_subject_refused():
     subscriber = stream_subscriber(stream_info(subject="puda.other"))
-    with pytest.raises(ValueError, match="expected response subject"):
+    with pytest.raises(ValueError, match="expected subjects"):
         await subscriber.ensure_streams()
     subscriber.js.update_stream.assert_not_called()
 
@@ -533,3 +550,152 @@ async def test_legacy_telemetry_logged_and_dropped(caplog):
     assert "Invalid message on puda.first.tlm.health" in caplog.text
     msg.ack.assert_not_awaited()
     msg.term.assert_not_awaited()
+
+
+EXAMPLES = Path(__file__).resolve().parents[5] / "docs/edge-protocol/v1.0/examples"
+
+
+def example(name):
+    return json.loads((EXAMPLES / f"{name}.json").read_text())
+
+
+def entity_line(subject, data):
+    return to_line(subject, json.dumps(data).encode())
+
+
+def test_entity_link_line():
+    assert entity_line("puda.entity.link", example("entity-link")) == (
+        "entity_link,entity_id=puda:S-0412,"
+        "link_id=0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10,role=input,"
+        "run_id=7d0c9a7e-3c2b-4b8e-9a51-2f7e6d1c0b44,source=cli "
+        'retracts="",username="zhao" 1796292001123456789'
+    )
+
+
+def test_entity_link_edge_and_retraction():
+    edge = entity_line("puda.entity.link", example("entity-link-edge"))
+    assert ",machine_id=scanner-line2," in edge
+    assert " retracts=\"\" " in edge and "username=" not in edge
+    data = example("entity-link-retract")
+    data["command_id"] = "7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6"
+    line = entity_line("puda.entity.link", data)
+    assert 'command_id="7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6"' in line
+    assert 'retracts="0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10"' in line
+
+
+def test_entity_link_is_deterministic_and_link_id_keeps_rows_distinct():
+    data = example("entity-link")
+    first = entity_line("puda.entity.link", data)
+    assert entity_line("puda.entity.link", dict(reversed(data.items()))) == first
+    data["link_id"] = "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e11"
+    other = entity_line("puda.entity.link", data)
+    # Same time and context, different link: a different series key.
+    assert other.split(" ")[0] != first.split(" ")[0]
+    assert other.split(" ")[-1] == first.split(" ")[-1]
+
+
+def test_entity_line():
+    assert entity_line("puda.entity.add", example("entity")) == (
+        "entity,entity_id=puda:ENG-88231,kind=engine "
+        'attributes="{\\"model\\":\\"EA888\\",\\"displacement_l\\":2.0}",'
+        'label="2.0L I4, line 2",username="zhao",version=1i 1796288400000000000'
+    )
+    data = example("entity") | {"label": None, "username": None, "attributes": {}}
+    line = entity_line("puda.entity.add", data)
+    assert line.endswith(' attributes="{}",version=1i 1796288400000000000')
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"link_id": "0193A8F2-7C4E-7B3A-9D1E-5F2A8C6B4E10"},
+        {"link_id": "not-a-uuid"},
+        {"linked_at": "2026-12-03T10:00:01+08:00"},
+        {"linked_at": "2026-12-03T10:00:01.1234567891Z"},
+        {"linked_at": None},
+        {"entity_id": "S-0412"},
+        {"entity_id": "Puda:S-0412"},
+        {"entity_id": "puda:has space"},
+        {"entity_id": "puda:" + "x" * 129},
+        {"role": "reagent"},
+        {"role": ["input"]},
+        {"run_id": ""},
+        {"run_id": "r" * 129},
+        {"run_id": None},
+        {"machine_id": "bad.machine"},
+        {"command_id": "has space"},
+        {"source": "manual"},
+        {"username": 1},
+        {"retracts": "x"},
+    ],
+)
+def test_invalid_entity_link(change):
+    with pytest.raises(ValueError):
+        entity_line("puda.entity.link", example("entity-link") | change)
+
+
+@pytest.mark.parametrize("key", sorted(example("entity-link")))
+def test_entity_link_requires_every_key(key):
+    data = example("entity-link")
+    del data[key]
+    with pytest.raises(ValueError):
+        entity_line("puda.entity.link", data)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"entity_id": "lims:S-0412"},
+        {"entity_id": "puda:"},
+        {"version": 0},
+        {"version": 1.0},
+        {"version": True},
+        {"version": "1"},
+        {"kind": ""},
+        {"kind": "k" * 65},
+        {"label": "l" * 257},
+        {"attributes": []},
+        {"attributes": None},
+        {"username": ["zhao"]},
+        {"created_at": "2026-12-03 09:00:00Z"},
+    ],
+)
+def test_invalid_entity(change):
+    with pytest.raises(ValueError):
+        entity_line("puda.entity.add", example("entity") | change)
+
+
+@pytest.mark.parametrize("key", sorted(example("entity")))
+def test_entity_requires_every_key(key):
+    data = example("entity")
+    del data[key]
+    with pytest.raises(ValueError):
+        entity_line("puda.entity.add", data)
+
+
+def test_entity_unknown_subject_and_nan_rejected():
+    with pytest.raises(ValueError):
+        entity_line("puda.entity.remove", example("entity"))
+    with pytest.raises(ValueError):
+        to_line(
+            "puda.entity.add",
+            json.dumps(example("entity")).replace("2.0}", "NaN}").encode(),
+        )
+
+
+async def test_entity_events_e2e_acked_and_invalid_terminated():
+    context = ring_context(e2e.Ring(encrypt=b"a" * 32))
+    subscriber = Subscriber(Config([], True, {}, context=context))
+    subscriber.emit = Mock()
+    payload = json.dumps(example("entity-link")).encode()
+    msg = message(context.seal("puda.entity.link", payload))
+    msg.subject = "puda.entity.link"
+    await subscriber.process(msg, True)
+    assert subscriber.emit.call_args.args[0].startswith("entity_link,")
+    msg.ack.assert_awaited_once()
+    bad = message(context.seal("puda.entity.add", b'{"entity_id":"lims:x"}'))
+    bad.subject = "puda.entity.add"
+    await subscriber.process(bad, True)
+    bad.term.assert_awaited_once()
+    bad.ack.assert_not_awaited()
+    subscriber.emit.assert_called_once()
