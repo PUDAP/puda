@@ -24,7 +24,7 @@ Results are displayed in JSON format.
 Examples:
   puda db exec "SELECT * FROM protocol LIMIT 5"
   puda db exec "SELECT COUNT(*) FROM run"
-  echo "SELECT * FROM sample" | puda db exec`,
+  echo "SELECT * FROM command_log LIMIT 5" | puda db exec`,
 	RunE: runDbExec,
 }
 

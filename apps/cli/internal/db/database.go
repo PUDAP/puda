@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
-	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -255,50 +254,6 @@ func (s *Store) NextStepNumber(runID string) (int, error) {
 		return 0, fmt.Errorf("failed to read step numbers: %w", err)
 	}
 	return next, nil
-}
-
-// InsertSample inserts a new sample into the sample table.
-func (s *Store) InsertSample(runID string, dataPayload interface{}) (string, error) {
-	sampleID := uuid.New().String()
-
-	payloadJSON, err := marshalJSON(dataPayload)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal data_payload: %w", err)
-	}
-
-	query := `
-		INSERT INTO sample (sample_id, run_id, data_payload, created_at)
-		VALUES (?, ?, ?, ?)
-	`
-
-	_, err = s.db.Exec(query, sampleID, runID, payloadJSON, time.Now())
-	if err != nil {
-		return "", fmt.Errorf("failed to insert sample: %w", err)
-	}
-
-	return sampleID, nil
-}
-
-// InsertMeasurement inserts a new measurement into the measurement table.
-func (s *Store) InsertMeasurement(sampleID string, dataPayload interface{}) (string, error) {
-	measurementID := uuid.New().String()
-
-	payloadJSON, err := marshalJSON(dataPayload)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal data_payload: %w", err)
-	}
-
-	query := `
-		INSERT INTO measurement (measurement_id, sample_id, data_payload, created_at)
-		VALUES (?, ?, ?, ?)
-	`
-
-	_, err = s.db.Exec(query, measurementID, sampleID, payloadJSON, time.Now())
-	if err != nil {
-		return "", fmt.Errorf("failed to insert measurement: %w", err)
-	}
-
-	return measurementID, nil
 }
 
 // InsertCommandLog inserts a new command log entry into the command_log table.
