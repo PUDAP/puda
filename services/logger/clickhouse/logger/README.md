@@ -1,10 +1,5 @@
 # PUDA NATS → ClickHouse logger
 
-An opt-in **direct native NATS-engine + SQL E2EE ingestion path** is implemented
-and tested locally; see [NATIVE.md](NATIVE.md) for control-plane commands,
-acceptance coverage and deployment gates. The Python logger below remains the
-unchanged rollback path; native ingestion is not enabled by this Compose file.
-
 Requires **PUDA Edge Protocol 1.0** (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+); see
 [Upgrading to 0.2.x](../README.md#upgrading-to-02x) for breaking changes.
 Python 3.11+ and `puda==0.1.0rc3`, matching the existing InfluxDB logger's E2EE
@@ -15,22 +10,12 @@ INSERT response body before acknowledging any response messages.
 
 ## Python file roles
 
-All top-level Python files are used; they are not competing workers:
-
-| File | Purpose / when used |
+| File | Purpose |
 |---|---|
-| `subscriber.py` | **Default Docker entrypoint and rollback data path**: Python subscriptions, E2EE/keyring handling, batching and response ACKs. |
-| `storage.py` | Shared configuration, HTTP client, response-stream checks and Python wire normalization; used by the subscriber and native control CLI. |
-| `native_control.py` | **Opt-in native control CLI**: private-key bootstrap, installation and one-shot encrypted KV key sync. Never subscribes to data messages. |
-| `native_ingest.py` | Native control helpers: private key files, historical-key synchronization and separate pull-consumer provisioning. Retains existing SQL imports as compatibility exports. |
-| `native_sql.py` | Pure native DDL and directly reusable SELECT builders, including SQL E2EE/normalization and endpoint/path validation. No filesystem or network I/O. |
+| `subscriber.py` | Docker entrypoint: NATS subscriptions, E2EE/keyring handling, batching and ACKs. |
+| `storage.py` | Configuration, HTTP client, stream checks and wire normalization. |
 
-Docker still copies only `subscriber.py` and `storage.py` and starts the Python
-subscriber. Native ingestion requires explicit operator installation; it is not
-a default-path replacement. Keep the Python deployment for rollback, and avoid
-running both into the same destination unless duplicate rows are intentional.
-See [NATIVE.md](NATIVE.md) for local-only acceptance and unresolved production
-gates, and [MIGRATION.md](../server/MIGRATION.md) for the 1.0 schema.
+See [MIGRATION.md](../server/MIGRATION.md) for the 1.0 schema.
 
 ## Configure and run
 
@@ -175,8 +160,8 @@ machine/run/user/command/step/status/topic metadata, including `user_id`,
 `username`, `protocol_version` (`header.protocol_version`; empty only for an
 edge's echo of a malformed command) and `command_id` (`header.command_id`,
 Edge Protocol 1.0 erratum E-11). `command_id` is optional: absent or `null`
-stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`
-(native ingestion applies the same rule). Clients set it on queued commands and edges echo
+stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`.
+Clients set it on queued commands and edges echo
 it, so `command_id` joins a command row to its response row exactly. `puda.telemetry` exposes machine/time/msg_type/topic
 and `stream` (`health` for health; the complete suffix for named streams).
 Telemetry `data` is **JSON text in a String**, not ClickHouse native JSON, and has
@@ -246,12 +231,6 @@ uv run --locked pytest -q
 # Opt-in: needs access to a local Docker daemon. Starts isolated temporary
 # containers with random loopback ports; removes only its own containers/network.
 RUN_DOCKER_INTEGRATION=1 uv run --locked pytest tests/test_integration.py -q
-# Native fallback: use checksum-verified official ClickHouse/NATS executables.
-# All service ports are random loopback ports; data is disposable. No .env read.
-RUN_NATIVE_INTEGRATION=1 \
-  CLICKHOUSE_TEST_BINARY=/absolute/path/to/clickhouse \
-  NATS_TEST_BINARY=/absolute/path/to/nats-server \
-  uv run --locked pytest tests/test_integration.py -q
 ```
 
 Unit tests use real loopback HTTP transport, real SDK AES-GCM/rotation and
@@ -259,11 +238,7 @@ controlled NATS boundaries. Integration exercises real ClickHouse/NATS, all five
 subject shapes, command WorkQueue isolation, backend consumer independence,
 nanosecond/raw-text preservation, the telemetry wrapper, the 1.0 DDL and query
 examples, and response retry across a database failure. Both Limits and
-Interest response retention are tested without changing the broker policy. The
-native mode runs the same assertions, not a simulation; it does not verify the
-Docker image/build/entrypoint. Use only downloaded, checksum-verified test
-binaries, not a live service path/config. `pytest` temporary data defaults to
-`TMPDIR`; native child processes are terminated by fixture cleanup.
+Interest response retention are tested without changing the broker policy.
 
 References: [HTTP](https://clickhouse.com/docs/interfaces/http),
 [JSONEachRow](https://clickhouse.com/docs/interfaces/formats/JSONEachRow),

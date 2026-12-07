@@ -33,9 +33,7 @@ docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_U
 It is idempotent and changes nothing else; existing rows keep
 their data and read `command_id = ''`. The logger's `--healthcheck`/startup check
 fails until the column exists (it does not alter the schema itself; the writer
-needs only `INSERT, SELECT`). Native ingestion views created before the
-migration keep inserting `''`; recreate them from the current
-`native_sql.py` to populate `command_id`.
+needs only `INSERT, SELECT`).
 
 ## Adding the entity tables (Edge Protocol 1.0 §12.1)
 

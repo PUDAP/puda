@@ -1,4 +1,4 @@
-"""Opt-in disposable Docker/native services. Never reads .env or lab endpoints."""
+"""Opt-in disposable Docker services. Never reads .env or lab endpoints."""
 
 import asyncio
 import json
@@ -21,8 +21,8 @@ from test_logger import command
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-        os.getenv("RUN_DOCKER_INTEGRATION") != "1" and os.getenv("RUN_NATIVE_INTEGRATION") != "1",
-        reason="set RUN_DOCKER_INTEGRATION=1 or RUN_NATIVE_INTEGRATION=1",
+        os.getenv("RUN_DOCKER_INTEGRATION") != "1",
+        reason="set RUN_DOCKER_INTEGRATION=1",
     ),
 ]
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,11 +40,6 @@ def docker(*args, **kwargs):
 
 @pytest.fixture
 def services(tmp_path):
-    if os.getenv("RUN_NATIVE_INTEGRATION") == "1":
-        from native_services import native_services
-        with native_services(ROOT, tmp_path) as pair:
-            yield pair
-        return
     docker("version", "--format", "{{.Server.Version}}")
     prefix = "puda-ch-test-" + uuid.uuid4().hex[:12]
     network, ch, broker = prefix + "-net", prefix + "-db", prefix + "-nats"
