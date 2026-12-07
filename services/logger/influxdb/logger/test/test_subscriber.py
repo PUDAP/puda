@@ -452,7 +452,7 @@ async def test_provisioned_streams_left_unchanged():
     subscriber.js.add_stream.assert_not_awaited()
     subscriber.js.update_stream.assert_not_called()
     subscriber.js.delete_stream.assert_not_called()
-    assert subscriber.js.add_consumer.await_count == 3
+    assert subscriber.js.add_consumer.await_count == 4
 
 
 async def test_missing_streams_created_with_spec_settings(caplog):
@@ -462,7 +462,7 @@ async def test_missing_streams_created_with_spec_settings(caplog):
         call.kwargs["config"].name: call.kwargs["config"]
         for call in subscriber.js.add_stream.await_args_list
     }
-    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS"}
+    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS", "RUN_EVENTS"}
     for name, config in configs.items():
         spec = json.loads((INFRA_STREAMS / f"{name}.json").read_text())
         created = config.as_dict()
@@ -478,7 +478,7 @@ async def test_missing_streams_created_with_spec_settings(caplog):
 async def test_entity_consumer_config():
     subscriber = stream_subscriber(stream_info())
     await subscriber.ensure_streams()
-    call = subscriber.js.add_consumer.await_args_list[-1]
+    call = subscriber.js.add_consumer.await_args_list[-2]
     assert call.args == ("ENTITY_EVENTS",)
     config = call.kwargs["config"]
     assert config.durable_name == config.deliver_group == "puda_logger_entity_events"
@@ -511,7 +511,7 @@ async def test_mismatched_stream_logged_not_updated(caplog, overrides):
     assert "leaving it unchanged" in caplog.text
     subscriber.js.add_stream.assert_not_awaited()
     subscriber.js.update_stream.assert_not_called()
-    assert subscriber.js.add_consumer.await_count == 3
+    assert subscriber.js.add_consumer.await_count == 4
 
 
 async def test_workqueue_stream_refused():

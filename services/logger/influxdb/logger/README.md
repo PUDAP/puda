@@ -18,6 +18,10 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | `telemetry_stream` | `puda.*.tlm.stream.>` | Driver telemetry samples, stored individually without averaging |
 | `entity_link` | `puda.entity.link` | Append-only links between entities and runs (spec §12.1) |
 | `entity` | `puda.entity.add` | Append-only `puda:` registry versions (spec §12.1) |
+| `run` | `puda.run.start` | Who started which run, project, protocol (spec §12.2) |
+| `protocol` | `puda.run.start` | Exact protocol command list (`commands_json`) per `sha256` (spec §12.2) |
+| `run_note` | `puda.run.note` | Notes on a run (spec §12.2) |
+| `run_end` | `puda.run.end` | How a run ended (spec §12.2) |
 
 ### `commands` fields and tags
 
@@ -112,6 +116,70 @@ ORDER BY l.time
 
 The current registry version is the row with the highest `version` for an `entity_id`.
 
+### `run`, `protocol`, `run_note` and `run_end` fields and tags
+
+Run events (spec §12.2) arrive from the `RUN_EVENTS` stream. A payload must have
+exactly the contract's keys (no extra keys, at every level) with valid types: UTC
+timestamps, a non-empty `run_id`, a lowercase UUIDv7 `note_id`, non-empty note
+`text`, `status` one of `completed`/`failed`/`aborted`, an integer or null
+`last_step`, and a `protocol` object or null (manual runs). For a protocol the
+subscriber recomputes SHA-256 over the UTF-8 bytes of `commands_json`; a mismatch,
+like any invalid payload, is terminated and nothing is written.
+
+| Measurement | Kind | Name | Source |
+|---|---|---|---|
+| `run` | time | | `started_at` (ns) |
+| `run` | tag | `run_id` | `run_id` |
+| `run` | field | `username`, `user_id`, `project_id`, `project_name` | same-named keys, `project.project_id`, `project.name` |
+| `run` | field | `steps`, `project_description`, `protocol_id`, `protocol_description`, `protocol_sha256` | when set (protocol fields absent for manual runs) |
+| `protocol` | time | | `started_at` of the run that carried it (ns) |
+| `protocol` | tag | `sha256` | `protocol.sha256` (verified) |
+| `protocol` | field | `commands_json` | `protocol.commands_json`, the exact string that was hashed |
+| `run_note` | time | | `noted_at` (ns) |
+| `run_note` | tag | `run_id`, `note_id` | same-named keys |
+| `run_note` | field | `username`, `user_id`, `text` | same-named keys |
+| `run_end` | time | | `ended_at` (ns) |
+| `run_end` | tag | `run_id` | `run_id` |
+| `run_end` | field | `username`, `user_id`, `status` | same-named keys |
+| `run_end` | field | `error`, `last_step` (integer) | when set |
+
+De-duplication is the point identity (measurement, tags, time): a redelivered start,
+note or end overwrites its own point, so `run` is unique per (`run_id`,
+`started_at`), `run_note` per `note_id`, and `run_end` per (`run_id`, `ended_at`).
+Events may arrive in any order. The run ID `manual` is reused by every manual
+session: each manual start is its own `run` point, and the first (earliest) one is
+the run's start; every manual session's notes and ends are kept. InfluxDB cannot
+"insert if absent", so `protocol` holds one point per run that used the commands
+(same `sha256`, same `commands_json`) rather than a single row; read any one of
+them. A time-series store has no joins on write: combine the measurements in the
+query (client-side, or with SQL joins in InfluxDB 3).
+
+Everything about run X (start, exact protocol commands, notes, ends, command log):
+
+```sql
+SELECT * FROM run WHERE run_id = 'run-1' ORDER BY time LIMIT 1;
+
+SELECT p.commands_json
+FROM protocol p
+WHERE p.sha256 = (SELECT protocol_sha256 FROM run WHERE run_id = 'run-1' ORDER BY time LIMIT 1)
+LIMIT 1;
+
+SELECT time, note_id, username, user_id, text FROM run_note WHERE run_id = 'run-1' ORDER BY time;
+
+SELECT time, status, error, last_step, username, user_id FROM run_end WHERE run_id = 'run-1' ORDER BY time;
+
+SELECT time, machine_id, msg_type, cmd_name, step_number, status, command_id
+FROM commands WHERE run_id = 'run-1' ORDER BY time;
+```
+
+All runs of these exact commands (one protocol `sha256`); fetch each run's ends with
+the `run_end` query above, or join on `run_id`:
+
+```sql
+SELECT time AS started_at, run_id, username, project_name, protocol_id
+FROM run WHERE protocol_sha256 = '<64 lowercase hex characters>' ORDER BY time;
+```
+
 ### `telemetry` fields and tags
 
 The current SDK publishes host health every 5 seconds by default. Telegraf keeps that live subscription but **writes one aggregated point per machine per 60s** (`aggregators.basicstats` with `stats = ["mean"]` and `drop_original = true`). A rename processor removes the `_mean` suffix so field names stay `cpu` / `mem` / `temp`. Grafana queries do not need to change, but resolution is 1 minute and points appear shortly after each window closes.
@@ -148,14 +216,15 @@ and `RESPONSE_IMMEDIATE`. Durable names and queue groups remain
 `puda_logger_cmd_responses_queue` and `puda_logger_cmd_responses_immediate`.
 **Entity events** use `puda_logger_entity_events` on `ENTITY_EVENTS` (filter
 `puda.entity.*`, both `link` and `add`), with the same acknowledgment, E2E and
-termination handling.
+termination handling. **Run events** use `puda_logger_run_events` on `RUN_EVENTS`
+(filter `puda.run.*`: `start`, `note` and `end`), likewise.
 The subscriber never subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
 
 The streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`,
 §5): the response streams use interest retention, file storage and a 24h max age;
-`ENTITY_EVENTS` uses interest retention, file storage, a 30-day max age and a 2-minute
-duplicate window. The subscriber never updates or deletes a stream. On startup it
-checks all three streams with `STREAM.INFO`:
+`ENTITY_EVENTS` and `RUN_EVENTS` use interest retention, file storage, a 30-day max age
+and a 2-minute duplicate window. The subscriber never updates or deletes a stream. On
+startup it checks all four streams with `STREAM.INFO`:
 
 - Missing: creates it with those settings and logs that the broker is unprovisioned.
 - Wrong subject or workqueue retention: refuses to start (acknowledging would delete
@@ -166,7 +235,7 @@ It creates or updates only its own consumers, preserving existing delivery subje
 and acknowledgment positions, and sets the configurable acknowledgment window.
 
 Responses published while the logger is offline are replayed within the 24h max age;
-entity events within 30 days.
+entity and run events within 30 days.
 Acknowledgment follows stdout handoff, **not confirmation of an InfluxDB write**.
 Crashes or exhausted Telegraf buffers can still lose data, and redelivery can produce
 duplicates. Core command requests, health, and driver telemetry remain live-only.
