@@ -114,7 +114,7 @@ Start the logger with Docker Compose. Use `--build` on the first run, or after D
 docker compose up -d --build
 ```
 
-The response streams `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` belong to the broker provisioning (`infra/nats/jetstream/setup_streams.sh`: interest retention, file storage, 24-hour max age). The logger only checks them: it never updates or deletes a stream, creates one only if it is missing (with those settings, logging that the broker is unprovisioned), and refuses to start on a wrong subject or `workqueue` retention. It creates its durable consumers using the same TLS settings as its subscriptions. After changing `.env`, recreate the logger:
+The response streams `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` belong to the broker provisioning (`infra/nats/jetstream/setup_streams.sh`: interest retention, file storage, 24-hour max age). The logger only checks them, together with `ENTITY_EVENTS` and `RUN_EVENTS`: it never creates, updates or deletes a stream, and refuses to start if one is missing (the error names the stream; run `setup_streams.sh` against the broker), has a wrong subject or uses `workqueue` retention. It creates its durable consumers using the same TLS settings as its subscriptions. After changing `.env`, recreate the logger:
 
 ```bash
 docker compose up -d --force-recreate influxdb-logger
