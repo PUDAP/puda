@@ -22,16 +22,13 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 4. Copy every advertised safety object unchanged. Follow its `requires` and `forbidden_when` conditions. Read [safety and execution](references/safety-and-execution.md) when handling safety metadata or running a protocol.
 5. Write `protocols/<protocol_id>.json`. Unexecuted authoring is outside run-note scope; no `project.md` update is required for every file edit. Preserve existing project context and legacy history.
 6. Run `puda protocol validate -f <file_name>`; success must be exactly `passed`. Fix errors and repeat validation.
-7. Run `puda protocol run` from the project root; it refuses to run outside a PUDA project. Honor confirmation gates (see **Running in the background**), then write a note (see below).
+7. Run `puda protocol run` from the project root, then write a note (below).
 
 ## Running in the background
 
-`puda protocol run` drives the run until it ends, so start long protocols as a background process that keeps its stdin and output.
-
-- Read the `Run ID: <uuid>` line near the top of the output; use it for notes, entity links and `puda run watch` (see **puda**).
-- At `Type yes to continue step <N>:`, show the operator the displayed commands and safety context and write `yes` only after they approve. Pass `--yes` only if the user approved every confirmation step in advance.
-- Stop it with SIGTERM or SIGINT, never `kill -9`: only a catchable signal lets the CLI abort and end the run on the machines.
-- An error naming `RUN_EVENTS` means nothing was recorded or sent; check `puda healthcheck`, then rerun.
+- Start long runs in the background and keep the `Run ID:` it prints.
+- Confirmation prompts need the operator's approval; use `--yes` only if they approved in advance.
+- Stop a run with SIGTERM or SIGINT, never `kill -9`, which skips the abort and `end`.
 
 ## Run context and notes
 
