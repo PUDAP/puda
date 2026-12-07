@@ -4,7 +4,7 @@ services:
   # or deletes a stream, and refuses to start while one is missing.
   reductstore-logger:
     build: .
-    image: ghcr.io/pudap/reductstore-logger:latest
+    image: pudap/reductstore-logger:local
     container_name: reductstore-logger
     restart: unless-stopped
     network_mode: host

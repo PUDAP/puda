@@ -206,7 +206,7 @@ wheels = [
 
 [[package]]
 name = "postgres-logger"
-version = "1.0.0"
+version = "0.2.0rc4"
 source = { virtual = "." }
 dependencies = [
     { name = "nats-py" },

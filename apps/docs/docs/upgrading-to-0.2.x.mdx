@@ -18,7 +18,7 @@ Here's what's updated in 0.2.x:
 - `COMMAND_QUEUE` holds at most 10 commands per machine and refuses the 11th as `queue full`, instead of deleting the oldest.
 - `puda healthcheck` checks every PUDA stream and KV bucket and lists issues with a next step.
 - Runs are published as events on the new `RUN_EVENTS` stream (`puda.run.start`, `puda.run.note`, `puda.run.end`) with who ran them, the exact protocol commands and how they ended, so loggers can store them centrally. `puda protocol note` is replaced by `puda run note`, with no alias, and accepts manual runs too. `puda run watch --id <run_id> --timeout <s>` follows a run from any host.
-- The loggers are 1.0.0: they never modify the broker's streams and record each message's protocol version.
+- The loggers are versioned with the CLI (0.2.x): they never modify the broker's streams and record each message's protocol version.
 
 Upgrade in this order: NATS, CLI, every edge, skills, protocols, then the logger. Edges and the CLI must move together: plan a window where no protocol runs are in progress.
 
@@ -133,9 +133,9 @@ puda protocol validate <protocol.json>
 
 ## 6. PUDA Logger
 
-Upgrade the [PUDA Logger](./observability/logging-service) to 1.0.0 from [`services/logger`](https://github.com/PUDAP/puda/tree/main/services/logger). The 1.0.0 loggers pin SDK 0.1.0rc1 and are a breaking release:
+Upgrade the [PUDA Logger](./observability/logging-service) from [`services/logger`](https://github.com/PUDAP/puda/tree/main/services/logger) to the version released with your CLI and build it locally (`docker compose build`). The 0.2.x loggers pin SDK 0.1.0rc1 and are a breaking release:
 
-- **No stream changes.** The 0.1.x InfluxDB logger switched the response streams to limits retention on startup. The 1.0.0 loggers only check the streams; provisioning in step 1 owns them.
+- **No stream changes.** The 0.1.x InfluxDB logger switched the response streams to limits retention on startup. The 0.2.x loggers only check the streams; provisioning in step 1 owns them.
 - **`JS_RESPONSE_MAX_AGE` is removed** (InfluxDB). Delete it from `.env`; the max age is part of provisioning.
 - **No `cmd.immediate` tap.** An observer subscribed to `puda.*.cmd.immediate` stops the broker answering `no responders` for an offline machine. Immediate commands are recorded from `RESPONSE_IMMEDIATE` and appear as `response.immediate` records only. The ReductStore logger subscribed to `puda.*.cmd.*`, which matched it.
 - **`protocol_version`** is recorded on every command and response: a tag in InfluxDB, a column in ClickHouse and PostgreSQL, a label in ReductStore. `cmd_version` is gone.

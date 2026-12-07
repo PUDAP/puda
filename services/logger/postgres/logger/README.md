@@ -281,11 +281,10 @@ PostgreSQL by the shared contract suite in [`../../contract`](../../contract/REA
 
 ## Dev
 
-Building docker image and pushing to ghcr:
+Build the image locally:
 
 ```bash
 docker compose build
-docker push ghcr.io/pudap/postgres-logger:latest
 ```
 
 ## Features
