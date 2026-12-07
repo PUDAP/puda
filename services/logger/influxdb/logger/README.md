@@ -32,7 +32,7 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | tag | `cmd_name` | `command.name` |
 | tag | `msg_type` | static (`command` or `response`) |
 | tag | `status` | `sent` for requests; `response.status` for responses |
-| tag | `protocol_version` | `header.protocol_version` (`MAJOR.MINOR`; absent only on an edge's reply to a malformed command) |
+| tag | `protocol_version` | `header.protocol_version` (`MAJOR.MINOR`, required) |
 | tag | `command_id` | `header.command_id` (when present; spec §8.1, §8.4) |
 | tag | `run_id` | `header.run_id` (when present) |
 | tag | `username` | `header.username` (when present) |
@@ -42,7 +42,7 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | field | `response_message` | `response.message`, or `response.data` when message is empty (responses only) |
 | field | `completed_at` | `response.completed_at` (responses only) |
 
-A `header.protocol_version` that is not `MAJOR.MINOR` makes the message invalid and it is dropped. A missing one is logged without the tag, because an edge's `EXECUTION_ERROR` reply to a malformed command echoes the command as received (spec §8.4).
+Every command and response must carry `header.protocol_version` as `MAJOR.MINOR`; a message without it (or with another shape) is invalid, logged and dropped (terminated). Any major is stored, so an edge's refusal of another major's command (spec §8.4) is recorded.
 The tag records the version as sent, so a major mismatch stays visible. Immediate
 commands appear only as `response.immediate` rows (§8.3).
 
@@ -233,10 +233,12 @@ The subscriber never subscribes to `cmd.immediate`, `cmd.ping` or `update` subje
 The streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`,
 §5): the response streams use interest retention, file storage and a 24h max age;
 `ENTITY_EVENTS` and `RUN_EVENTS` use interest retention, file storage, a 30-day max age
-and a 2-minute duplicate window. The subscriber never updates or deletes a stream. On
-startup it checks all four streams with `STREAM.INFO`:
+and a 2-minute duplicate window. The subscriber never creates, updates or deletes a
+stream. On startup it checks all four streams with `STREAM.INFO`:
 
-- Missing: creates it with those settings and logs that the broker is unprovisioned.
+- Missing: refuses to start and logs which stream is missing and how to provision it
+  (run `setup_streams.sh` against the broker, for example by restarting the NATS
+  deployment that runs it).
 - Wrong subject or workqueue retention: refuses to start (acknowledging would delete
   messages other readers need).
 - Other differences: logs the mismatch and leaves the stream unchanged.
@@ -260,7 +262,8 @@ queries should combine them by machine as in the upstream configuration.
 
 Decryption failures are logged without payloads or keys. Responses are negatively
 acknowledged with a five-second delay (at most five deliveries); malformed JSON or
-schema errors terminate delivery. Core messages cannot be replayed. NATS pending
+schema errors terminate delivery. A plaintext payload while the logger has a key is
+rejected (spec §13.4): logged and terminated, never retried. Core messages cannot be replayed. NATS pending
 queues and the Python queue are bounded; slow-consumer errors are logged. Telegraf
 restarts a failed subscriber after ten seconds.
 
@@ -355,8 +358,8 @@ This is a breaking release for Edge Protocol 1.0; there is no backward compatibi
   existing limits streams are left as they are, with a logged mismatch.
 - **Removed `JS_RESPONSE_MAX_AGE`:** retention age comes from provisioning (24h).
   Delete the variable from `.env`.
-- **`protocol_version` tag:** `commands` rows carry `header.protocol_version`. An
-  edge's reply to a malformed command, which may lack it, is logged without the tag.
+- **`protocol_version` tag:** `commands` rows carry `header.protocol_version`; a
+  command or response without it is dropped.
 - **Dropped `cmd_version`:** the 1.0 envelope has no `header.version` or
   `command.version`, so nothing is recorded for them.
 - **Dropped legacy telemetry:** flattened `tlm.health`/`tlm.stream.*` messages without

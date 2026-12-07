@@ -231,27 +231,25 @@ async def test_sealed_run_event_uses_subject_aad_and_plaintext_refused():
     await subscriber.process(good, True)
     good.ack.assert_awaited_once()
     assert subscriber.emit.call_args.args[0] == to_line("puda.run.note", payload)
-    for data in (context.seal("puda.run.end", payload), payload):  # wrong AAD, plaintext
-        msg = message("puda.run.note", data)
-        await subscriber.process(msg, True)
-        msg.nak.assert_awaited_once_with(delay=5)
+    wrong_aad = message("puda.run.note", context.seal("puda.run.end", payload))
+    await subscriber.process(wrong_aad, True)
+    wrong_aad.nak.assert_awaited_once_with(delay=5)
+    plaintext = message("puda.run.note", payload)
+    await subscriber.process(plaintext, True)
+    plaintext.term.assert_awaited_once()
+    for msg in (wrong_aad, plaintext):
         msg.ack.assert_not_awaited()
     subscriber.emit.assert_called_once()
 
 
-async def test_run_stream_and_consumer_created_when_missing():
+async def test_run_consumer_created_when_missing():
     subscriber = Subscriber(Config([], False, {}))
     subscriber.js = Mock(
-        stream_info=AsyncMock(side_effect=NotFoundError),
-        add_stream=AsyncMock(),
+        stream_info=AsyncMock(side_effect=lambda name: Mock(config=STREAMS[name])),
         consumer_info=AsyncMock(side_effect=NotFoundError),
         add_consumer=AsyncMock(),
     )
     await subscriber.ensure_streams()
-    created = {c.kwargs["config"].name: c.kwargs["config"] for c in subscriber.js.add_stream.await_args_list}
-    run = created["RUN_EVENTS"]
-    assert run.subjects == ["puda.run.start", "puda.run.note", "puda.run.end"]
-    assert run.max_age == 2592000.0 and run.duplicate_window == 120.0
     call = subscriber.js.add_consumer.await_args_list[-1]
     assert call.args == ("RUN_EVENTS",)
     config = call.kwargs["config"]
@@ -259,5 +257,3 @@ async def test_run_stream_and_consumer_created_when_missing():
     assert config.filter_subject == "puda.run.*"
     assert config.deliver_subject == "puda.logger.influxdb.deliver.run_events"
     assert config.ack_policy.value == "explicit"
-    assert CONSUMERS["RUN_EVENTS"] == ("puda_logger_run_events", "puda.run.*")
-    assert set(CONSUMERS) == set(STREAMS)

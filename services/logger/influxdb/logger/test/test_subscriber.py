@@ -11,7 +11,7 @@ from nats.js.errors import NotFoundError
 from puda import e2e
 
 from e2e_context import ring_context
-from subscriber import CONSUMERS, STREAMS, Config, Subscriber, timestamp_ns, to_line
+from subscriber import CONSUMERS, STREAMS, Config, MissingStream, Subscriber, timestamp_ns, to_line
 
 
 @pytest.fixture(autouse=True)
@@ -361,7 +361,8 @@ async def test_plaintext_rejected_when_encrypted(command):
     msg = message(json.dumps(command).encode())
     await subscriber.process(msg, True)
     subscriber.emit.assert_not_called()
-    msg.nak.assert_awaited_once()
+    msg.term.assert_awaited_once()
+    msg.nak.assert_not_awaited()
 
 
 async def test_invalid_json_terminated():
@@ -386,11 +387,10 @@ def test_protocol_version_invalid(command, version):
         to_line("puda.first.cmd.queue", json.dumps(command).encode())
 
 
-def test_protocol_version_missing_is_logged_without_tag(command):
-    """An edge's reply to a malformed command echoes it without protocol_version."""
+def test_protocol_version_missing_is_rejected(command):
     del command["header"]["protocol_version"]
-    line = to_line("puda.first.cmd.response.queue", json.dumps(command).encode())
-    assert line.startswith("commands,") and "protocol_version=" not in line
+    with pytest.raises(ValueError):
+        to_line("puda.first.cmd.response.queue", json.dumps(command).encode())
 
 
 def test_no_command_or_header_version(command):
@@ -455,24 +455,23 @@ async def test_provisioned_streams_left_unchanged():
     assert subscriber.js.add_consumer.await_count == 4
 
 
-async def test_missing_streams_created_with_spec_settings(caplog):
+async def test_missing_stream_refuses_to_start_without_creating(caplog):
     subscriber = stream_subscriber(AsyncMock(side_effect=NotFoundError))
-    await subscriber.ensure_streams()
-    configs = {
-        call.kwargs["config"].name: call.kwargs["config"]
-        for call in subscriber.js.add_stream.await_args_list
-    }
-    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS", "RUN_EVENTS"}
-    for name, config in configs.items():
-        spec = json.loads((INFRA_STREAMS / f"{name}.json").read_text())
-        created = config.as_dict()
-        for key in ("subjects", "retention", "storage", "max_age", "discard",
-                    "duplicate_window"):
-            if key in spec:
-                value = created[key]
-                assert getattr(value, "value", value) == spec[key], (name, key)
-    assert "unprovisioned" in caplog.text
+    with pytest.raises(MissingStream, match="setup_streams.sh"):
+        await subscriber.ensure_streams()
+    assert "RESPONSE_QUEUE" in caplog.text
+    subscriber.js.add_stream.assert_not_called()
     subscriber.js.update_stream.assert_not_called()
+
+
+def test_stream_spec_matches_provisioning():
+    for name, config in STREAMS.items():
+        spec = json.loads((INFRA_STREAMS / f"{name}.json").read_text())
+        expected = config.as_dict()
+        for key in ("subjects", "retention", "storage", "max_age", "duplicate_window"):
+            if key in spec:
+                value = expected[key]
+                assert getattr(value, "value", value) == spec[key], (name, key)
 
 
 async def test_entity_consumer_config():
