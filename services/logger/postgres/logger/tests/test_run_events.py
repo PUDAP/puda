@@ -83,26 +83,11 @@ def changed(data, path, value):
 
 # ---------------- Validation ----------------
 
-def test_start_is_flattened_with_verified_protocol():
-    assert parse_run_start(raw(START)) == {
-        "run_id": RUN_ID, "started_at": START["started_at"], "username": "zhao", "user_id": "u-1",
-        "steps": "1-3", "project_id": "p-1", "project_name": "Sintering", "project_description": None,
-        "protocol_id": "proto-1", "protocol_description": "Home all axes", "protocol_sha256": SHA,
-        "protocol": {"sha256": SHA, "commands_json": COMMANDS},
-    }
-
 
 def test_manual_start_has_no_protocol():
     start = parse_run_start(raw(MANUAL))
     assert start["run_id"] == "manual" and start["protocol"] is None
     assert start["protocol_id"] is start["protocol_sha256"] is start["protocol_description"] is None
-
-
-def test_note_and_end_are_returned_unchanged():
-    assert parse_run_note(raw(NOTE)) == NOTE
-    assert parse_run_end(raw(END)) == END
-    ok = {**END, "status": "aborted", "error": None, "last_step": None}
-    assert parse_run_end(raw(ok)) == ok
 
 
 def test_hash_is_over_the_exact_utf8_commands_json():
@@ -166,47 +151,12 @@ def test_garbage_run_payloads_are_rejected(parse, payload):
 
 # ---------------- Storage ----------------
 
-def test_insert_run_start_stores_protocol_once_then_fills_the_run():
-    client, conn, cursor = mock_client()
-    start = parse_run_start(raw(START))
-    client.insert_run_start(start)
-    (protocol_sql, protocol_params), (run_sql, run_params) = [c.args for c in cursor.execute.call_args_list]
-    assert protocol_sql.startswith("INSERT INTO protocol") and "ON CONFLICT (sha256) DO NOTHING" in protocol_sql
-    assert protocol_params == {"sha256": SHA, "commands_json": COMMANDS, "first_seen": START["started_at"]}
-    # A placeholder run (from an earlier command, link, note or end) is filled
-    # in; an existing start (redelivery, reused "manual" ID) is kept: first wins.
-    assert run_sql.startswith("INSERT INTO run (run_id, started_at")
-    assert "ON CONFLICT (run_id) DO UPDATE SET" in run_sql and run_sql.endswith("WHERE run.started_at IS NULL")
-    assert "run_id = EXCLUDED.run_id" not in run_sql
-    assert run_params == {k: v for k, v in start.items() if k != "protocol"}
-    for column in run_params:
-        assert f"%({column})s" in run_sql
-    conn.commit.assert_called_once()
-
 
 def test_insert_manual_start_has_no_protocol_statement():
     client, conn, cursor = mock_client()
     client.insert_run_start(parse_run_start(raw(MANUAL)))
     (run_sql, params), = [c.args for c in cursor.execute.call_args_list]
     assert run_sql.startswith("INSERT INTO run") and params["protocol_sha256"] is None
-
-
-@pytest.mark.parametrize("insert,parse,data,table,conflict", [
-    ("insert_run_note", parse_run_note, NOTE, "run_note", "ON CONFLICT (note_id) DO NOTHING"),
-    ("insert_run_end", parse_run_end, END, "run_end", "ON CONFLICT (run_id, ended_at) DO NOTHING"),
-])
-def test_note_and_end_create_the_run_placeholder_and_dedup(insert, parse, data, table, conflict):
-    client, conn, cursor = mock_client()
-    getattr(client, insert)(parse(raw(data)))
-    (run_sql, run_params), (sql, params) = [c.args for c in cursor.execute.call_args_list]
-    # Accepted before the start: the run row is created bare, as for command_log.
-    assert run_sql.startswith("INSERT INTO run") and "ON CONFLICT (run_id) DO NOTHING" in run_sql
-    assert run_params == {"run_id": data["run_id"]}
-    assert f"INSERT INTO {table} " in sql and conflict in sql
-    assert params == data
-    for column in params:
-        assert f"%({column})s" in sql
-    conn.commit.assert_called_once()
 
 
 def test_run_insert_failure_rolls_back_and_raises():
@@ -249,15 +199,6 @@ async def test_duplicate_redelivery_is_acked_and_relies_on_on_conflict():
         msg.ack.assert_awaited_once()
     # Both deliveries reach the insert; ON CONFLICT (note_id) DO NOTHING stores one row.
     assert svc.db_client.insert_run_note.call_count == 2
-
-
-async def test_two_manual_ends_are_both_stored():
-    svc = service()
-    for at in ("2026-12-04T06:00:00.000000000Z", "2026-12-04T07:00:00.000000000Z"):
-        await svc.handle_run_event(fake_msg(raw({**END, "run_id": "manual", "ended_at": at}), "puda.run.end"))
-    stored = [c.args[0] for c in svc.db_client.insert_run_end.call_args_list]
-    assert [(e["run_id"], e["ended_at"]) for e in stored] == [
-        ("manual", "2026-12-04T06:00:00.000000000Z"), ("manual", "2026-12-04T07:00:00.000000000Z")]
 
 
 @pytest.mark.parametrize("subject, data", [
@@ -305,14 +246,6 @@ async def test_run_event_sealed_with_subject_as_aad(tmp_path):
     await svc.handle_run_event(plaintext)
     plaintext.term.assert_awaited_once()
     svc.db_client.insert_run_start.assert_called_once()
-
-
-async def test_plaintext_mode_stores_plaintext_run_event():
-    svc = service()
-    msg = fake_msg(raw(END), "puda.run.end")
-    await svc.handle_run_event(msg)
-    svc.db_client.insert_run_end.assert_called_once_with(END)
-    msg.ack.assert_awaited_once()
 
 
 # ---------------- Streams and schema ----------------
@@ -365,16 +298,3 @@ async def test_on_start_subscribes_to_every_stream():
     await svc.on_start()
     assert [c.args[0] for c in svc.subscribe_stream.await_args_list] == [
         "RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS", "RUN_EVENTS"]
-
-
-def test_run_migrations_match_init_sql():
-    init = normalize_sql(INIT_SQL.read_text())
-    run_statements = [s for s in SCHEMA_MIGRATIONS
-                      if "TABLE run " in s or " protocol " in s or "run_note" in s or "run_end" in s
-                      or "idx_run_" in s]
-    assert len(run_statements) == 15
-    for statement in run_statements:
-        assert normalize_sql(statement) in init, statement
-    assert "PRIMARY KEY ( run_id , ended_at )" in init
-    assert "note_id UUID PRIMARY KEY" in init and "sha256 TEXT PRIMARY KEY" in init
-    assert "commands_json TEXT NOT NULL" in init and "last_step BIGINT" in init

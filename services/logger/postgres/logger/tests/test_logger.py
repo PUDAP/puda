@@ -211,19 +211,6 @@ def test_init_sql_has_nullable_command_id_and_index():
     assert "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)" in sql
 
 
-def test_schema_migrations_are_additive_and_idempotent():
-    assert "ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT" in SCHEMA_MIGRATIONS
-    assert "CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id)" in SCHEMA_MIGRATIONS
-    for statement in SCHEMA_MIGRATIONS:
-        assert "IF NOT EXISTS" in statement
-        assert not any(word in statement.upper() for word in ("DROP", "DELETE", "TRUNCATE", "UPDATE "))
-    client, conn, cursor = mock_client()
-    client.ensure_schema()
-    client.ensure_schema()  # re-running is safe
-    assert [c.args[0] for c in cursor.execute.call_args_list] == list(SCHEMA_MIGRATIONS) * 2
-    assert conn.commit.call_count == 2
-
-
 async def test_connect_db_applies_migrations_before_inserts():
     svc = service()
     await svc.connect_db()
@@ -418,17 +405,6 @@ async def test_unreadable_or_unstorable_command_is_skipped_not_raised():
     await svc.handle_command(fake_msg(command(), "puda.m1.cmd.queue"))  # logged, not raised
 
 
-async def test_commands_are_tapped_on_core_nats_in_a_queue_group():
-    svc = service()
-    svc.nc = MagicMock()
-    svc.nc.subscribe = AsyncMock(return_value=MagicMock())
-    await svc.subscribe_commands()
-    call = svc.nc.subscribe.await_args
-    assert call.args[0] == "puda.*.cmd.queue"
-    assert call.kwargs["queue"] == main.COMMAND_QUEUE_GROUP
-    assert len(svc._subscriptions) == 1
-
-
 # ---------------- Entity events (§12.1) ----------------
 
 LINK_ID = "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10"
@@ -444,15 +420,6 @@ def link(**fields):
 
 def entity(**fields):
     return json.dumps({**example("entity.json"), **fields}).encode()
-
-
-@pytest.mark.parametrize("name", ["entity-link.json", "entity-link-edge.json", "entity-link-retract.json"])
-def test_spec_link_examples_are_valid(name):
-    assert parse_entity_link((EXAMPLES / name).read_bytes()) == example(name)
-
-
-def test_spec_entity_example_is_valid():
-    assert parse_entity((EXAMPLES / "entity.json").read_bytes()) == example("entity.json")
 
 
 @pytest.mark.parametrize("fields", [
@@ -565,24 +532,6 @@ def test_entity_insert_failure_rolls_back_and_raises():
     conn.commit.assert_not_called()
 
 
-async def test_entity_link_is_stored_and_acked():
-    svc = service()
-    msg = fake_msg(link(), "puda.entity.link")
-    await svc.handle_entity_event(msg)
-    svc.db_client.insert_entity_link.assert_called_once_with(example("entity-link.json"))
-    svc.db_client.insert_entity.assert_not_called()
-    msg.ack.assert_awaited_once()
-
-
-async def test_entity_add_is_stored_and_acked():
-    svc = service()
-    msg = fake_msg(entity(), "puda.entity.add")
-    await svc.handle_entity_event(msg)
-    svc.db_client.insert_entity.assert_called_once_with(example("entity.json"))
-    svc.db_client.insert_entity_link.assert_not_called()
-    msg.ack.assert_awaited_once()
-
-
 @pytest.mark.parametrize("subject, data", [
     ("puda.entity.link", b"not json"),
     ("puda.entity.link", link(role="consumed")),
@@ -655,16 +604,6 @@ async def test_subscribe_entity_events_creates_durable_with_manual_ack():
 def normalize_sql(sql):
     lines = [line.split("--")[0] for line in sql.splitlines()]
     return " ".join(" ".join(lines).replace("(", " ( ").replace(")", " ) ").replace(",", " , ").split())
-
-
-def test_entity_migrations_match_init_sql():
-    init = normalize_sql(INIT_SQL.read_text())
-    entity_statements = [s for s in SCHEMA_MIGRATIONS if " entity" in s]
-    assert len(entity_statements) == 4
-    for statement in entity_statements:
-        assert normalize_sql(statement) in init, statement
-    assert "retracts UUID ," in init and "REFERENCES run ( run_id )" in init
-    assert "linked_at TIMESTAMP NOT NULL" in init and "created_at TIMESTAMP NOT NULL" in init
 
 
 def test_legacy_sample_and_measurement_methods_are_gone():

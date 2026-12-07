@@ -1,10 +1,11 @@
 """
-Logger service that logs queued commands, command responses, entity events and run
-events to PostgreSQL.
+Logger service that logs queued commands, command responses, telemetry, entity
+events and run events to PostgreSQL.
 
 PUDA Edge Protocol 1.0 observer: it reads RESPONSE_QUEUE, RESPONSE_IMMEDIATE,
-ENTITY_EVENTS and RUN_EVENTS through its own durable consumers and taps queued commands on the core subject
-puda.*.cmd.queue (a queue group, so replicas store each once). It never
+ENTITY_EVENTS and RUN_EVENTS through its own durable consumers and taps queued
+commands (puda.*.cmd.queue) and telemetry (puda.*.tlm.health,
+puda.*.tlm.stream.>) on core NATS in queue groups, so replicas store each once. It never
 consumes COMMAND_QUEUE, never subscribes to puda.*.cmd.immediate, cmd.ping or
 update subjects, and never creates, updates or deletes streams (they belong
 to the provisioner).
@@ -26,6 +27,7 @@ from db_client import (
     ProtocolHashMismatch,
     parse_command,
     parse_entity,
+    parse_telemetry,
     parse_entity_link,
     parse_run_end,
     parse_run_note,
@@ -129,6 +131,11 @@ RESPONSE_IMMEDIATE_PATTERN = f"{NAMESPACE}.*.cmd.response.immediate"
 # it would take commands away from the edges.
 COMMAND_QUEUE_PATTERN = f"{NAMESPACE}.*.cmd.queue"
 COMMAND_QUEUE_GROUP = "puda_logger_postgres_commands"
+# Telemetry (§12), tapped on core NATS like the other loggers: best effort, no replay.
+TELEMETRY_SUBSCRIPTIONS = (
+    (f"{NAMESPACE}.*.tlm.health", "puda_logger_postgres_telemetry"),
+    (f"{NAMESPACE}.*.tlm.stream.>", "puda_logger_postgres_telemetry_stream"),
+)
 # Entity events (§12.1): one durable consumer for both subjects of ENTITY_EVENTS.
 ENTITY_LINK_SUBJECT = f"{NAMESPACE}.entity.link"
 ENTITY_ADD_SUBJECT = f"{NAMESPACE}.entity.add"
@@ -439,11 +446,31 @@ class LoggerService(StreamSubscriber):
         except Exception:
             logger.exception("Database insert failed; command on %s not stored", msg.subject)
 
+    async def handle_telemetry(self, msg: Msg):
+        """Store a health or stream sample (core NATS: no redelivery, so a sample
+        that cannot be opened, parsed or stored is logged and skipped)."""
+        if self.plaintext_when_keyed(msg):
+            return
+        try:
+            payload = await self.open_payload(msg)
+            row = parse_telemetry(msg.subject, payload)
+        except Exception as exc:
+            logger.error("Skipping invalid telemetry on %s (%s: %s)", msg.subject, type(exc).__name__, exc)
+            return
+        try:
+            self.db_client.insert_telemetry(row)
+        except Exception:
+            logger.exception("Database insert failed; telemetry on %s not stored", msg.subject)
+
     async def subscribe_commands(self):
-        """Tap queued commands (core subscription, restored by nats-py on reconnect)."""
+        """Tap queued commands and telemetry (core subscriptions, restored by nats-py on reconnect)."""
         sub = await self.nc.subscribe(COMMAND_QUEUE_PATTERN, queue=COMMAND_QUEUE_GROUP, cb=self.handle_command)
         self._subscriptions.append(sub)
         logger.info("Subscribed to %s (queue group %s)", COMMAND_QUEUE_PATTERN, COMMAND_QUEUE_GROUP)
+        for subject, group in TELEMETRY_SUBSCRIPTIONS:
+            sub = await self.nc.subscribe(subject, queue=group, cb=self.handle_telemetry)
+            self._subscriptions.append(sub)
+            logger.info("Subscribed to %s (queue group %s)", subject, group)
 
     async def on_start(self):
         """Check streams, load keys and set up subscriptions."""
