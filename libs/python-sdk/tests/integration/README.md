@@ -4,8 +4,17 @@ Each test class starts a private `nats-server` on free loopback ports,
 provisions it from `infra/nats/jetstream/streams/*.json` (as
 `setup_streams.sh` does), runs `edge_driver.py` as a real edge subprocess and
 drives it with raw protocol envelopes. They cover the behaviour specified in
-`docs/edge-protocol/` (pause hold, immediate request/reply and offline edges,
-end/abort, malformed commands, reconnect, provisioning).
+`docs/edge-protocol/`, grouped by area:
+
+| File | Covers |
+|---|---|
+| `test_it_run.py` | run lifecycle, ping, fail-stop, removed verbs, offline edges, `command_id` matching |
+| `test_it_stop.py` | estop, `end` / `end --abort`, lifecycle hooks, a driver without hooks |
+| `test_it_pause.py` | pause hold, resume order, estop and reset while paused |
+| `test_it_delivery.py` | results across broker outages and crashes, queue cap, NAK order |
+| `test_it_connection.py` | broker restarts: one connection, one pull loop, pause kept |
+| `test_it_provisioning.py` | missing streams created, existing ones never modified |
+| `test_it_malformed.py` | malformed envelopes, unknown-field echo, `update` requests |
 
 ```bash
 cd libs/python-sdk

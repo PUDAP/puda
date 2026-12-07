@@ -9,21 +9,30 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from puda import e2e
-from puda.command import build_command_catalog, command
+from puda import PROTOCOL_VERSION, e2e
+from puda.command import build_command_catalog, command, data, safety
 from puda.command_processor import CommandProcessor, _error, _ok
 from puda.command_service import CommandService
 from puda.edge_nats_client import EdgeNatsClient
 from puda.host_addresses import HostAddresses
-from puda.models import CommandRequest, CommandResponseCode, NATSMessage
+from puda.host_health import read_host_health
+from puda.models import (
+    CommandRequest,
+    CommandResponseCode,
+    MessageHeader,
+    MessageType,
+    NATSMessage,
+    _get_current_timestamp,
+)
 
 SPEC = Path(__file__).resolve().parents[3] / "docs" / "edge-protocol" / "v1.0"
 VECTORS = json.loads((SPEC / "vectors" / "e2e-vectors.json").read_text())
@@ -33,8 +42,12 @@ def schema(name: str) -> dict:
     return json.loads((SPEC / "schemas" / f"{name}.schema.json").read_text())
 
 
-def validate(name: str, payload) -> None:
-    jsonschema.Draft202012Validator(schema(name)).validate(payload)
+def validate(name: str, payload, definition: str | None = None) -> None:
+    """Validate against a spec schema, or against one of its ``$defs``."""
+    spec = schema(name)
+    if definition is not None:
+        spec = {"$defs": spec["$defs"], "$ref": f"#/$defs/{definition}"}
+    jsonschema.Draft202012Validator(spec).validate(payload)
 
 
 def examples(*patterns: str) -> list[Path]:
@@ -154,6 +167,25 @@ class _Driver:
         """Move the head."""
         return {}
 
+    @command
+    @safety(summary="Collision risk if the deck is occupied.")
+    def home(self) -> None:
+        """Home all axes."""
+
+    @command
+    @safety(summary="Heats the plate.", hazards=["thermal"], requires="Clamp closed.",
+            forbidden_when="Lid open.", confirm=True)
+    @data(summary="Plate temperature log.", format="csv", uses=["Thermal profile"])
+    def heat(self, celsius: float) -> dict:
+        """Heat the plate."""
+        return {}
+
+    @command
+    @data(summary="Top-down image of the deck.")
+    def capture(self) -> dict:
+        """Capture an image."""
+        return {}
+
     def pause(self) -> None:
         pass
 
@@ -161,3 +193,101 @@ class _Driver:
 def test_sdk_catalog_matches_spec():
     text, catalog = build_command_catalog(_Driver())
     validate("machine-commands", {"commands": text, "catalog": catalog, "hooks": ["pause"]})
+    by_name = {entry["name"]: entry for entry in catalog}
+    assert by_name["home"]["safety"] == {
+        "summary": "Collision risk if the deck is occupied.", "hazards": [], "requires": None,
+        "forbidden_when": None, "confirm": False,
+    }
+    assert by_name["heat"]["safety"] == {
+        "summary": "Heats the plate.", "hazards": ["thermal"], "requires": "Clamp closed.",
+        "forbidden_when": "Lid open.", "confirm": True,
+    }
+    assert by_name["heat"]["data"] == {
+        "summary": "Plate temperature log.", "format": "csv", "uses": ["Thermal profile"],
+    }
+    assert by_name["capture"]["data"] == {
+        "summary": "Top-down image of the deck.", "format": None, "uses": [],
+    }
+    assert by_name["move_to"]["safety"] is None and by_name["move_to"]["data"] is None
+
+
+def test_sdk_telemetry_matches_spec():
+    client = EdgeNatsClient(["nats://127.0.0.1:14222"], "test-1")
+    client.nc = AsyncMock()
+    values = {"timestamp": "sensor timestamp", "data": {"x": [1, None]}, "status": None}
+    original = json.loads(json.dumps(values))
+
+    async def publish():
+        await client.publish_health(read_host_health())
+        assert await client.publish_tlm_stream("position", values)
+        assert await client.publish_heartbeat()
+
+    asyncio.run(publish())
+    sent = {call.kwargs["subject"]: json.loads(client.encryption.open_payload(
+        call.kwargs["subject"], call.kwargs["payload"])) for call in client.nc.publish.await_args_list}
+    health = sent["puda.test-1.tlm.health"]
+    validate("telemetry", health, "health")
+    assert set(health["data"]) == {"cpu", "mem", "temp"}
+    stream = sent["puda.test-1.tlm.stream.position"]
+    validate("telemetry", stream, "sample")
+    assert stream["data"] == original  # wrapped once, caller's own keys kept inside
+    validate("telemetry", sent["puda.test-1.tlm.heartbeat"], "heartbeat")
+    assert values == original  # the caller's dict is not mutated
+
+
+def test_sdk_state_put_matches_spec():
+    client = EdgeNatsClient(["nats://localhost:4222"], "test-1")
+    puts = []
+
+    class KV:
+        async def put(self, key, value):
+            puts.append(json.loads(value))
+
+    async def publish():
+        client.kv_state = KV()
+        client.commands._running = {"run_id": "r", "step_number": 3, "name": "home", "seq": 5,
+                                    "started": 0.0, "stopped_by": None}
+        await client.publish_state({"state": "busy", "run_id": "r"})
+        client.commands._running = None
+        await client.publish_state({"state": "idle", "run_id": None})
+
+    asyncio.run(publish())
+    for put in puts:
+        validate("machine-state", put)
+    assert puts[0]["running"] == {"run_id": "r", "step_number": 3, "name": "home", "stream_seq": 5}
+    assert "running" not in puts[1]
+
+
+def test_spec_shaped_keyring_record_is_adopted(tmp_path):
+    old, new = bytes([1]) * 32, bytes([3]) * 32
+    key_file = tmp_path / "e2e.key"
+    key_file.write_text("encrypt=" + base64.b64encode(old).decode() + "\n")
+    record = {"new_key": base64.b64encode(new).decode(), "old_key": base64.b64encode(old).decode(),
+              "encrypt_kid": e2e.kid_hex(e2e.kid_for(new))}
+    validate("keyring-record", record)
+    client = EdgeNatsClient(["nats://localhost:4222"], "proto-test", e2e_key_file=str(key_file))
+    assert client.encryption.adopt_record(json.dumps(record).encode())
+    assert client.encryption.current().encrypt == new
+
+
+@pytest.mark.parametrize(
+    "version, accepted",
+    [(v, True) for v in ("1.0", "1.7", "1.12", PROTOCOL_VERSION)]
+    + [(v, False) for v in (None, "2.0", "0.9", "1", "1.0.0", "v1.0", "1.x", "x", "")],
+)
+def test_protocol_version_accept_reject(version, accepted):
+    # §2: same major is accepted; anything else (or the pre-1.0 "version" field) is not.
+    fields = {"message_type": MessageType.COMMAND, "user_id": "u", "username": "n", "machine_id": "m"}
+    fields.update({"version": "1.0"} if version is None else {"protocol_version": version})
+    if accepted:
+        assert MessageHeader(**fields).protocol_version == version
+    else:
+        with pytest.raises(ValidationError):
+            MessageHeader(**fields)
+
+
+def test_timestamps_carry_nanoseconds():
+    # §4.3: messages from one second still differ.
+    first, second = _get_current_timestamp(), _get_current_timestamp()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{9}Z", first)
+    assert first != second
