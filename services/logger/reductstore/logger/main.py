@@ -376,6 +376,9 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[int, dict
     version = header.get("protocol_version")
     if not isinstance(version, str) or not PROTOCOL_VERSION_PATTERN.fullmatch(version):
         raise InvalidMessage("header.protocol_version must be MAJOR.MINOR")
+    step = command.get("step_number")
+    if not isinstance(step, int) or isinstance(step, bool) or not -(2**63) <= step < 2**63:
+        raise InvalidMessage("command.step_number must be an int64")
 
     timestamp = timestamp_ns(header.get("timestamp"))
     if timestamp is None:
