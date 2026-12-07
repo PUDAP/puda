@@ -26,7 +26,7 @@ func noteProject(t *testing.T) *db.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Disconnect() })
-	if _, err := store.ExecSQL(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id,protocol_id) VALUES ('r','p'), ('standalone',NULL);`); err != nil {
+	if _, err := store.ExecSQL(`INSERT INTO run(run_id,protocol_id) VALUES ('r','p'), ('standalone',NULL);`); err != nil {
 		t.Fatal(err)
 	}
 	return store

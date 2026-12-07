@@ -243,7 +243,7 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		return err
 	}
 	if store != nil {
-		if err := store.EnsureRun(runID); err != nil {
+		if _, err := store.EnsureRun(runID, username, userID); err != nil {
 			return fmt.Errorf("failed to create run for command: %w", err)
 		}
 	}
@@ -437,7 +437,7 @@ func sendImmediateCommandToMachines(
 
 	// Lifecycle responses are logged against this run before the sender returns.
 	if store != nil && runID != "" {
-		if err := store.EnsureRun(runID); err != nil {
+		if _, err := store.EnsureRun(runID, username, userID); err != nil {
 			return nil, fmt.Errorf("failed to create run for command: %w", err)
 		}
 	}

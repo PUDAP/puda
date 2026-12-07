@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/PUDAP/puda/apps/cli/internal/db"
 	pudanats "github.com/PUDAP/puda/apps/cli/internal/nats"
@@ -58,7 +59,7 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 
 	runID := uuid.New().String()
 	if store != nil {
-		if err := store.InsertRun(runID, nil); err != nil {
+		if err := store.InsertRun(db.Run{RunID: runID, Username: username, UserID: userID}); err != nil {
 			return fmt.Errorf("failed to create run for home command: %w", err)
 		}
 	}
@@ -73,7 +74,15 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 		})
 	}
 
-	if err := pudanats.SendQueueCommands(nc, js, dispatcher, requests, runID, userID, username, store, nil); err != nil {
+	progress := &pudanats.RunProgress{}
+	err = pudanats.SendQueueCommandsWithProgress(nc, js, dispatcher, requests, runID, userID, username, store, nil, progress)
+	if store != nil {
+		status, errText := progress.Outcome(err)
+		if endErr := store.EndRun(runID, status, pudanats.GetCurrentTimestamp(), errText); endErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v\n", endErr)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("home command failed: %w", err)
 	}
 

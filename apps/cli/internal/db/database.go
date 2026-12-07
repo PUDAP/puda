@@ -88,7 +88,26 @@ func (s *Store) Disconnect() error {
 	return nil
 }
 
-// initSchema creates tables and repeat-safely upgrades existing run rows.
+// runColumns are the run columns added after the first release, in the
+// order init.sql declares them; ensureRunColumns adds any that are missing.
+var runColumns = []struct{ name, definition string }{
+	{"protocol_sha256", "TEXT REFERENCES protocol(sha256)"},
+	{"protocol_description", "TEXT"},
+	{"username", "TEXT"},
+	{"user_id", "TEXT"},
+	{"steps", "TEXT"},
+	{"notes", "TEXT"},
+	{"status", "TEXT CHECK (status IN ('running', 'completed', 'failed', 'aborted'))"},
+	{"ended_at", "TEXT"},
+	{"error", "TEXT"},
+}
+
+// initSchema creates tables and repeat-safely upgrades existing databases:
+// it rebuilds a protocol table keyed by protocol_id into one keyed by the
+// commands' SHA-256 (migrateProtocolTable) and adds missing run columns.
+// Everything runs in one IMMEDIATE transaction, so concurrent CLI processes
+// opening an old database wait for the first one's upgrade and then see the
+// new schema.
 func (s *Store) initSchema() error {
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
@@ -96,28 +115,196 @@ func (s *Store) initSchema() error {
 		return err
 	}
 	defer conn.Close()
-	// Serialize schema inspection and ALTER across concurrent CLI invocations.
+	// Rebuilding tables must not cascade: DROP TABLE run with foreign keys on
+	// would delete every command_log row. The pragma is a no-op inside a
+	// transaction, so it is switched around it.
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	defer conn.ExecContext(ctx, "ROLLBACK")
+	if err := migrateProtocolTable(ctx, conn); err != nil {
+		return fmt.Errorf("failed to migrate the protocol table: %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, initSQL); err != nil {
 		return fmt.Errorf("failed to create schema: %w", err)
 	}
-	for _, column := range []string{"steps", "notes"} {
-		var count int
-		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('run') WHERE name = ?", column).Scan(&count); err != nil {
-			return err
-		}
-		if count == 0 {
-			// column is exclusively from the fixed list above, never user input.
-			if _, err := conn.ExecContext(ctx, "ALTER TABLE run ADD COLUMN "+column+" TEXT"); err != nil {
-				return fmt.Errorf("failed to add run.%s: %w", column, err)
-			}
-		}
+	if err := ensureRunColumns(ctx, conn); err != nil {
+		return err
 	}
 	_, err = conn.ExecContext(ctx, "COMMIT")
 	return err
+}
+
+func tableColumns(ctx context.Context, conn *sql.Conn, table string) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		columns[name] = true
+	}
+	return columns, rows.Err()
+}
+
+// ensureRunColumns adds the run columns an older database lacks.
+func ensureRunColumns(ctx context.Context, conn *sql.Conn) error {
+	columns, err := tableColumns(ctx, conn, "run")
+	if err != nil {
+		return err
+	}
+	for _, column := range runColumns {
+		if columns[column.name] {
+			continue
+		}
+		// Names and definitions come from the fixed list above, never user input.
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE run ADD COLUMN "+column.name+" "+column.definition); err != nil {
+			return fmt.Errorf("failed to add run.%s: %w", column.name, err)
+		}
+	}
+	return nil
+}
+
+// migrateProtocolTable converts a database whose protocol table is keyed by
+// protocol_id (CLI 0.2.0-rc3 and earlier) and does nothing otherwise.
+//
+// SQLite cannot change a primary key, so protocol and run are rebuilt:
+//   - protocol gets one row per distinct commands text, keyed by its SHA-256
+//     computed here over the stored bytes, keeping the earliest created_at.
+//     Rows without commands have nothing to key and are not copied; their
+//     protocol_id, description and user still reach their runs.
+//   - run keeps every row and column, and gets protocol_sha256,
+//     protocol_description, username and user_id from its old protocol row.
+//     The old table kept the first commands stored under a protocol_id, so an
+//     old run points at that version, which may not be what it ran. status
+//     stays NULL (unknown).
+//
+// protocol.project_id (never written) is dropped. Other tables keep their
+// rows: foreign keys are off while the tables are swapped.
+func migrateProtocolTable(ctx context.Context, conn *sql.Conn) error {
+	protocolColumns, err := tableColumns(ctx, conn, "protocol")
+	if err != nil {
+		return err
+	}
+	if !protocolColumns["protocol_id"] || protocolColumns["sha256"] {
+		return nil
+	}
+	runColumnsBefore, err := tableColumns(ctx, conn, "run")
+	if err != nil {
+		return err
+	}
+	if len(runColumnsBefore) > 0 {
+		// Old databases may predate steps/notes; add them before copying.
+		if err := ensureRunColumns(ctx, conn); err != nil {
+			return err
+		}
+	}
+
+	type oldProtocol struct {
+		rowID    int64
+		commands string
+	}
+	rows, err := conn.QueryContext(ctx, "SELECT rowid, commands FROM protocol WHERE commands IS NOT NULL ORDER BY created_at, rowid")
+	if err != nil {
+		return err
+	}
+	var protocols []oldProtocol
+	for rows.Next() {
+		var p oldProtocol
+		var commands any
+		if err := rows.Scan(&p.rowID, &commands); err != nil {
+			rows.Close()
+			return err
+		}
+		switch v := commands.(type) {
+		case string:
+			p.commands = v
+		case []byte:
+			p.commands = string(v)
+		default:
+			p.commands = fmt.Sprint(v)
+		}
+		protocols = append(protocols, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	statements := []string{
+		`CREATE TABLE protocol_new (
+    sha256 TEXT PRIMARY KEY,
+    commands TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)`,
+		`CREATE TEMP TABLE protocol_hash (old_rowid INTEGER PRIMARY KEY, sha256 TEXT NOT NULL)`,
+	}
+	for _, statement := range statements {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	for _, p := range protocols {
+		sha := puda.CommandsSHA256(p.commands)
+		// Copy commands and created_at in SQL so their stored values and
+		// types are unchanged; the first (earliest) row of a hash wins.
+		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO protocol_new (sha256, commands, created_at)
+			SELECT ?, commands, created_at FROM protocol WHERE rowid = ?`, sha, p.rowID); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT INTO temp.protocol_hash (old_rowid, sha256) VALUES (?, ?)", p.rowID, sha); err != nil {
+			return err
+		}
+	}
+
+	if len(runColumnsBefore) > 0 {
+		var definitions []string
+		for _, column := range runColumns {
+			definitions = append(definitions, column.name+" "+column.definition)
+		}
+		create := "CREATE TABLE run_new (\n    run_id TEXT PRIMARY KEY,\n    protocol_id TEXT,\n    " +
+			strings.Join(definitions, ",\n    ") + ",\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n)"
+		if _, err := conn.ExecContext(ctx, create); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO run_new (run_id, protocol_id, protocol_sha256, protocol_description,
+				username, user_id, steps, notes, status, ended_at, error, created_at)
+			SELECT r.run_id, r.protocol_id, h.sha256, p.description, p.username, p.user_id,
+				r.steps, r.notes, NULL, NULL, NULL, r.created_at
+			FROM run r
+			LEFT JOIN protocol p ON p.protocol_id = r.protocol_id
+			LEFT JOIN temp.protocol_hash h ON h.old_rowid = p.rowid
+			ORDER BY r.rowid`); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "DROP TABLE run"); err != nil {
+			return err
+		}
+	}
+	for _, statement := range []string{
+		"DROP TABLE protocol",
+		"ALTER TABLE protocol_new RENAME TO protocol",
+		"DROP TABLE temp.protocol_hash",
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	if len(runColumnsBefore) > 0 {
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE run_new RENAME TO run"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // marshalJSON safely marshals a value to JSON string, handling nil values.
@@ -147,49 +334,60 @@ func (s *Store) InsertProject(projectID, name, description string) error {
 	return nil
 }
 
-// InsertProtocol inserts a new protocol into the protocol table.
-func (s *Store) InsertProtocol(protocolFile puda.ProtocolFile) error {
-	commandsJSON, err := marshalJSON(protocolFile.Commands)
-	if err != nil {
-		return fmt.Errorf("failed to marshal commands: %w", err)
-	}
-
-	query := `
-		INSERT OR IGNORE INTO protocol (protocol_id, user_id, username, description, commands, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`
-
-	_, err = s.db.Exec(query,
-		protocolFile.ProtocolID,
-		protocolFile.UserID,
-		protocolFile.Username,
-		protocolFile.Description,
-		commandsJSON,
-		time.Now(),
-	)
+// InsertProtocol stores a command list once: sha256 must be
+// puda.CommandsSHA256(commandsJSON). An existing row is left unchanged.
+func (s *Store) InsertProtocol(sha256, commandsJSON string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO protocol (sha256, commands, created_at) VALUES (?, ?, ?)`,
+		sha256, commandsJSON, time.Now())
 	if err != nil {
 		return fmt.Errorf("failed to insert protocol: %w", err)
 	}
-
 	return nil
 }
 
-// InsertRun inserts a new run; nil steps means the full protocol.
-func (s *Store) InsertRun(runID string, protocolID *string, stepsExpr ...*string) error {
-	var steps *string
-	if len(stepsExpr) > 0 {
-		steps = stepsExpr[0]
-	}
-	query := `
-		INSERT INTO run (run_id, protocol_id, created_at, steps)
-		VALUES (?, ?, ?, ?)
-	`
+// Run statuses stored in run.status (NULL for runs recorded before them).
+const (
+	RunRunning   = "running"
+	RunCompleted = "completed"
+	RunFailed    = "failed"
+	RunAborted   = "aborted"
+)
 
-	_, err := s.db.Exec(query, runID, protocolID, time.Now(), steps)
+// Run is a new run row. Manual runs leave the protocol fields nil; nil Steps
+// means the full protocol.
+type Run struct {
+	RunID               string
+	ProtocolID          *string
+	ProtocolSHA256      *string
+	ProtocolDescription *string
+	Username            string
+	UserID              string
+	Steps               *string
+}
+
+// InsertRun inserts a new run with status running.
+func (s *Store) InsertRun(run Run) error {
+	_, err := s.db.Exec(`
+		INSERT INTO run (run_id, protocol_id, protocol_sha256, protocol_description, username, user_id, steps, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, run.RunID, run.ProtocolID, run.ProtocolSHA256, run.ProtocolDescription, run.Username, run.UserID, run.Steps, RunRunning, time.Now())
 	if err != nil {
 		return fmt.Errorf("failed to insert run: %w", err)
 	}
+	return nil
+}
 
+// EndRun records how a run ended: status (completed, failed or aborted), the
+// end time (UTC ISO 8601 with nanoseconds) and the error, nil when none. A
+// reused manual run ID keeps its latest end.
+func (s *Store) EndRun(runID, status, endedAt string, errText *string) error {
+	result, err := s.db.Exec(`UPDATE run SET status = ?, ended_at = ?, error = ? WHERE run_id = ?`, status, endedAt, errText, runID)
+	if err != nil {
+		return fmt.Errorf("failed to record the end of run %s: %w", runID, err)
+	}
+	if count, err := result.RowsAffected(); err == nil && count == 0 {
+		return fmt.Errorf("failed to record the end of run %s: run does not exist", runID)
+	}
 	return nil
 }
 
@@ -207,7 +405,7 @@ func (s *Store) AppendProtocolNote(runID, text string) (string, error) {
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE run
 		SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || char(10) || ? END
-		WHERE run_id = ? AND EXISTS (SELECT 1 FROM protocol WHERE protocol.protocol_id = run.protocol_id)`, entry, entry, runID)
+		WHERE run_id = ? AND protocol_id IS NOT NULL`, entry, entry, runID)
 	if err != nil {
 		return "", fmt.Errorf("failed to append note: %w", err)
 	}
@@ -228,18 +426,23 @@ func (s *Store) AppendProtocolNote(runID, text string) (string, error) {
 	return notes, nil
 }
 
-// EnsureRun creates a standalone machine run if it does not already exist.
-// Existing run metadata and associated records are preserved.
-func (s *Store) EnsureRun(runID string) error {
-	_, err := s.db.Exec(`
-		INSERT INTO run (run_id, protocol_id, created_at)
-		VALUES (?, NULL, ?)
+// EnsureRun creates a standalone machine run (status running, started by
+// username/userID) if it does not already exist, and reports whether it
+// created it. Existing run metadata and associated records are preserved.
+func (s *Store) EnsureRun(runID, username, userID string) (bool, error) {
+	result, err := s.db.Exec(`
+		INSERT INTO run (run_id, protocol_id, username, user_id, status, created_at)
+		VALUES (?, NULL, ?, ?, ?, ?)
 		ON CONFLICT(run_id) DO NOTHING
-	`, runID, time.Now())
+	`, runID, username, userID, RunRunning, time.Now())
 	if err != nil {
-		return fmt.Errorf("failed to ensure run: %w", err)
+		return false, fmt.Errorf("failed to ensure run: %w", err)
 	}
-	return nil
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("failed to ensure run: %w", err)
+	}
+	return count == 1, nil
 }
 
 // NextStepNumber returns one more than the highest step number logged for the
@@ -294,6 +497,11 @@ func (s *Store) InsertCommandLog(message *puda.NATSMessage, commandType string) 
 // Query executes a SQL query that returns rows (e.g., SELECT).
 func (s *Store) Query(query string) (*sql.Rows, error) {
 	return s.db.Query(query)
+}
+
+// QueryRow runs a parameterized query that returns at most one row.
+func (s *Store) QueryRow(query string, args ...any) *sql.Row {
+	return s.db.QueryRow(query, args...)
 }
 
 // ExecSQL executes a SQL command that doesn't return rows (e.g., INSERT, UPDATE, DELETE).

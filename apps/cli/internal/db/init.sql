@@ -10,24 +10,32 @@ CREATE TABLE IF NOT EXISTS project (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1. THE PROTOCOL TABLE (a project can have multiple protocols)
--- Represents a protocol definition with commands and metadata.
+-- 1. THE PROTOCOL TABLE (one row per distinct command list)
+-- sha256 is the lowercase hex SHA-256 of the UTF-8 bytes of commands, which is
+-- exactly the commands_json text published in puda.run.start (Edge Protocol
+-- §12.2). Rerunning the same commands reuses the row; any command change is a
+-- new row. The protocol label and description belong to each run.
 CREATE TABLE IF NOT EXISTS protocol (
-    protocol_id TEXT PRIMARY KEY,
-    project_id TEXT REFERENCES project(project_id) ON DELETE SET NULL,
-    user_id TEXT,
-    username TEXT,
-    description TEXT,
-    commands TEXT, -- JSON array of command requests
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    sha256 TEXT PRIMARY KEY,
+    commands TEXT NOT NULL, -- JSON array of command requests, as hashed
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- first time these commands ran
 );
 
--- 2. THE RUN TABLE (when protocols are executed, they create runs)
+-- 2. THE RUN TABLE (protocol runs, machine home runs and manual runs)
+-- Manual runs (puda machine start/run/end) keep the protocol columns NULL.
+-- status is NULL for runs recorded before the CLI tracked it.
 CREATE TABLE IF NOT EXISTS run (
     run_id TEXT PRIMARY KEY,
-    protocol_id TEXT REFERENCES protocol(protocol_id) ON DELETE SET NULL,
+    protocol_id TEXT, -- Protocol label from the file at run time
+    protocol_sha256 TEXT REFERENCES protocol(sha256),
+    protocol_description TEXT,
+    username TEXT, -- PUDA login that started the run
+    user_id TEXT,
     steps TEXT, -- Requested --steps selector; NULL means the full protocol, not completion
     notes TEXT, -- Append-only UTC-stamped narrative, including verbatim Markdown links
+    status TEXT CHECK (status IN ('running', 'completed', 'failed', 'aborted')),
+    ended_at TEXT, -- UTC ISO 8601 with nanoseconds; the latest end for a reused manual run ID
+    error TEXT, -- Why the run failed or was aborted
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

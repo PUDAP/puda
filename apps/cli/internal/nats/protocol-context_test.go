@@ -57,9 +57,6 @@ func TestRunProtocolPersistsRequestedStepsBeforeDispatch(t *testing.T) {
 	defer store.Disconnect()
 	for _, selector := range []string{"", "5-9", "2,4-6", " 2, 4-6 "} {
 		protocol := puda.ProtocolFile{ProtocolID: "p" + selector}
-		if err := store.InsertProtocol(protocol); err != nil {
-			t.Fatal(err)
-		}
 		var steps *string
 		if selector != "" {
 			steps = &selector
@@ -89,6 +86,16 @@ func TestRunProtocolPersistsRequestedStepsBeforeDispatch(t *testing.T) {
 		rows.Close()
 		if found != 1 {
 			t.Fatalf("found %d runs for protocol %q", found, protocol.ProtocolID)
+		}
+		// The run that never reached a machine is recorded as failed, with
+		// its commands stored under their hash.
+		var status, errText, sha, commands string
+		if err := store.QueryRow(`SELECT r.status, r.error, r.protocol_sha256, p.commands FROM run r
+			JOIN protocol p ON p.sha256 = r.protocol_sha256 WHERE r.protocol_id = ?`, protocol.ProtocolID).Scan(&status, &errText, &sha, &commands); err != nil {
+			t.Fatal(err)
+		}
+		if status != db.RunFailed || !strings.Contains(errText, "failed to connect to NATS") || sha != puda.CommandsSHA256(commands) {
+			t.Fatalf("status=%q error=%q sha=%s commands=%s", status, errText, sha, commands)
 		}
 	}
 }

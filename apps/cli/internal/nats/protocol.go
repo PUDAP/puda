@@ -232,9 +232,81 @@ func executeWaitCommand(ctx context.Context, request puda.CommandRequest) error 
 	}
 }
 
+// RunProgress records what SendQueueCommandsWithProgress did, for the run's
+// end status: the highest step whose commands were dispatched and whether
+// SIGINT/SIGTERM stopped it.
+type RunProgress struct {
+	mu          sync.Mutex
+	lastStep    *int
+	interrupted bool
+}
+
+func (p *RunProgress) stepStarted(stepNumber int) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lastStep == nil || stepNumber > *p.lastStep {
+		p.lastStep = &stepNumber
+	}
+}
+
+func (p *RunProgress) interrupt() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.interrupted = true
+	p.mu.Unlock()
+}
+
+// LastStep is the highest step number whose commands were dispatched (a wait
+// step counts when it started), nil if none was.
+func (p *RunProgress) LastStep() *int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lastStep == nil {
+		return nil
+	}
+	step := *p.lastStep
+	return &step
+}
+
+// Interrupted reports whether SIGINT or SIGTERM stopped the run.
+func (p *RunProgress) Interrupted() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.interrupted
+}
+
+// Outcome maps the run's result to its end status (db.RunCompleted,
+// db.RunFailed or db.RunAborted) and error text, nil when there is none.
+func (p *RunProgress) Outcome(runErr error) (string, *string) {
+	var errText *string
+	if runErr != nil {
+		text := runErr.Error()
+		errText = &text
+	}
+	switch {
+	case p.Interrupted():
+		return db.RunAborted, errText
+	case runErr != nil:
+		return db.RunFailed, errText
+	default:
+		return db.RunCompleted, nil
+	}
+}
+
 // SendQueueCommands sends queued protocol commands. Pass nil confirmation to
 // dispatch every step without an interactive gate.
-func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *ResponseDispatcher, requests []puda.CommandRequest, runID, userID, username string, store *db.Store, confirmation StepConfirmationFunc) (returnErr error) {
+func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *ResponseDispatcher, requests []puda.CommandRequest, runID, userID, username string, store *db.Store, confirmation StepConfirmationFunc) error {
+	return SendQueueCommandsWithProgress(nc, js, dispatcher, requests, runID, userID, username, store, confirmation, nil)
+}
+
+// SendQueueCommandsWithProgress is SendQueueCommands that also records its
+// progress in progress (nil to skip).
+func SendQueueCommandsWithProgress(nc *nats.Conn, js nats.JetStreamContext, dispatcher *ResponseDispatcher, requests []puda.CommandRequest, runID, userID, username string, store *db.Store, confirmation StepConfirmationFunc, progress *RunProgress) (returnErr error) {
 	const defaultTimeout = 30 // for immediate commands which should complete pretty much instantly
 
 	if len(requests) == 0 {
@@ -292,6 +364,7 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 		case <-signalDone:
 			return
 		}
+		progress.interrupt()
 		fmt.Fprintln(os.Stderr, "Gracefully Stopping... press Ctrl+C again to force")
 		log.Printf("Interrupt signal received; stopping command publication...")
 		publishInterlock.Lock()
@@ -342,6 +415,7 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 			return fmt.Errorf("step %d confirmation failed: %w", stepNumber, err)
 		}
 
+		progress.stepStarted(stepNumber)
 		if err := sendQueueCommandBatch(ctx, &publishInterlock, js, dispatcher, requests[idx:batchEnd], idx, len(requests), runID, userID, username, store); err != nil {
 			return err
 		}
@@ -358,7 +432,7 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 // RunProtocol executes a protocol. confirmation is invoked immediately before
 // each selected step is dispatched; nil skips the gate.
 // stepsExpr preserves the CLI selector verbatim; nil means a full run.
-func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmation StepConfirmationFunc) error {
+func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmation StepConfirmationFunc) (returnErr error) {
 	stepRanges, err := parseProtocolSteps(stepsExpr)
 	if err != nil {
 		return err
@@ -392,12 +466,40 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 	finalUserID := globalCfg.User.UserID
 	finalUsername := globalCfg.User.Username
 
-	// Insert run into database
+	// The full command list (not only the selected steps), encoded once: the
+	// same text is stored, hashed and published as commands_json.
+	commandsJSON, protocolSHA256, err := puda.CommandsJSON(protocolFile.Commands)
+	if err != nil {
+		return err
+	}
+
+	// Insert protocol and run into database
 	runID := uuid.New().String()
+	run := db.Run{
+		RunID:               runID,
+		ProtocolID:          &protocolFile.ProtocolID,
+		ProtocolSHA256:      &protocolSHA256,
+		ProtocolDescription: optionalText(protocolFile.Description),
+		Username:            finalUsername,
+		UserID:              finalUserID,
+		Steps:               stepsExpr,
+	}
+	progress := &RunProgress{}
 	if store != nil {
-		if err := store.InsertRun(runID, &protocolFile.ProtocolID, stepsExpr); err != nil {
+		if err := store.InsertProtocol(protocolSHA256, commandsJSON); err != nil {
+			log.Printf("Warning: failed to insert protocol into database: %v", err)
+			run.ProtocolSHA256 = nil
+		}
+		if err := store.InsertRun(run); err != nil {
 			// Log warning but don't fail - database logging is optional
 			log.Printf("Warning: failed to insert run into database: %v", err)
+		} else {
+			defer func() {
+				status, errText := progress.Outcome(returnErr)
+				if err := store.EndRun(runID, status, GetCurrentTimestamp(), errText); err != nil {
+					log.Printf("Warning: %v", err)
+				}
+			}()
 		}
 	}
 
@@ -472,7 +574,7 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 	log.Printf("Loaded %d commands from protocol, executing %d command(s)\n", len(protocolFile.Commands), len(commands))
 
 	// Send protocol commands
-	if err := SendQueueCommands(nc, js, dispatcher, commands, runID, finalUserID, finalUsername, store, confirmation); err != nil {
+	if err := SendQueueCommandsWithProgress(nc, js, dispatcher, commands, runID, finalUserID, finalUsername, store, confirmation, progress); err != nil {
 		log.Printf("Protocol commands failed: %v", err)
 		return err
 	}
@@ -506,4 +608,12 @@ func formatStepRanges(stepRanges []StepRange) string {
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// optionalText returns nil for an empty string.
+func optionalText(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

@@ -16,7 +16,7 @@ func TestConcurrentProtocolNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	if _, err := store.db.Exec(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id,protocol_id,steps,notes) VALUES ('r','p','2,4-6','original [plot](plots/原.svg)');`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id,steps,notes) VALUES ('r','p','2,4-6','original [plot](plots/原.svg)');`); err != nil {
 		t.Fatal(err)
 	}
 	const writers = 16
@@ -105,7 +105,7 @@ func TestAppendProtocolNoteValidationAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EnsureRun("standalone"); err != nil {
+	if _, err := store.EnsureRun("standalone", "zhao", "u1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ run, text string }{{"missing", "x"}, {"standalone", "x"}, {"standalone", " \t\n\u2003"}} {
@@ -113,7 +113,7 @@ func TestAppendProtocolNoteValidationAndErrors(t *testing.T) {
 			t.Fatalf("accepted %+v", tc)
 		}
 	}
-	if _, err := store.db.Exec(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id,protocol_id) VALUES ('O''Brien','p');`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id) VALUES ('O''Brien','p');`); err != nil {
 		t.Fatal(err)
 	}
 	text := "'; DROP TABLE run; --\n[log](logs/run.txt)"
@@ -134,16 +134,13 @@ func TestInsertRunSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	if _, err = store.db.Exec("INSERT INTO protocol(protocol_id) VALUES ('p')"); err != nil {
-		t.Fatal(err)
-	}
 	protocol := "p"
 	for _, selector := range []string{"", "5-9", "2,4-6", " 2, 4-6 "} {
 		var steps *string
 		if selector != "" {
 			steps = &selector
 		}
-		if err := store.InsertRun("run"+selector, &protocol, steps); err != nil {
+		if err := store.InsertRun(Run{RunID: "run" + selector, ProtocolID: &protocol, Steps: steps}); err != nil {
 			t.Fatal(err)
 		}
 		var got sql.NullString

@@ -40,7 +40,7 @@ func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Disconnect() })
-	if _, err := store.ExecSQL(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`); err != nil {
+	if _, err := store.ExecSQL(`INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`); err != nil {
 		t.Fatal(err)
 	}
 	var published []entityEvent

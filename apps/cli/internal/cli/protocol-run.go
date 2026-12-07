@@ -86,17 +86,13 @@ func runProtocol(cmd *cobra.Command, args []string) error {
 	}
 	protocolFile = *resolvedProtocol
 
-	// Insert protocol into database
+	// A protocol run needs a project database; RunProtocol records the
+	// protocol and run in it.
 	store, err := db.Connect()
 	if err != nil {
 		return err
 	}
-	defer store.Disconnect()
-
-	err = store.InsertProtocol(protocolFile)
-	if err != nil {
-		return fmt.Errorf("failed to insert protocol into database: %w", err)
-	}
+	store.Disconnect()
 
 	var stepsExpr *string
 	if cmd.Flags().Changed("steps") {
