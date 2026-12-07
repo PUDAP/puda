@@ -140,11 +140,13 @@ class Stack:
         return self.context.seal(subject, data)
 
     async def publish(self, kind: str, payload, *, msg_id: str | None = None, raw: bool = False,
-                      seal_subject: str | None = None):
-        """Publish a corpus payload on its subject (sealed in E2EE mode unless raw)."""
+                      seal_subject: str | None = None, sealer: e2e.Context | None = None):
+        """Publish a corpus payload on its subject (sealed in E2EE mode unless raw, or by sealer)."""
         subject = corpus.SUBJECT[kind]
         data = corpus.dumps(payload)
-        if self.encrypted and not raw:
+        if sealer is not None:
+            data = sealer.seal(seal_subject or subject, data)
+        elif self.encrypted and not raw:
             data = self.seal(seal_subject or subject, data)
         if kind in ("command", "health", "stream"):
             await self.nc.publish(subject, data)

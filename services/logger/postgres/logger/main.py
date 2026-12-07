@@ -326,11 +326,15 @@ class LoggerService(StreamSubscriber):
             except Exception as exc:
                 logger.error("Keyring refresh failed (%s); retaining current keys", type(exc).__name__)
 
-    def plaintext_when_keyed(self, msg: Msg) -> bool:
-        """§13.4: a plaintext payload while keyed is rejected and never retried."""
+    def never_readable(self, msg: Msg) -> bool:
+        """§13.4: plaintext while keyed, or a sealed frame without a key, is rejected and never retried."""
         if self.encryption.enabled() and not is_e2e_frame(msg.data):
             logger.error("Dropping plaintext payload on %s: E2EE is enabled (Edge Protocol §13.4)",
                          msg.subject)
+            return True
+        if not self.encryption.enabled() and is_e2e_frame(msg.data):
+            logger.error("Dropping sealed payload on %s: this logger has no E2EE key "
+                         "(set PUDA_E2E_KEY_FILE and PUDA_NATS_CA)", msg.subject)
             return True
         return False
 
@@ -352,14 +356,14 @@ class LoggerService(StreamSubscriber):
         Handle an incoming message from any subscribed stream.
 
         Ack on success, nak (redeliver) on decrypt/database failure, term on
-        plaintext while keyed or an invalid envelope (including a missing
-        header.protocol_version).
+        plaintext while keyed, a sealed payload without a key or an invalid
+        envelope (including a missing header.protocol_version).
         """
         if stream not in SUBSCRIPTIONS:
             logger.error("Unknown stream: %s", stream)
             await msg.term()
             return
-        if self.plaintext_when_keyed(msg):
+        if self.never_readable(msg):
             await msg.term()
             return
         try:
@@ -405,7 +409,7 @@ class LoggerService(StreamSubscriber):
             await msg.term()
             return
         parse, insert = handler
-        if self.plaintext_when_keyed(msg):
+        if self.never_readable(msg):
             await msg.term()
             return
         try:
@@ -439,7 +443,7 @@ class LoggerService(StreamSubscriber):
         stored is logged and skipped. Its response is still recorded from
         RESPONSE_QUEUE (malformed commands are answered there when correlatable).
         """
-        if self.plaintext_when_keyed(msg):
+        if self.never_readable(msg):
             return
         try:
             payload = await self.open_payload(msg)
@@ -455,7 +459,7 @@ class LoggerService(StreamSubscriber):
     async def handle_telemetry(self, msg: Msg):
         """Store a health or stream sample (core NATS: no redelivery, so a sample
         that cannot be opened, parsed or stored is logged and skipped)."""
-        if self.plaintext_when_keyed(msg):
+        if self.never_readable(msg):
             return
         try:
             payload = await self.open_payload(msg)

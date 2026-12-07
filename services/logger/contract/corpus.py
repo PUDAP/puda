@@ -161,3 +161,13 @@ INVALID_CORE = [
     ("health: no timestamp", "health", with_(HEALTH, "timestamp", DELETE)),
     ("stream: no wrapper", "stream", {"x": 1.0}),
 ]
+
+# (name, subject key, payload) sealed by a publisher while the logger has no key
+# (§13.4): every logger drops it (terminated if durable, never retried) and stores nothing.
+SEALED_WITHOUT_KEY = [
+    ("command", "command", with_(COMMAND, "header.command_id", "sealed-command")),
+    ("response", "response", response(command_id="sealed-response")),
+    ("link", "link", LINK),
+    ("note", "note", NOTE),
+    ("health", "health", HEALTH),
+]

@@ -167,6 +167,15 @@ class Subscriber:
                 if jetstream:
                     await self.finish(msg, "term")
                 continue
+            if not self.config.encrypted and is_e2e_frame(msg.data):
+                # §13.4: without a key a sealed frame can never be opened; never retried.
+                log.error(
+                    "Sealed payload dropped: this logger has no E2EE key "
+                    "(set PUDA_E2E_KEY_FILE and PUDA_NATS_CA)"
+                )
+                if jetstream:
+                    await self.finish(msg, "term")
+                continue
             try:
                 try:
                     plain = self.config.context.open_payload(msg.subject, msg.data)

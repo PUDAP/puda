@@ -263,7 +263,8 @@ queries should combine them by machine as in the upstream configuration.
 Decryption failures are logged without payloads or keys. Responses are negatively
 acknowledged with a five-second delay (at most five deliveries); malformed JSON or
 schema errors terminate delivery. A plaintext payload while the logger has a key is
-rejected (spec §13.4): logged and terminated, never retried. Core messages cannot be replayed. NATS pending
+rejected (spec §13.4): logged and terminated, never retried; so is a sealed payload while
+the logger has no key. Core messages cannot be replayed. NATS pending
 queues and the Python queue are bounded; slow-consumer errors are logged. Telegraf
 restarts a failed subscriber after ten seconds.
 

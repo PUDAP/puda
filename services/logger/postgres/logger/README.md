@@ -247,7 +247,7 @@ Copy `.env.example` to `.env` and adjust values as needed.
 
 ### E2E (TLS + payload encryption)
 
-- Both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` unset: plaintext, all `NATS_SERVERS` must be `nats://`.
+- Both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` unset: plaintext, all `NATS_SERVERS` must be `nats://`. A sealed payload is rejected (§13.4): logged and dropped (terminated, never retried).
 - Both set: TLS + encrypted payloads, all `NATS_SERVERS` must be `tls://` (e.g. the pudadev broker). A plaintext payload is rejected (§13.4): logged and dropped (terminated, never retried).
 - Setting only one, mixing URL schemes, or missing/invalid files is a startup error. Encryption never falls back to plaintext.
 - Key rotation follows KV `E2E_KEYRING/current` (polled every 2 s and on a decrypt failure); the key file and its directory must be writable so rotated keys persist. Give the logger its own copy of the lab key (`chmod 600`).

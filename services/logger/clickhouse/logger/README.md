@@ -107,7 +107,9 @@ incompatible ClickHouse consumers fail closed rather than resetting their cursor
   payloads, subjects, exception bodies or credentials are logged. Invalid payloads
   are **not** retained in a dead-letter store. Monitor error counts/logs.
 - A plaintext payload while the logger has a key is rejected (Edge Protocol
-  §13.4): logged and dropped, durable messages get TERM. Decryption errors on a
+  §13.4): logged and dropped, durable messages get TERM. So is a sealed payload
+  while the logger has no key: it can never be opened, so it is never retried.
+  Decryption errors on a
   sealed frame attempt an immediate keyring refresh and retry once; durable
   failures get NAK, since the keyring may recover.
 - Commands and responses must carry `header.protocol_version` (`MAJOR.MINOR`);

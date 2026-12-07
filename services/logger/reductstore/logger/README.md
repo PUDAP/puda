@@ -241,7 +241,8 @@ Telemetry (`puda.*.tlm.health`, `puda.*.tlm.stream.>`) uses core NATS subscripti
 ### E2EE
 
 If both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` are unset, the logger runs in
-plaintext and rejects sealed payloads. If both are set, it connects over TLS,
+plaintext and rejects sealed payloads: a sealed payload is logged and dropped
+(terminated, never retried). If both are set, it connects over TLS,
 opens every payload with `puda.e2e.Context`, follows key rotation from KV
 `E2E_KEYRING/current` (polled every 2 s, persisted to the key file) and rejects
 plaintext (§13.4): a plaintext payload is logged and dropped (terminated, never

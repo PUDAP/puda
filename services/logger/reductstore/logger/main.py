@@ -870,14 +870,22 @@ class LoggerService:
             )
             await self._finish(msg, "term")
             return
+        if not self.config.encrypted and is_e2e_frame(msg.data):
+            # §13.4: without a key a sealed frame can never be opened; never retried.
+            logger.error(
+                "Dropping sealed payload on %s: this logger has no E2EE key "
+                "(set PUDA_E2E_KEY_FILE and PUDA_NATS_CA)",
+                msg.subject,
+            )
+            await self._finish(msg, "term")
+            return
         try:
             plain = await self._open(msg)
         except Exception as exc:
             logger.error(
                 "Cannot decrypt %s on %s (%s)", kind, msg.subject, type(exc).__name__
             )
-            # A sealed frame may be readable after the next keyring refresh;
-            # plaintext-when-keyed (or sealed-without-key) never will be.
+            # A sealed frame may be readable after the next keyring refresh.
             retry = self.config.encrypted and is_e2e_frame(msg.data)
             await self._finish(msg, "nak" if retry else "term")
             return

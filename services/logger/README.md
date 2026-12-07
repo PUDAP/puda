@@ -14,7 +14,7 @@ All four loggers (1.0.0) speak PUDA Edge Protocol 1.0 ([spec](../../docs/edge-pr
 - never create, update or delete the provisioned streams (`infra/nats/jetstream/setup_streams.sh`); if one is missing they refuse to start and name it;
 - store queued commands, responses, telemetry, entity events and run events, with exact nanosecond event times;
 - require `header.protocol_version` on commands and responses and the `{timestamp, data}` telemetry wrapper; invalid messages are logged and dropped (terminated);
-- support TLS + payload encryption with `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE`, following key rotation; a plaintext payload while keyed is dropped (§13.4).
+- support TLS + payload encryption with `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE`, following key rotation; a plaintext payload while keyed, or a sealed payload without a key, is logged and dropped (terminated, never retried; §13.4).
 
 ## Tests
 
