@@ -2,7 +2,6 @@
 every end of the reused "manual" run is kept (even 1 ns apart), events are
 accepted in any order and a protocol is stored once per sha256."""
 
-import corpus
 from corpus import END, ENTITY, LINK, MANUAL, NOTE, START, ns
 
 
