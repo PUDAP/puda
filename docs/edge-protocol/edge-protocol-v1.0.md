@@ -5,7 +5,7 @@
 | Status | Release candidate. Shipped with the reference releases below; normative text changes only with a new protocol version (§2). |
 | Protocol version | `1.0`, carried as `header.protocol_version` in every command and response and as `protocol_version` in every pong. E2E frames are format `0x01`. |
 | Reference implementations | Python SDK `0.1.0rc1` (`libs/python-sdk`, on PyPI as `puda`; requires nats-py ≥ 2.17). CLI `0.2.0-rc1` (`apps/cli`, GitHub prerelease `v0.2.0-rc1`). Both built from `main` at `53bef76`. Broker `nats-server 2.15.3` (`infra/nats`), provisioned by `infra/nats/jetstream/setup_streams.sh`. |
-| Evidence | Wire captures in [`v1.0/transcripts/`](v1.0/transcripts/). Payload examples in [`v1.0/examples/`](v1.0/examples/). Schemas in [`v1.0/schemas/`](v1.0/schemas/). E2E vectors in [`v1.0/vectors/`](v1.0/vectors/). Run [`v1.0/check.py`](v1.0/check.py) to validate them. |
+| Evidence | Payload examples in [`v1.0/examples/`](v1.0/examples/). Schemas in [`v1.0/schemas/`](v1.0/schemas/). E2E vectors in [`v1.0/vectors/`](v1.0/vectors/). Run [`v1.0/check.py`](v1.0/check.py) to validate them. |
 
 This document specifies what a PUDA **edge** must do on the wire to be driven by the PUDA CLI, agents and loggers. An edge is the process that owns one machine. The spec is written so a second implementation, such as a C SDK on an ESP32, can interoperate without reading the Python source.
 
@@ -65,7 +65,7 @@ The broker allows 64 MB payloads. An edge MUST accept command messages of at lea
 
 ### 4.3 Time
 
-Every timestamp in this protocol is UTC ISO 8601, `YYYY-MM-DDTHH:MM:SS[.f]Z`; receivers MUST accept whole and fractional seconds (up to 9 digits). The reference SDK and CLI emit nanoseconds (`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`), so messages from the same second still differ in time; loggers that key rows on a timestamp need this. Earlier references, and the examples and transcripts here, use whole seconds.
+Every timestamp in this protocol is UTC ISO 8601, `YYYY-MM-DDTHH:MM:SS[.f]Z`; receivers MUST accept whole and fractional seconds (up to 9 digits). The reference SDK and CLI emit nanoseconds (`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`), so messages from the same second still differ in time; loggers that key rows on a timestamp need this. Earlier references, and the examples here, use whole seconds.
 
 An edge MUST have a synchronised wall clock (for example SNTP on an ESP32) before it publishes state or responses. Until then it MAY publish only heartbeats.
 
@@ -136,7 +136,7 @@ On every successful connect, and after every reconnect, an edge MUST:
 6. Put state `idle` with the active `run_id` (normally `null` after a restart) to `MACHINE_STATE/<id>`, or `estopped` if the estop latch is set (§9.6).
 7. Start heartbeats (§12).
 
-An edge MUST hold exactly one connection per machine. After a disconnect it MUST either reconnect that connection or close it before opening another, so it never answers a ping or an immediate command twice. The active run survives a broker restart, because it lives in edge memory (§9.1). See [transcript 01](v1.0/transcripts/01-startup-and-discovery.md) and [transcript 05](v1.0/transcripts/05-lifecycle-and-recovery.md).
+An edge MUST hold exactly one connection per machine. After a disconnect it MUST either reconnect that connection or close it before opening another, so it never answers a ping or an immediate command twice. The active run survives a broker restart, because it lives in edge memory (§9.1).
 
 ## 8. Commands
 
@@ -166,7 +166,7 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 
 - `header.protocol_version` is required (§2).
 - `header.command_id` is optional and set by the client on queued commands: a UUID, new for each command and kept across publish retries. The edge echoes it like any header field, and clients match the response by it (§8.4; [command](v1.0/examples/command-queue-command-id.json), [response](v1.0/examples/response-queue-command-id.json), captured from SDK 0.1.0rc2+). The reference clients also send it as the JetStream `Nats-Msg-Id`, so a retried publish is not queued twice.
-- `command.kwargs` is optional; the CLI omits it. Before dispatch the edge MUST merge `kwargs` over `params`, with `kwargs` winning on conflict ([transcript 03, `kwargs_merge`](v1.0/transcripts/03-errors.md)).
+- `command.kwargs` is optional; the CLI omits it. Before dispatch the edge MUST merge `kwargs` over `params`, with `kwargs` winning on conflict.
 - `header.run_id` may be a UUID string, `null`, or the empty string. The CLI sends `""` for `pause`, `resume` and `reset` (observed in every capture of those commands).
 - `command.params` of an immediate verb carries its options. The only one defined is `end`'s `abort` (§9.3).
 - The edge MUST treat `header`, `command` and `response` as opaque beyond the fields defined here, and MUST echo them back unchanged (§8.4).
@@ -182,7 +182,7 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 
 - If the durable exists with a different `filter_subject`, `ack_policy` or `deliver_policy`, the edge MUST delete and recreate it. Otherwise it MUST reuse it, so a backlog survives restarts.
 - The edge MUST process queued commands **one at a time**, in delivery order. It MUST NOT request the next message until the current one is acked or terminated, and MUST NOT request one while paused (§9.4). The reference uses `{"batch":1,"expires":999900000}` in a loop. An embedded edge MAY use a longer `expires`, for example 30 s.
-- While a queued command runs longer than `ack_wait`, the edge MUST send `+WPI` (in progress) at an interval shorter than `ack_wait`. The reference sends it every 25 s ([transcript 02, `run2_slow`](v1.0/transcripts/02-run-lifecycle.md)).
+- While a queued command runs longer than `ack_wait`, the edge MUST send `+WPI` (in progress) at an interval shorter than `ack_wait`. The reference sends it every 25 s.
 - Acknowledgements go to the delivered message's reply subject `$JS.ACK.COMMAND_QUEUE.cmd_queue_<id>.…`. An empty body and `+ACK` are equivalent. The reference sends an empty body for ack, `+TERM` for terminate, and `-NAK` (confirmed, §9.4) only for a message delivered at the instant of pausing.
 
 ### 8.3 Immediate requests
@@ -270,7 +270,7 @@ A later `1.x` minor may add codes (upper case, digits and `_`). A receiver MUST 
 
 - An edge holds at most one active `run_id`. It lives in memory only; after an edge restart there is no active run.
 - Queued commands MUST carry the active `run_id`. `start` sets it, and `end`, `reset` and `estop` clear it.
-- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. A later queued command of that run is answered with why the run ended (row 5). The edge clears the run and terminates the message, and clients must send a new `start` to continue ([transcript 03, `run2_unknown` → `run2_fail`](v1.0/transcripts/03-errors.md)). Rejections before anything runs (rows 1–6) leave the run unchanged.
+- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. A later queued command of that run is answered with why the run ended (row 5). The edge clears the run and terminates the message, and clients must send a new `start` to continue. Rejections before anything runs (rows 1–6) leave the run unchanged.
 
 ### 9.2 Queued command decision table
 
@@ -355,7 +355,7 @@ While latched:
 - `pause` and `end` are processed normally.
 - Every state publish reports `estopped`, except `offline` at shutdown.
 
-Only a successful `reset` clears the latch ([transcript 04, `estop_flow`](v1.0/transcripts/04-pause-cancel-estop.md)).
+Only a successful `reset` clears the latch.
 
 On hardware with a physical e-stop input, the edge SHOULD also enter this latched state locally and publish `estopped`.
 
@@ -623,18 +623,18 @@ The CLI judges an edge "ready" from the kids it reports in its pong. This whole 
 
 ## 16. Known deviations in the Python reference (SDK 0.0.23)
 
-Each was reproduced against the live stack with SDK 0.0.23. Transcript names refer to `v1.0/transcripts/`, which were captured from 0.0.23. The last column names the release that conforms (0.1.0 is the first release speaking this spec); integration tests for each fix live in `libs/python-sdk/tests/integration/`.
+Each was reproduced against the live stack with SDK 0.0.23. The last column names the release that conforms (0.1.0 is the first release speaking this spec); integration tests for each fix live in `libs/python-sdk/tests/integration/`.
 
-| ID | Behaviour | Impact | Evidence | Fixed |
-|---|---|---|---|---|
-| D-1 | A queued command received while paused is not acked. It is redelivered after `ack_wait` (30 s) and evaluated again. | A command the client was told failed can execute later. | 04 `run3_paused_cmd`, `imm_start_no_run` (delivery #2) | 0.1.0: pause holds the queue (§9.4) |
-| D-2 | `cancel` does not interrupt the running queued command. State says `idle`/`null` while it runs. | The operator believes the work stopped. Queued work stays blocked. | 04 `cancel_flow` | 0.1.0: `cancel` removed; `end` with `abort` (§9.8) |
-| D-3 | `pause` writes `run_id` from the header (`""` from the CLI). `resume` writes `null` while a run is still active. | State KV misreports the run. | 04 `run3_pause`, `run3_resume` | 0.1.0: active run in state (§9.3) |
-| D-4 | After a broker restart the edge holds two connections and answers ping twice. | Duplicate pongs, duplicate subscriptions. | `connz` showed 2 edge connections; `nats req --replies=0` got 2 pongs | 0.1.0: one connection (§7) |
-| D-5 | Stale immediate commands replay on startup; the queue binds before immediate; a hidden active run blocks `start`. | Stale `start`/`estop`/`reset` act minutes or days later. | 05 `offline_backlog` | 0.1.0: immediate commands are core request/reply, so nothing is stored to replay (§8.3, §9.7) |
-| D-6 | Malformed queue or immediate messages produce no response. | Client waits for its full timeout. | 03 `malformed` | 0.1.0: correlatable ones answered, state unchanged (§8.4) |
-| D-7 | Edge issues `STREAM.CREATE` for KV buckets and would `STREAM.UPDATE` command streams whose config differs. | May override provisioned settings. | 01 `startup` | 0.1.0: create only if missing, never update (§5) |
-| D-8 | `pause`, `resume` and `cancel` return `UNKNOWN_COMMAND` when the driver lacks the method, after applying the effect. | The CLI reports failure for an action that happened. | 04 `min_driver` | 0.1.0: missing hooks succeed (§9.3) |
+| ID | Behaviour | Impact | Fixed |
+|---|---|---|---|
+| D-1 | A queued command received while paused is not acked. It is redelivered after `ack_wait` (30 s) and evaluated again. | A command the client was told failed can execute later. | 0.1.0: pause holds the queue (§9.4) |
+| D-2 | `cancel` does not interrupt the running queued command. State says `idle`/`null` while it runs. | The operator believes the work stopped. Queued work stays blocked. | 0.1.0: `cancel` removed; `end` with `abort` (§9.8) |
+| D-3 | `pause` writes `run_id` from the header (`""` from the CLI). `resume` writes `null` while a run is still active. | State KV misreports the run. | 0.1.0: active run in state (§9.3) |
+| D-4 | After a broker restart the edge holds two connections and answers ping twice. | Duplicate pongs, duplicate subscriptions. | 0.1.0: one connection (§7) |
+| D-5 | Stale immediate commands replay on startup; the queue binds before immediate; a hidden active run blocks `start`. | Stale `start`/`estop`/`reset` act minutes or days later. | 0.1.0: immediate commands are core request/reply, so nothing is stored to replay (§8.3, §9.7) |
+| D-6 | Malformed queue or immediate messages produce no response. | Client waits for its full timeout. | 0.1.0: correlatable ones answered, state unchanged (§8.4) |
+| D-7 | Edge issues `STREAM.CREATE` for KV buckets and would `STREAM.UPDATE` command streams whose config differs. | May override provisioned settings. | 0.1.0: create only if missing, never update (§5) |
+| D-8 | `pause`, `resume` and `cancel` return `UNKNOWN_COMMAND` when the driver lacks the method, after applying the effect. | The CLI reports failure for an action that happened. | 0.1.0: missing hooks succeed (§9.3) |
 
 ## 17. Discrepancies with the public docs
 
@@ -699,14 +699,12 @@ A JetStream-delivered message arrives on the subscription's inbox with its MSG s
 - **Time.** Gate startup on SNTP sync (§4.3).
 - **Keys.** Keep the ring in NVS (encrypted NVS if available). Use the hardware AES-GCM through mbedTLS.
 - **Updates.** Map `update` with `source_type: "ota"` to ESP-IDF OTA. Publish the response, then reboot. Heartbeats resume after boot.
-- **Conformance.** Run `check.py` against your crypto implementation using the vectors, and validate the payloads your edge builds against the schemas, as the reference test suites do (see the [README](README.md)). The transcripts are historical: they were captured from SDK 0.0.23 and show the pre-1.0 wire shape (Appendix C). Where they disagree with the examples or this text, the examples and this text win.
+- **Conformance.** Run `check.py` against your crypto implementation using the vectors, and validate the payloads your edge builds against the schemas, as the reference test suites do (see the [README](README.md)).
 
 ## Appendix C. How the evidence was produced
 
 - **Stack.** An isolated `nats-server 2.15.3` (plaintext and `tls://` instances), provisioned with `setup_streams.sh`.
 - **Edges.** The repository's `test-edge` driver on Python SDK 0.0.23: plaintext `proto-test`; E2E `proto-e2e` with a live CLI rotation, switch and retire; and a minimal driver `proto-min`.
 - **Clients.** CLI `0.1.6-rc2`, plus raw nats-py publishes for cases the CLI cannot produce: estop, cancel, malformed input, offline backlog.
-- **Later shape changes.** The transcripts predate SDK 0.1.0: they show immediate commands on the `COMMAND_IMMEDIATE` stream and `header.version`/`command.version`. The examples were updated to the 0.1.0 envelope (`header.protocol_version`, no `command.version`, `protocol_version` in pongs), and `response-immediate-start-repeat.json`, `response-queue-protocol-mismatch.json`, `response-immediate-end-abort.json` and `response-queue-aborted.json` were captured from a 0.1.0rc1 edge.
-- **Verb rename.** The `end` verb was called `complete` (repeat reply `already_completed`) in the 1.0 release candidates and in the transcripts. It was renamed before 1.0 became stable, with no alias, because `complete` reads as success while the run may have ended by abort. The examples use the new names; the transcripts are left as captured.
 - **Capture.** A `>` subscriber recorded every message. All 1,689 PUDA payloads in the captures (252 command/response envelopes, 69 state values, 7 catalogs, 33 pongs, 1,300 telemetry samples, 12 events and 16 keyring records) validate against the schemas in `v1.0/schemas/`. All 581 sealed frames in the E2E capture open under the AAD rules in §13.3, across both keys, with no plaintext seen on `puda.*`. The Go CLI opened the Python edge's frames, and the reverse, throughout, including across the rotation.
-- **Redaction.** IP addresses, host names and user IDs in the examples and transcripts are replaced with documentation values. Lab keys from the capture are not included; the vectors use fixed test keys.
+- **Redaction.** IP addresses, host names and user IDs in the examples are replaced with documentation values. Lab keys from the capture are not included; the vectors use fixed test keys.
