@@ -45,15 +45,11 @@ class PlainEncryption:
 class FakeJetStream:
     """Records JetStream publishes (response streams)."""
 
-    def __init__(self, events: list[str] | None = None, failures: int = 0) -> None:
+    def __init__(self, events: list[str] | None = None) -> None:
         self.published: list[tuple[str, bytes, dict | None]] = []
         self.events = events if events is not None else []
-        self.failures = failures  # the first N publishes raise (broker unreachable)
 
     async def publish(self, subject: str, payload: bytes, headers: dict | None = None, **_kw) -> None:
-        if self.failures:
-            self.failures -= 1
-            raise ConnectionError("no broker")
         self.published.append((subject, payload, headers))
         self.events.append("publish")
 
@@ -65,17 +61,13 @@ class FakeJetStream:
 class FakeClient:
     """Stands in for EdgeNatsClient: records state and JetStream publishes."""
 
-    def __init__(self, *, queued: int | None = None) -> None:
+    def __init__(self) -> None:
         self.machine_id = MACHINE_ID
         self.states: list[dict[str, Any]] = []
         self.encryption = PlainEncryption()
         self.js = FakeJetStream()
         self.response_queue = f"puda.{MACHINE_ID}.cmd.response.queue"
         self.response_immediate = f"puda.{MACHINE_ID}.cmd.response.immediate"
-        if queued is not None:
-            async def pending_queue_count() -> int:
-                return queued
-            self.pending_queue_count = pending_queue_count
 
     async def publish_state(self, payload: dict[str, Any]) -> None:
         self.states.append(payload)
