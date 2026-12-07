@@ -278,10 +278,10 @@ func TestEntityAddBatchIsAllOrNothing(t *testing.T) {
 		t.Fatalf("in-batch conflict: %v %v", err, result)
 	}
 	// stdin and the batch cap.
-	result, err = runEntity(t, `[{"id":"puda:D","kind":"s"}]`, "add", "--json", "-", "--dry-run")
-	if err != nil || result["dry_run"] != true || summary(result) != "created=1 unchanged=0 skipped=0 failed=0 updated=0" ||
-		count(t, store, "SELECT COUNT(*) FROM entity WHERE entity_id = 'puda:D'") != 0 || len(*published) != 1 {
-		t.Fatalf("dry run: %v %v", err, result)
+	result, err = runEntity(t, `[{"id":"puda:D","kind":"s"}]`, "add", "--json", "-")
+	if err != nil || summary(result) != "created=1 unchanged=0 skipped=0 failed=0 updated=0" ||
+		count(t, store, "SELECT COUNT(*) FROM entity WHERE entity_id = 'puda:D'") != 1 || len(*published) != 2 {
+		t.Fatalf("stdin: %v %v", err, result)
 	}
 	big := "[" + strings.TrimSuffix(strings.Repeat(`{"kind":"s"},`, entityBatchLimit+1), ",") + "]"
 	result, err = runEntity(t, big, "add", "--json", "-")
@@ -351,12 +351,8 @@ func TestEntityLink(t *testing.T) {
 	if strings.Join(codes, ",") != ",INVALID_ROLE,INVALID_ID,INVALID_INPUT,INVALID_INPUT" {
 		t.Fatalf("codes: %v", codes)
 	}
-	result, err = runEntity(t, "", "link", "--run", "r2", "--dry-run", "--json", `{"entity_id":"lims:S-1","role":"context"}`)
-	if err != nil || results(t, result)[0]["status"] != "created" || results(t, result)[0]["link_id"] != nil || result["published"] != false {
-		t.Fatalf("dry run: %v %v", err, result)
-	}
 	if after := count(t, store, "SELECT COUNT(*) FROM entity_link"); after != before || len(*published) != 6 {
-		t.Fatalf("failed or dry-run batches wrote %d rows / published %d", after-before, len(*published)-6)
+		t.Fatalf("failed batches wrote %d rows / published %d", after-before, len(*published)-6)
 	}
 	for _, args := range [][]string{{"link", "--json", `{"entity_id":"a:b","role":"input"}`}, {"link", "--run", "r1"}} {
 		if result, err := runEntity(t, "", args...); err == nil || result["error"].(map[string]any)["code"] != "INVALID_INPUT" {
@@ -400,8 +396,8 @@ func TestEntityCommandsWithoutNATSProfileFailBeforeWriting(t *testing.T) {
 	if n := count(t, store, "SELECT COUNT(*) FROM entity") + count(t, store, "SELECT COUNT(*) FROM entity_link") + count(t, store, "SELECT COUNT(*) FROM outbox"); n != 1 || len(*published) != 0 {
 		t.Fatalf("%d rows (want the first link only), published %v", n, *published)
 	}
-	if result, err := runEntity(t, "", "add", "--dry-run", "--kind", "sample"); err != nil || result["ok"] != true {
-		t.Fatalf("--dry-run needs no profile: %v %v", err, result)
+	if result, err := runEntity(t, "", "show", "lims:S-1"); err != nil || result["ok"] != true {
+		t.Fatalf("show needs no profile: %v %v", err, result)
 	}
 }
 

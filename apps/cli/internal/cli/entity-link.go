@@ -24,8 +24,7 @@ An identical active link (same entity, role, run, machine and command) is
 "unchanged" and reports its link_id. Otherwise a new link is "created".
 The run must exist (RUN_NOT_FOUND). The whole batch (at most 10000 items) is
 validated first and written in one transaction: if any item fails nothing is
-written and the others are "skipped". --dry-run reports what would happen
-without writing or publishing.
+written and the others are "skipped".
 
 Examples:
   puda entity link --run <run_id> --json '{"entity_id":"puda:S-0412","role":"input"}'
@@ -39,7 +38,6 @@ func init() {
 	entityLinkCmd.Flags().String("machine", "", "Default machine_id for items")
 	entityLinkCmd.Flags().String("command", "", "Default command_id for items")
 	entityLinkCmd.Flags().String("json", "", `Item object or array of items, or "-" to read stdin (required)`)
-	entityLinkCmd.Flags().Bool("dry-run", false, "Validate and report without writing or publishing")
 }
 
 type entityLinkItem struct {
@@ -71,14 +69,10 @@ func runEntityLink(cmd *cobra.Command, args []string) error {
 	machineID, _ := flags.GetString("machine")
 	commandID, _ := flags.GetString("command")
 	raw, _ := flags.GetString("json")
-	dryRun, _ := flags.GetBool("dry-run")
 	result := newEntityResult(false)
-	result.DryRun = dryRun
-	if !dryRun {
-		if err := requireNATSProfile(); err != nil {
-			result.Error = entityErr(entityNoNATS, "%v", err)
-			return result.write(cmd.OutOrStdout())
-		}
+	if err := requireNATSProfile(); err != nil {
+		result.Error = entityErr(entityNoNATS, "%v", err)
+		return result.write(cmd.OutOrStdout())
 	}
 
 	if runID == "" || len(runID) > 128 {
@@ -126,7 +120,7 @@ func runEntityLink(cmd *cobra.Command, args []string) error {
 		return result.write(cmd.OutOrStdout())
 	}
 	defer store.Disconnect()
-	outcomes, committed, err := store.LinkEntities(links, len(links) == len(raws) && !dryRun)
+	outcomes, committed, err := store.LinkEntities(links, len(links) == len(raws))
 	if err != nil {
 		result.Error = entityErr(entityDBError, "%v", err)
 		return result.write(cmd.OutOrStdout())
@@ -139,10 +133,7 @@ func runEntityLink(cmd *cobra.Command, args []string) error {
 		if outcome.Code != "" {
 			item.Error = &entityError{Code: outcome.Code, Message: outcome.Message}
 		}
-		// A dry run's new link_id is never written, so it is not reported.
-		if outcome.Status == db.EntityUnchanged || committed {
-			item.LinkID = outcome.Link.LinkID
-		}
+		item.LinkID = outcome.Link.LinkID
 		if committed && outcome.Status == db.EntityCreated {
 			events = append(events, entityEvent{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link})
 		}

@@ -19,8 +19,8 @@ puda
 │   ├── rotate               Install a new lab key
 │   └── status               Show which edges have the current lab key
 ├── entity                   Entity registry and run links (JSON)
-│   ├── add                  Add or update puda: registry entities (--json or --kind; --update, --dry-run)
-│   ├── link                 Link entities to a run as input/output/subject/context (--run, --json; --dry-run)
+│   ├── add                  Add or update puda: registry entities (--json or --kind; --update)
+│   ├── link                 Link entities to a run as input/output/subject/context (--run, --json)
 │   ├── show <entity_id>     Show an entity, its active links, runs and one-hop lineage
 │   └── unlink               Retract a link (--link)
 ├── healthcheck              Check NATS server/cluster/gateway health (JSON; --human for text)

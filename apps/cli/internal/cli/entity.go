@@ -42,7 +42,7 @@ no logger consuming it the broker acks but keeps nothing.
 
 Without an active NATS profile, add, link and unlink fail with
 NATS_NOT_CONFIGURED before writing anything: add one with "puda profile add
-<name> --servers nats://<host>:4222" and retry. --dry-run and show need none.`,
+<name> --servers nats://<host>:4222" and retry. show needs none.`,
 }
 
 func init() {
@@ -106,7 +106,6 @@ type entityItemResult struct {
 // nothing is written: the other items are "skipped".
 type entityResult struct {
 	OK           bool               `json:"ok"`
-	DryRun       bool               `json:"dry_run,omitempty"`
 	Summary      entitySummary      `json:"summary"`
 	Results      []entityItemResult `json:"results"`
 	Published    bool               `json:"published"`
