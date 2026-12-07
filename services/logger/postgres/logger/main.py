@@ -221,8 +221,9 @@ class LoggerService(StreamSubscriber):
     async def check_streams(self):
         """Check the provisioned response, entity and run streams with STREAM.INFO only.
 
-        Never creates, updates or deletes a stream. A missing stream is a startup
-        error; a mismatched stream is left unchanged and logged.
+        Never creates, updates or deletes a stream. A missing stream, a missing
+        subject or WorkQueue retention is a startup error; any other mismatch is
+        left unchanged and logged.
         """
         streams = [(stream, [subject], RetentionPolicy.INTEREST) for stream, (subject, _, _) in SUBSCRIPTIONS.items()]
         for stream, (_, _, handlers) in EVENT_STREAMS.items():
@@ -237,6 +238,9 @@ class LoggerService(StreamSubscriber):
             for subject in subjects:
                 if subject not in (info.config.subjects or []):
                     raise RuntimeError(f"Stream {stream} does not include subject {subject}")
+            if info.config.retention == RetentionPolicy.WORK_QUEUE:
+                # Acking from a WorkQueue stream would delete messages other readers need.
+                raise RuntimeError(f"Stream {stream} uses workqueue retention; refusing to consume it")
             if info.config.retention != retention:
                 logger.warning(
                     "Stream %s retention is %s, expected %s; leaving it unchanged",
