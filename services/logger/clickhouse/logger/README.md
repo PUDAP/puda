@@ -231,17 +231,14 @@ management (never stream creation).
 ```sh
 uv sync --locked
 uv run --locked pytest -q
-# Opt-in: needs access to a local Docker daemon. Starts isolated temporary
-# containers with random loopback ports; removes only its own containers/network.
-RUN_DOCKER_INTEGRATION=1 uv run --locked pytest tests/test_integration.py -q
 ```
 
-Unit tests use real loopback HTTP transport, real SDK AES-GCM/rotation and
-controlled NATS boundaries. Integration exercises real ClickHouse/NATS, all five
-subject shapes, command WorkQueue isolation, backend consumer independence,
-nanosecond/raw-text preservation, the telemetry wrapper, the 1.0 DDL and query
-examples, and response retry across a database failure. Both Limits and
-Interest response retention are tested without changing the broker policy.
+These unit tests cover what is specific to this logger: configuration and
+identifier validation, the HTTP transport (confirmed inserts, credentials in
+headers, no redirects), the schema check and batching. Storage, delivery,
+E2EE, stream and schema behaviour shared by all loggers is tested against a
+real `nats-server` and a real ClickHouse binary by
+[the contract suite](../../contract/README.md).
 
 References: [HTTP](https://clickhouse.com/docs/interfaces/http),
 [JSONEachRow](https://clickhouse.com/docs/interfaces/formats/JSONEachRow),

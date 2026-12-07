@@ -1,4 +1,7 @@
+"""ClickHouse row mapping and configuration; the shared wire contract is tested in
+services/logger/contract."""
 import json
+
 import pytest
 
 COMMAND_ID = "6f1c2a4e-9b7d-4c3e-8a5f-1d2e3f4a5b6c"
@@ -41,66 +44,6 @@ def test_command_keeps_raw_json_and_nanoseconds():
     assert row["status"] == "success"
     assert row["protocol_version"] == "1.0"
     assert "cmd_version" not in row and "version" not in row
-
-
-def test_missing_protocol_version_is_rejected():
-    from subscriber import to_row
-
-    payload = command()
-    del payload["header"]["protocol_version"]
-    with pytest.raises(ValueError):
-        to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())
-    payload["header"]["protocol_version"] = 1
-    with pytest.raises(ValueError):
-        to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())
-
-
-@pytest.mark.parametrize(
-    "subject", ["puda.robot.cmd.queue", "puda.robot.cmd.response.queue"]
-)
-def test_command_id_joins_command_and_response(subject):
-    # Erratum E-11: optional header.command_id; absent, null or malformed -> "" (row kept).
-    from subscriber import to_row
-
-    payload = command()
-    assert to_row(subject, json.dumps(payload).encode())["command_id"] == COMMAND_ID
-    for absent in (True, False):
-        if absent:
-            del payload["header"]["command_id"]
-        else:
-            payload["header"]["command_id"] = None
-        assert to_row(subject, json.dumps(payload).encode())["command_id"] == ""
-    for bad in (7, True, {"a": 1}, "", "has space", "é", "x" * 129):
-        payload["header"]["command_id"] = bad
-        assert to_row(subject, json.dumps(payload).encode())["command_id"] == ""
-
-
-@pytest.mark.parametrize(
-    "subject,payload",
-    [
-        ("puda.robot.tlm.health", b"[]"),
-        ("puda.robot.tlm.health", b'{"cpu":NaN}'),
-        ("puda.robot.tlm.health", b'{"cpu":1e999}'),
-        ("puda.robot.tlm.health", b"\xff"),
-        ("puda.robot.cmd.queue", b"{}"),
-        ("puda.robot.cmd.other", b"{}"),
-        # Immediate commands are only recorded from RESPONSE_IMMEDIATE (§8.3).
-        ("puda.robot.cmd.immediate", json.dumps(command()).encode()),
-        ("puda.robot.cmd.ping", b"{}"),
-        ("puda.robot.update", json.dumps(command()).encode()),
-        # Telemetry without the {timestamp, data} wrapper is invalid (§12).
-        ("puda.robot.tlm.health", b'{"cpu":4.5,"mem":null}'),
-        ("puda.robot.tlm.health", b'{"timestamp":"2026-07-07T09:41:42Z","cpu":4.5}'),
-        ("puda.robot.tlm.health", b'{"data":{"cpu":4.5}}'),
-        ("puda.robot.tlm.health", b'{"timestamp":null,"data":{"cpu":4.5}}'),
-        ("puda.robot.tlm.stream.position", b'{"timestamp":"2026-07-07T09:41:42Z","data":[1]}'),
-    ],
-)
-def test_invalid_messages_rejected(subject, payload):
-    from subscriber import to_row
-
-    with pytest.raises((ValueError, KeyError, UnicodeError)):
-        to_row(subject, payload)
 
 
 def test_health_and_stream_use_wrapper_timestamp():
