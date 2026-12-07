@@ -22,13 +22,24 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 4. Copy every advertised safety object unchanged. Follow its `requires` and `forbidden_when` conditions. Read [safety and execution](references/safety-and-execution.md) when handling safety metadata or running a protocol.
 5. Write `protocols/<protocol_id>.json`. Unexecuted authoring is outside run-note scope; no `project.md` update is required for every file edit. Preserve existing project context and legacy history.
 6. Run `puda protocol validate -f <file_name>`; success must be exactly `passed`. Fix errors and repeat validation.
-7. When executing the protocol, honor confirmation gates. After execution, write a note (see below).
+7. When executing the protocol, honor confirmation gates (see **Running in the background**). After execution, write a note (see below).
+
+## Running in the background
+
+`puda protocol run` stays in the foreground until the run ends; it is the run's orchestrator (step barriers, `wait`, stop-on-failure, the final `end`). To keep working during a long protocol, start it as a background process with your own tooling (a background terminal or process manager that keeps its stdin and output):
+
+- Read the `Run ID: <uuid>` line from the first lines of its output; use that ID for notes, entity links and `puda run watch`.
+- At a confirmation gate (`Type yes to continue step <N>:`), show the operator the displayed commands and safety context and wait for their answer before writing `yes` to the process. Pass `--yes` only after the user has approved every confirmation step of the run in advance.
+- To stop it, send SIGTERM or SIGINT (Ctrl+C): the CLI aborts and ends the run on every started machine and publishes `puda.run.end` (status `aborted`). Never use `kill -9`: it skips the abort, the `end` and `run.end`, leaving the run active on the machines until `puda machine end --abort` or `reset`.
+- The exit code is 0 only when every selected step succeeded. If it fails with "run.start could not be published to the RUN_EVENTS stream", no machine command was sent: check `puda healthcheck` and the stream, then rerun.
+- Another agent or host can follow the run read-only with `puda run watch --id <run_id> --timeout <s>` (see **puda**).
 
 ## Run context and notes
 
 - Before continuing work, read `project.md` for goals, decisions, and legacy history; retrieve relevant runs' `steps`, `notes`, and command evidence through **puda-data**. Historical equipment observations never replace fresh live-state checks.
-- From the intended project root, append an authored summary with `puda protocol note --run <run_id> --text '<summary>'`, using the actual run ID from execution output or stored records. After execution, including partial or failed runs, record intent, observed outcome, deviations, recovery/related run IDs, uncertainties, and real project-relative Markdown links to reports, plots, and logs. Distinguish observation from interpretation.
-- `puda protocol note` requires an existing protocol-associated run; it does not create one. The CLI timestamps and atomically appends the supplied text to `run.notes`; it does not write a narrative. Check returned JSON and read back notes to verify persistence. If saving fails, report it; do not claim success or silently duplicate the summary in `project.md`. Repeating the command appends again, so inspect notes before retrying an uncertain submission.
+- From the intended project root, append an authored summary with `puda run note --run <run_id> --text '<summary>'`, using the actual run ID from execution output or stored records. After execution, including partial or failed runs, record intent, observed outcome, deviations, recovery/related run IDs, uncertainties, and real project-relative Markdown links to reports, plots, and logs. Distinguish observation from interpretation.
+- `puda run note` accepts any run in the project database (protocol, `machine home`, or manual runs such as `manual`); it does not create one. The CLI timestamps and atomically appends the supplied text to `run.notes`, then publishes it as `puda.run.note` for central loggers; it does not write a narrative. Check the returned JSON (`notes` is the read-back; `published: false` with `publish_error` means the note is saved locally but not sent centrally, and it is not retried). If saving fails, report it; do not claim success or silently duplicate the summary in `project.md`. Repeating the command appends again, so inspect notes before retrying an uncertain submission.
+- The run row also records how the run ended: `status` (`completed`, `failed`, `aborted`; NULL for runs before this was tracked), `ended_at` and `error`.
 - Note timestamps are recording times, not execution times. `run.steps` stores the requested `--steps` selector, not proof of completion. For new unrestricted runs, `steps=NULL` means no selection was requested; legacy rows migrated with NULL have unknown selection. Use command logs to establish what ran.
 - Keep project-level context and legacy history in `project.md`, updating durable context when it meaningfully changes. Do not automatically import, delete, or rewrite old history.
 

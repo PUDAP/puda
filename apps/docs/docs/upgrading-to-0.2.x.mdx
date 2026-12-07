@@ -17,6 +17,7 @@ Here's what's updated in 0.2.x:
 - A queued command's result is stored before the command is acknowledged, so a result is never lost while the broker is unreachable.
 - `COMMAND_QUEUE` holds at most 10 commands per machine and refuses the 11th as `queue full`, instead of deleting the oldest.
 - `puda healthcheck` checks every PUDA stream and KV bucket and lists issues with a next step.
+- Runs are published as events on the new `RUN_EVENTS` stream (`puda.run.start`, `puda.run.note`, `puda.run.end`) with who ran them, the exact protocol commands and how they ended, so loggers can store them centrally. `puda protocol note` is replaced by `puda run note`, with no alias, and accepts manual runs too. `puda run watch --id <run_id> --timeout <s>` follows a run from any host.
 - The loggers are 1.0.0: they never modify the broker's streams and record each message's protocol version.
 
 Upgrade in this order: NATS, CLI, every edge, skills, protocols, then the logger. Edges and the CLI must move together: plan a window where no protocol runs are in progress.
@@ -39,6 +40,7 @@ This applies `infra/nats/jetstream/streams/*.json`:
 
 - `COMMAND_QUEUE` gets `max_msgs_per_subject: 10` and `discard_new_per_subject`. Run it while no machine has more than 10 commands waiting, because lowering the limit makes the broker delete the oldest excess commands.
 - `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` use interest retention with a 24-hour max age.
+- `RUN_EVENTS` is new. `puda protocol run` publishes `puda.run.start` to it before sending any machine command and refuses to run if it cannot, so provision it before upgrading the CLI.
 - There is no `COMMAND_IMMEDIATE` stream any more. Edges no longer create it; an existing one is unused and can be removed with `nats stream rm COMMAND_IMMEDIATE` once every edge is upgraded.
 
 Edges, the CLI and the loggers never update provisioned streams. If an object does not match, they log the mismatch and leave it unchanged, so this step is the only way to apply the new settings.

@@ -6,7 +6,7 @@
 from exporter import (
     export_to_csv,           # Export DataFrame to CSV
     export_to_json,           # Export with metadata + hashes
-    export_protocol,          # Export protocol definition
+    export_protocol,          # Export the protocol the run executed (with its sha256)
     export_full_experiment,   # Export everything at once
 )
 

@@ -25,6 +25,6 @@ Inspect the live schema with `puda db schema` before writing custom queries; use
 
 Read only the references and script implementations needed for the selected operation. Keep run IDs, metadata, and SHA-256 provenance with exported/report data so results can be traced back to their source.
 
-For run context, `extractor.get_run_info()` and `extractor.list_all_runs()` include stored `steps` and `notes`; see [Extraction](references/extraction.md). After analysis, append conclusions with `puda protocol note`, following the run-note rules in **puda-protocol**.
+For run context, `extractor.get_run_info()` and `extractor.list_all_runs()` include stored `steps`, `notes`, who ran it, and how it ended (`status`, `ended_at`, `error`); `extractor.get_run_protocol(run_id)` returns the exact commands the run executed (through `run.protocol_sha256`) with its label and description. See [Extraction](references/extraction.md). After analysis, append conclusions with `puda run note --run <run_id> --text '<summary>'`, following the run-note rules in **puda-protocol**.
 
 To find data by sample, part or lot, start with `puda entity show <entity_id>`: it returns the entity's active links, their runs (scoped by `machine_id`/`command_id` when set) and one hop of lineage (`derived_from`, `used_in`). Then load each run's commands and measurements as usual. Call `show` again on a lineage entity to go further.

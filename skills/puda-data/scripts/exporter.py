@@ -13,7 +13,7 @@ from typing import Optional
 from extractor import (
     extract_measurement_data,
     get_run_info,
-    get_protocol
+    get_run_protocol
 )
 from hasher import generate_fingerprint
 from config import get_export_dir
@@ -132,14 +132,12 @@ def export_protocol(
     output_dir = Path(output_dir) if output_dir else get_export_dir()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Get run and protocol info
-    run_info = get_run_info(run_id)
-    protocol_id = run_info.get("protocol_id")
+    # The protocol this run executed (commands through run.protocol_sha256)
+    protocol = get_run_protocol(run_id)
+    protocol_id = protocol.get("protocol_id")
 
     if not protocol_id:
         raise ValueError(f"No protocol found for run {run_id}")
-
-    protocol = get_protocol(protocol_id)
 
     # Generate filename
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -48,8 +48,9 @@ Stopping:
 Errors:
   no machine command was sent: run.start could not be published to the
   RUN_EVENTS stream   The broker is unreachable or the stream is missing.
-                      Check "puda healthcheck", provision the stream
-                      (infra/nats/jetstream/setup_streams.sh), then rerun.
+                      Check the broker with "puda healthcheck" and the
+                      stream with "nats stream info RUN_EVENTS"; provision it
+                      with infra/nats/jetstream/setup_streams.sh, then rerun.
   A failed step or END prints the failing command and exits non-zero; the
   run.end and the run row carry the error.
 

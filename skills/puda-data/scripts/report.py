@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import List, Tuple, Callable, Any, Optional, Dict
 
-from extractor import extract_measurement_data, get_run_info, get_protocol
+from extractor import extract_measurement_data, get_run_info, get_run_protocol
 from hasher import generate_fingerprint
 from plotter import plot_measurement, get_data_summary
 from config import get_report_dir
@@ -56,7 +56,7 @@ class ExperimentReport:
         """Add run and protocol metadata."""
         run_info = get_run_info(self.run_id)
         protocol_id = run_info.get("protocol_id")
-        protocol = get_protocol(protocol_id) if protocol_id else {}
+        protocol = get_run_protocol(self.run_id) if protocol_id else {}
 
         # Get commands
         commands = run_info.get("commands", [])
@@ -68,12 +68,16 @@ class ExperimentReport:
 - **Protocol ID**: {protocol_id or 'N/A'}
 - **Command**: {self.command_name}
 - **Created**: {run_info.get('created_at', 'N/A')}
+- **Status**: {run_info.get('status') or 'unknown'}{' (ended ' + run_info['ended_at'] + ')' if run_info.get('ended_at') else ''}
 - **Total Commands**: {len(commands)}
 - **Command Sequence**: {', '.join(command_names[:5])}{'...' if len(command_names) > 5 else ''}
 """
+        if run_info.get('error'):
+            section += f"- **Error**: {run_info['error']}\n"
         if protocol:
-            section += f"- **User**: {protocol.get('username', 'N/A')}\n"
-            section += f"- **Description**: {protocol.get('description', 'N/A')}\n"
+            section += f"- **User**: {protocol.get('username') or 'N/A'}\n"
+            section += f"- **Description**: {protocol.get('description') or 'N/A'}\n"
+            section += f"- **Protocol SHA-256**: {protocol.get('sha256') or 'N/A'}\n"
 
         self.sections.append(("metadata", section))
         return self
