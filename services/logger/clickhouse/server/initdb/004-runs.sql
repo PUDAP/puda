@@ -5,7 +5,9 @@
 -- init scripts: run this file once with clickhouse-client --multiquery.
 
 -- One row per run_id. The run_id "manual" is reused by every manual session:
--- keep_rank makes the EARLIEST started_at win on merge (first start wins).
+-- the FIRST RECEIVED start wins on merge, whatever its started_at. received_at
+-- is set by the logger when it receives the event (never from the payload);
+-- a redelivery is received later, so it never replaces the stored start.
 CREATE TABLE IF NOT EXISTS puda.runs
 (
     run_id String,
@@ -19,7 +21,8 @@ CREATE TABLE IF NOT EXISTS puda.runs
     protocol_id Nullable(String),
     protocol_description Nullable(String),
     protocol_sha256 Nullable(String),
-    keep_rank UInt64 MATERIALIZED toUInt64(9223372036854775807 - toUnixTimestamp64Nano(started_at)),
+    received_at DateTime64(9, 'UTC'),
+    keep_rank UInt64 MATERIALIZED toUInt64(9223372036854775807 - toUnixTimestamp64Nano(received_at)),
     INDEX idx_protocol_sha256 protocol_sha256 TYPE bloom_filter GRANULARITY 4
 )
 ENGINE = ReplacingMergeTree(keep_rank)

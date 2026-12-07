@@ -3,6 +3,8 @@ import base64
 import copy
 import hashlib
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
@@ -58,6 +60,7 @@ def row(subject, data):
 
 def test_start_maps_to_runs_row_with_verified_protocol():
     result = row("puda.run.start", START)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9}", result.pop("received_at"))
     assert result == {
         "msg_type": "run", "run_id": RUN_ID, "started_at": "2026-12-04 05:00:00.123456789",
         "username": "zhao", "user_id": "u-1", "steps": "1-3", "project_id": "p-1",
@@ -227,7 +230,29 @@ async def test_duplicate_redelivery_repeats_the_replacing_key():
     events = (("puda.run.start", START), ("puda.run.note", NOTE), ("puda.run.end", END))
     first = await run_batch(sub, [(message(s, json.dumps(d).encode()), True) for s, d in events])
     again = await run_batch(sub, [(message(s, json.dumps(d).encode()), True) for s, d in events])
+    # Only the logger's receive time differs; the later one never wins.
+    assert first[0].pop("received_at") < again[0].pop("received_at")
     assert first == again
+
+
+async def test_first_received_manual_start_wins_even_if_started_later(monkeypatch):
+    # runs.keep_rank ranks by received_at (logger receive time), not started_at:
+    # the start received first wins even though its started_at is later.
+    clock = iter([1_796_000_000_000_000_001, 1_796_000_000_000_000_002])
+    monkeypatch.setattr("storage.time.time_ns", lambda: next(clock))
+    later = {**MANUAL, "started_at": "2026-12-04T06:00:00Z", "username": "first-received"}
+    earlier = {**MANUAL, "started_at": "2026-12-04T04:00:00Z", "username": "second-received"}
+    sub = service()
+    rows = await run_batch(sub, [(message("puda.run.start", json.dumps(d).encode()), True)
+                                 for d in (later, earlier)])
+    assert [(r["username"], r["received_at"]) for r in rows] == [
+        ("first-received", "2026-11-30 00:53:20.000000001"),
+        ("second-received", "2026-11-30 00:53:20.000000002"),
+    ]
+    runs = (Path(__file__).parents[2] / "server/initdb/004-runs.sql").read_text()
+    assert "ReplacingMergeTree(keep_rank)" in runs
+    assert ("keep_rank UInt64 MATERIALIZED toUInt64(9223372036854775807 - "
+            "toUnixTimestamp64Nano(received_at))") in runs
 
 
 async def test_two_manual_ends_are_both_kept():
@@ -289,7 +314,8 @@ async def test_sealed_and_plaintext_run_events(tmp_path):
     rows = []
     sub.sink.write = rows.extend
     await sub.process_batch([(good, True), (wrong_aad, True), (unsealed, True)])
-    assert rows == [row("puda.run.start", START)]
+    assert [{**r, "received_at": None} for r in rows] == [
+        {**row("puda.run.start", START), "received_at": None}]
     good.ack.assert_awaited_once()
     for msg in (wrong_aad, unsealed):
         msg.nak.assert_awaited_once_with(delay=5)

@@ -71,15 +71,17 @@ from `RUN_EVENTS`:
 
 | Table | One row per | Columns |
 |---|---|---|
-| `puda.runs` | `run_id` (`puda.run.start`) | `run_id`, `started_at`, `username`, `user_id`, `steps`, `project_id`, `project_name`, `project_description`, `protocol_id`, `protocol_description`, `protocol_sha256` (protocol fields `NULL` for manual runs) |
+| `puda.runs` | `run_id` (`puda.run.start`) | `run_id`, `started_at`, `username`, `user_id`, `steps`, `project_id`, `project_name`, `project_description`, `protocol_id`, `protocol_description`, `protocol_sha256` (protocol fields `NULL` for manual runs), `received_at` (logger receive time) |
 | `puda.protocols` | `sha256` | `sha256`, `commands_json` (the exact command list, verified against `sha256`), `first_seen` |
 | `puda.run_notes` | `note_id` (`puda.run.note`) | `note_id`, `run_id`, `noted_at`, `username`, `user_id`, `text` |
 | `puda.run_ends` | `(run_id, ended_at)` (`puda.run.end`) | `run_id`, `ended_at`, `username`, `user_id`, `status` (`completed`/`failed`/`aborted`), `error`, `last_step` |
 
 All four are `ReplacingMergeTree`: duplicates collapse at merge time, so query
 with `FINAL`. The run ID `manual` is shared by every manual session: `runs`
-keeps its earliest start (a hidden `keep_rank` column makes the earliest
-`started_at` win), while each manual session's notes and ends are kept. Events
+keeps the first start the logger received, whatever its `started_at` (a hidden
+`keep_rank` column makes the earliest `received_at` win; the logger sets
+`received_at` on receipt, never from the payload, so a redelivery never
+replaces it), while each manual session's notes and ends are kept. Events
 can arrive in any order; a note or end may exist before its start. On an
 existing volume run the file once before upgrading the logger:
 

@@ -157,15 +157,16 @@ mismatch, like any invalid payload, is TERMinated and nothing is stored.
 
 | Event | Table | De-duplicated on |
 |---|---|---|
-| `puda.run.start` | `runs` (+ `protocols` when it has a protocol) | `run_id` (earliest `started_at` wins); `protocols` on `sha256` |
+| `puda.run.start` | `runs` (+ `protocols` when it has a protocol) | `run_id` (first received start wins, by logger-set `received_at`); `protocols` on `sha256` |
 | `puda.run.note` | `run_notes` | `(run_id, noted_at, note_id)` |
 | `puda.run.end` | `run_ends` | `(run_id, ended_at)` |
 
 Events are accepted in any order (a note or end may precede its start). The
-`manual` run ID is reused by every manual session: one `runs` row, all notes,
-and one `run_ends` row per end. Tables are `ReplacingMergeTree`: query with
-`FINAL`. See the [query examples](../server/README.md#query-examples) for
-"everything about run X" and "all runs of these exact commands".
+`manual` run ID is reused by every manual session: one `runs` row (the first
+start received, even if a later-received start has an earlier `started_at`),
+all notes, and one `run_ends` row per end. Tables are `ReplacingMergeTree`:
+query with `FINAL`. See the [query examples](../server/README.md#query-examples)
+for "everything about run X" and "all runs of these exact commands".
 
 ## Schema and timestamps
 

@@ -423,6 +423,12 @@ def utc_datetime64(value):
     return f"{match[1]} {match[2]}.{(match[3] or '').ljust(9, '0')}"
 
 
+def ns_datetime64(value):
+    """Nanoseconds since the epoch as ClickHouse DateTime64(9) UTC text."""
+    seconds, nanos = divmod(value, 1_000_000_000)
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(seconds)) + f".{nanos:09d}"
+
+
 def entity_row(subject, data):
     """Validate a §12.1 entity link or registry event and map it to its table."""
 
@@ -555,6 +561,9 @@ def run_row(subject, data):
         protocol_id=None,
         protocol_description=None,
         protocol_sha256=None,
+        # Logger receive time, never from the payload: the first received
+        # start of a run_id wins (runs.keep_rank), including reused "manual".
+        received_at=ns_datetime64(time.time_ns()),
         protocol=None,
     )
     if protocol is not None:

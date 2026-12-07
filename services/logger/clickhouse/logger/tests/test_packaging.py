@@ -23,6 +23,8 @@ def test_protocol_1_0_schema_is_fresh_split_tables_only():
     assert "ORDER BY (run_id, noted_at, note_id)" in runs
     assert "ORDER BY (run_id, ended_at)" in runs
     assert "started_at DateTime64(9, 'UTC')" in runs and "last_step Nullable(Int64)" in runs
+    assert "received_at DateTime64(9, 'UTC')" in runs
+    assert "toUnixTimestamp64Nano(received_at)" in runs  # first received start wins
     assert "DROP" not in runs.upper()
     entities = (initdb / "003-entities.sql").read_text()
     assert "puda.entity_links" in entities and "puda.entities" in entities
