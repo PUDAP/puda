@@ -15,30 +15,26 @@ const HomeRunID = "manual"
 
 // HomeMachines homes machineIDs in run HomeRunID: start, "home" on each
 // machine (steps continuing after the highest step logged for the run), end.
-// Like a manual start it creates the run row when missing and then publishes
-// run.start (protocol null), which must succeed before any machine command is
-// sent; an existing row is marked running again and publishes no run.start.
-// After homing it publishes run.end and returns its publish error, queueing
-// the run.end in the outbox when that fails (queued). Without a store nothing
-// is recorded or published.
+// Like a manual start it first publishes run.start (protocol null), every
+// time: when that fails nothing is recorded and no machine command is sent.
+// Then it creates the run row, or marks an existing one running again. After
+// homing it publishes run.end and returns its publish error, queueing the
+// run.end in the outbox when that fails (queued). Without a store nothing is
+// recorded or published.
 func HomeMachines(nc *nats.Conn, js nats.JetStreamContext, dispatcher *ResponseDispatcher, store *db.Store, machineIDs []string, userID, username string) (endErr error, queued bool, err error) {
 	runID := HomeRunID
 	next := 1
 	if store != nil {
 		FlushOutbox(js, store)
+		if err := PublishRunStart(js, RunStart{RunID: runID, StartedAt: GetCurrentTimestamp(), Username: username, UserID: userID, Project: ProjectForRun(store)}); err != nil {
+			return nil, false, fmt.Errorf("no home command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", RunEventsStream, err)
+		}
 		created, err := store.EnsureRun(runID, username, userID)
 		if err != nil {
 			return nil, false, fmt.Errorf("failed to create run for home command: %w", err)
 		}
 		if !created {
 			_ = store.ReopenRun(runID)
-		} else if err := PublishRunStart(js, RunStart{RunID: runID, StartedAt: GetCurrentTimestamp(), Username: username, UserID: userID, Project: ProjectForRun(store)}); err != nil {
-			err = fmt.Errorf("no home command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", RunEventsStream, err)
-			errText := err.Error()
-			if endErr := store.EndRun(runID, db.RunFailed, GetCurrentTimestamp(), &errText); endErr != nil {
-				log.Printf("Warning: %v", endErr)
-			}
-			return nil, false, err
 		}
 		if n, err := store.NextStepNumber(runID); err == nil && n > 1 {
 			next = n

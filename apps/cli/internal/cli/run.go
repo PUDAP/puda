@@ -96,10 +96,10 @@ func (r *runEventResult) record(err error) {
 	}
 }
 
-// publishManualRunStart publishes run.start (protocol null) for a manual run
-// whose row was just created in store.
-func publishManualRunStart(nc *natsio.Conn, store *db.Store, runID, username, userID string, result *runEventResult) {
-	result.publish(nc, store, pudanats.RunStart{
+// publishManualRunStart publishes run.start (protocol null) for a manual run.
+// It is never queued.
+func publishManualRunStart(nc *natsio.Conn, store *db.Store, runID, username, userID string) error {
+	return publishRunEvent(nc, store, pudanats.RunStart{
 		RunID:     runID,
 		StartedAt: pudanats.GetCurrentTimestamp(),
 		Username:  username,

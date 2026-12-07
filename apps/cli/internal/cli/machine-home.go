@@ -22,10 +22,10 @@ already_started) and its end ends that session. SIGINT/SIGTERM aborts and
 ends the run on the started machines.
 
 In a project, the run is recorded and published like a manual start
-(Edge Protocol §12.2): when the "manual" run row does not exist yet, home
-creates it and publishes puda.run.start ("protocol": null) and waits for the
-broker before sending any machine command; when the row exists, it is marked
-running again and no run.start is published. After homing (done, failed or
+(Edge Protocol §12.2): home first publishes puda.run.start ("protocol": null)
+and waits for the broker, every time (the broker and loggers drop repeats of
+"manual"); only then does it record the "manual" run (or mark the existing one
+running again) and send machine commands. After homing (done, failed or
 interrupted) home records the end and publishes puda.run.end (completed,
 failed or aborted). Outside a project nothing is recorded or published.
 
@@ -36,8 +36,8 @@ cannot be published is not fatal: it is stored in the project outbox
 
 Errors (non-zero exit):
   no home command was sent: run.start could not be published to the
-  RUN_EVENTS stream   The broker is unreachable or the stream is missing; the
-                      run row is marked failed. Check "puda healthcheck" and
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing;
+                      nothing was recorded. Check "puda healthcheck" and
                       "nats stream info RUN_EVENTS" (provision it with
                       infra/nats/jetstream/setup_streams.sh), then rerun.
   A machine that is offline or fails to home fails the command; check it with

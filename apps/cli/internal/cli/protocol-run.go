@@ -30,11 +30,11 @@ command and safety context are displayed and execution blocks until "yes" is ent
 Use --yes/-y to skip confirmation only after the user has confirmed.
 
 Run record and events (Edge Protocol §12.2):
-  The run is recorded in the project database (run, and the commands in
-  protocol keyed by their SHA-256) and logged as "Run ID: <uuid>" in the first
-  lines of output, before any machine command. Before the first machine command it
-  publishes puda.run.start (project, protocol, commands, --steps) to the
-  RUN_EVENTS stream; on exit it publishes puda.run.end with status completed,
+  The run ID is logged as "Run ID: <uuid>" in the first lines of output.
+  Before anything is recorded or sent it publishes puda.run.start (project,
+  protocol, commands, --steps) to the RUN_EVENTS stream; then it records the
+  run in the project database (run, and the commands in protocol keyed by
+  their SHA-256) and sends the machine commands. On exit it publishes puda.run.end with status completed,
   failed (a step or the cleanup failed) or aborted (SIGINT/SIGTERM), and
   records the same status in the run row.
 
@@ -47,8 +47,8 @@ Stopping:
 
 Errors:
   no machine command was sent: run.start could not be published to the
-  RUN_EVENTS stream   The broker is unreachable or the stream is missing.
-                      Check the broker with "puda healthcheck" and the
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing;
+                      nothing was recorded. Check the broker with "puda healthcheck" and the
                       stream with "nats stream info RUN_EVENTS"; provision it
                       with infra/nats/jetstream/setup_streams.sh, then rerun.
   A failed step or END prints the failing command and exits non-zero; the

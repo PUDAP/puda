@@ -31,7 +31,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 - Read the `Run ID: <uuid>` line from the first lines of its output; use that ID for notes, entity links and `puda run watch`.
 - At a confirmation gate (`Type yes to continue step <N>:`), show the operator the displayed commands and safety context and wait for their answer before writing `yes` to the process. Pass `--yes` only after the user has approved every confirmation step of the run in advance.
 - To stop it, send SIGTERM or SIGINT (Ctrl+C): the CLI aborts and ends the run on every started machine and publishes `puda.run.end` (status `aborted`). Never use `kill -9`: it skips the abort, the `end` and `run.end`, leaving the run active on the machines until `puda machine end --abort` or `reset`.
-- The exit code is 0 only when every selected step succeeded. If it fails with "run.start could not be published to the RUN_EVENTS stream", no machine command was sent: check `puda healthcheck` and the stream, then rerun.
+- The exit code is 0 only when every selected step succeeded. If it fails with "run.start could not be published to the RUN_EVENTS stream", no run was recorded and no machine command was sent: check `puda healthcheck` and the stream, then rerun.
 - Another agent or host can follow the run read-only with `puda run watch --id <run_id> --timeout <s>` (see **puda**).
 
 ## Run context and notes

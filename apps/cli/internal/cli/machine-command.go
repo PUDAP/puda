@@ -54,13 +54,20 @@ var machineStartCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	sender:    pudanats.SendStartCommand,
 	runIDFlag: &machineStartRunID,
 	runEvent:  "start",
-	long: `When start creates the run in the project database (the first start of a
-run ID, e.g. the first "--run-id manual" in this project), it publishes
-puda.run.start with "protocol": null before sending start (Edge Protocol §12.2).
-The JSON result then has "published" (true when the broker accepted it) and
-"publish_error"; a failed publish is reported, not fatal, and not retried: a
-run.start is never queued for later.
-Later starts of the same run ID publish nothing.`,
+	long: `In a project, every start first publishes puda.run.start with "protocol": null
+(Edge Protocol §12.2), also for a run ID used before such as "manual": the
+broker and loggers drop the repeats. Only then is the run recorded in the
+project database (an existing run is marked running again) and start sent.
+The JSON result has "published": true.
+
+Errors (non-zero exit):
+  no start command was sent: run.start could not be published to the
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing;
+                      nothing was recorded and no machine got start (the
+                      JSON has "published": false and "publish_error"). Check
+                      "puda healthcheck" and "nats stream info RUN_EVENTS"
+                      (provision it with infra/nats/jetstream/setup_streams.sh),
+                      then rerun. A run.start is never queued for later.`,
 	example: `  puda machine start first --run-id manual
   puda machine start biologic,first --run-id manual`,
 })
@@ -477,8 +484,9 @@ func sendImmediateCommandToMachines(
 }
 
 // sendImmediateCommandToMachinesWithEvent sends an immediate command. For
-// runEvent "start" it publishes run.start before the command when it creates
-// the run row, recording the outcome in event.
+// runEvent "start" it first publishes run.start, recording the outcome in
+// event, and fails without recording the run or sending anything when that
+// publish fails.
 func sendImmediateCommandToMachinesWithEvent(
 	machineIDs []string,
 	commandLabel string,
@@ -511,15 +519,23 @@ func sendImmediateCommandToMachinesWithEvent(
 		defer store.Disconnect()
 	}
 
+	// run.start is published before the run is recorded or any start is sent,
+	// once per command (in its first batch) and on every start of a reused run
+	// ID: the broker and observers drop the repeats. When it fails nothing is
+	// recorded and nothing is sent.
+	if store != nil && runID != "" && runEvent == "start" && (event == nil || event.Published == nil) {
+		err := publishManualRunStart(nc, store, runID, username, userID)
+		event.record(err)
+		if err != nil {
+			return nil, fmt.Errorf("no start command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", pudanats.RunEventsStream, err)
+		}
+	}
 	// Lifecycle responses are logged against this run before the sender returns.
 	created := false
 	if store != nil && runID != "" {
 		if created, err = store.EnsureRun(runID, username, userID); err != nil {
 			return nil, fmt.Errorf("failed to create run for command: %w", err)
 		}
-	}
-	if created && runEvent == "start" {
-		publishManualRunStart(nc, store, runID, username, userID, event)
 	}
 
 	results := make([]machineCommandResult, 0, len(machineIDs))

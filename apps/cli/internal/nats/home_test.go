@@ -2,6 +2,7 @@ package nats
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -76,13 +77,14 @@ func TestHomePublishesRunStartBeforeHomingAndRunEndAfter(t *testing.T) {
 		t.Fatalf("start %+v %v", start, err)
 	}
 
-	// A second home reuses the existing "manual" row: no run.start, a run.end,
-	// and steps after the ones already logged.
+	// A second home reuses the existing "manual" row: run.start again (the
+	// broker and loggers drop the repeat), a run.end, and steps after the ones
+	// already logged.
 	if endErr, queued, err := runHome(t); err != nil || endErr != nil || queued {
 		t.Fatalf("second home: %v %v %v", err, endErr, queued)
 	}
 	ends := edge.waitForEvents(t, RunEndSubject, 2)
-	want = append(want, "immediate:start", "queue:home:3", "immediate:end", RunEndSubject)
+	want = append(want, RunStartSubject, "immediate:start", "queue:home:3", "immediate:end", RunEndSubject)
 	if got := edge.log(); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("order %v, want %v", got, want)
 	}
@@ -93,6 +95,9 @@ func TestHomePublishesRunStartBeforeHomingAndRunEndAfter(t *testing.T) {
 	validateRunEvent(t, "run-end", ends[1])
 	if status, _ := manualRunRow(t); status != db.RunCompleted {
 		t.Fatalf("local run %s", status)
+	}
+	if fmt.Sprint(edge.startRows) != "[true true]" {
+		t.Fatalf("run row recorded before start: %v", edge.startRows)
 	}
 }
 
@@ -110,8 +115,8 @@ func TestHomeRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 			t.Fatalf("sent %s after run.start failed: %v", entry, edge.log())
 		}
 	}
-	if status, errText := manualRunRow(t); status != db.RunFailed || !strings.Contains(errText, RunEventsStream) {
-		t.Fatalf("local run %s %q", status, errText)
+	if n := countRows(t, "SELECT COUNT(*) FROM run"); n != 0 {
+		t.Fatalf("a home whose start failed wrote %d run rows", n)
 	}
 	if rows := readOutbox(t); len(rows) != 0 {
 		t.Fatalf("run.start must never be queued: %+v", rows)

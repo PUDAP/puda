@@ -153,18 +153,21 @@ progress, then `completed`, `failed` (a step or the cleanup failed; see
 keep `NULL`.
 
 Runs are also published to the `RUN_EVENTS` stream (Edge Protocol §12.2) so
-loggers can store them centrally: `puda.run.start` before the first machine
-command (if it cannot be published, no machine command is sent), `puda.run.end`
-when the run ends, and `puda.run.note` for each note. `puda machine start`
-publishes `run.start` (without a protocol) when it creates a run, and
-`puda machine end` publishes `run.end` after an edge confirms the end.
+loggers can store them centrally: `puda.run.start` first, before the run is
+recorded in the project database or any machine command is sent (if it cannot
+be published, nothing is recorded or sent and the command fails naming
+`RUN_EVENTS`), `puda.run.end` when the run ends, and `puda.run.note` for each
+note. `puda machine start` publishes `run.start` (without a protocol) on every
+start, also of a run ID used before such as `manual` (the broker and loggers
+drop the repeats), and `puda machine end` publishes `run.end` after an edge
+confirms the end.
 
 `puda machine home` homes in the run `manual`: it starts the run on each
 machine (joining a manual session that is already open there), queues `home`
 with step numbers after the highest one logged for `manual`, and ends the run,
-which also ends that session. When it creates the `manual` run row it first
-publishes `run.start` and sends nothing if that fails (error naming
-`RUN_EVENTS`); after homing it publishes `run.end`.
+which also ends that session. Like `machine start` it first publishes
+`run.start`, every time, and records and sends nothing if that fails (error
+naming `RUN_EVENTS`); after homing it publishes `run.end`.
 
 A `run.note`, `run.end`, `entity.add` or `entity.link` that cannot be published
 (after retrying for 30 s, or when the configured broker cannot be reached) is

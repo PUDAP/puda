@@ -92,11 +92,13 @@ func addStream(t *testing.T, js natsio.JetStreamContext, name string) {
 }
 
 // fakeEdge answers start/end and queued commands for machine m1 and records
-// the order of everything it and the run event subscription saw.
+// the order of everything it and the run event subscription saw. startRows
+// records, for each start, whether its run row existed before the reply.
 type fakeEdge struct {
-	mu     sync.Mutex
-	seen   []string
-	events map[string][]json.RawMessage
+	mu        sync.Mutex
+	seen      []string
+	events    map[string][]json.RawMessage
+	startRows []bool
 }
 
 func (e *fakeEdge) add(entry string) {
@@ -139,6 +141,19 @@ func startFakeEdge(t *testing.T, nc *natsio.Conn, onQueue func(request puda.NATS
 			return
 		}
 		edge.add("immediate:" + request.Command.Name)
+		if request.Command.Name == "start" {
+			store, err := db.Connect()
+			if err != nil {
+				t.Errorf("connect: %v", err)
+				return
+			}
+			var n int
+			_ = store.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = ?", request.Header.RunID).Scan(&n)
+			store.Disconnect()
+			edge.mu.Lock()
+			edge.startRows = append(edge.startRows, n == 1)
+			edge.mu.Unlock()
+		}
 		reply, _ := json.Marshal(puda.NATSMessage{
 			Header:   puda.MessageHeader{ProtocolVersion: ProtocolVersion, MessageType: puda.MessageTypeResponse, MachineID: "m1", RunID: request.Header.RunID},
 			Command:  request.Command,
@@ -225,8 +240,22 @@ func validateRunEvent(t *testing.T, name string, data []byte) {
 	validateSpec(t, schema, "CLI "+name, data)
 }
 
+func countRows(t *testing.T, query string) int {
+	t.Helper()
+	store, err := db.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	var n int
+	if err := store.QueryRow(query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 type runRow struct {
-	status, endedAt, errText, sha, commands string
+	status, endedAt, errText, sha, commands, steps string
 }
 
 func readRunRow(t *testing.T, runID string) runRow {
@@ -237,8 +266,8 @@ func readRunRow(t *testing.T, runID string) runRow {
 	}
 	defer store.Disconnect()
 	var row runRow
-	if err := store.QueryRow(`SELECT r.status, COALESCE(r.ended_at,''), COALESCE(r.error,''), r.protocol_sha256, p.commands
-		FROM run r JOIN protocol p ON p.sha256 = r.protocol_sha256 WHERE r.run_id = ?`, runID).Scan(&row.status, &row.endedAt, &row.errText, &row.sha, &row.commands); err != nil {
+	if err := store.QueryRow(`SELECT r.status, COALESCE(r.ended_at,''), COALESCE(r.error,''), r.protocol_sha256, p.commands, COALESCE(r.steps,'')
+		FROM run r JOIN protocol p ON p.sha256 = r.protocol_sha256 WHERE r.run_id = ?`, runID).Scan(&row.status, &row.endedAt, &row.errText, &row.sha, &row.commands, &row.steps); err != nil {
 		t.Fatal(err)
 	}
 	return row
@@ -282,8 +311,11 @@ func TestProtocolRunPublishesRunStartThenRunEnd(t *testing.T) {
 	if got := edge.log(); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("order %v, want %v", got, want)
 	}
+	if fmt.Sprint(edge.startRows) != "[true]" {
+		t.Fatalf("run row recorded before start: %v", edge.startRows)
+	}
 	row := readRunRow(t, start.RunID)
-	if row.status != db.RunCompleted || row.endedAt != end.EndedAt || row.errText != "" || row.sha != sha || row.commands != commandsJSON {
+	if row.status != db.RunCompleted || row.endedAt != end.EndedAt || row.errText != "" || row.sha != sha || row.commands != commandsJSON || row.steps != "1-3" {
 		t.Fatalf("local run %+v", row)
 	}
 }
@@ -362,17 +394,8 @@ func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 			t.Fatalf("sent %s after run.start failed: %v", entry, edge.log())
 		}
 	}
-	store, err2 := db.Connect()
-	if err2 != nil {
-		t.Fatal(err2)
-	}
-	defer store.Disconnect()
-	var status, errText string
-	if err := store.QueryRow("SELECT status, error FROM run WHERE protocol_id = 'cv-screen'").Scan(&status, &errText); err != nil {
-		t.Fatal(err)
-	}
-	if status != db.RunFailed || !strings.Contains(errText, RunEventsStream) {
-		t.Fatalf("local run %s %q", status, errText)
+	if n := countRows(t, "SELECT (SELECT COUNT(*) FROM run) + (SELECT COUNT(*) FROM protocol)"); n != 0 {
+		t.Fatalf("a run whose start failed wrote %d run/protocol rows", n)
 	}
 	if rows := readOutbox(t); len(rows) != 0 {
 		t.Fatalf("run.start must never be queued: %+v", rows)

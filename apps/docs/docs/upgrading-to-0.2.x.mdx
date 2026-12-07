@@ -40,7 +40,7 @@ This applies `infra/nats/jetstream/streams/*.json`:
 
 - `COMMAND_QUEUE` gets `max_msgs_per_subject: 10` and `discard_new_per_subject`. Run it while no machine has more than 10 commands waiting, because lowering the limit makes the broker delete the oldest excess commands.
 - `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` use interest retention with a 24-hour max age.
-- `RUN_EVENTS` is new. `puda protocol run` publishes `puda.run.start` to it before sending any machine command and refuses to run if it cannot, so provision it before upgrading the CLI.
+- `RUN_EVENTS` is new. `puda protocol run`, `puda machine start` and `puda machine home` publish `puda.run.start` to it before recording the run or sending any machine command and refuse to run if they cannot, so provision it before upgrading the CLI.
 - There is no `COMMAND_IMMEDIATE` stream any more. Edges no longer create it; an existing one is unused and can be removed with `nats stream rm COMMAND_IMMEDIATE` once every edge is upgraded.
 
 Edges, the CLI and the loggers never update provisioned streams. If an object does not match, they log the mismatch and leave it unchanged, so this step is the only way to apply the new settings.
