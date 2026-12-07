@@ -11,7 +11,7 @@ from backends.clickhouse import INITDB, statements
 from backends.postgres import INIT_SQL
 from harness import LOGGERS
 
-PREVIOUS_INIT = LOGGERS / "contract/fixtures/postgres-init-1.0.0.sql"
+PREVIOUS_INIT = LOGGERS / "contract/fixtures/postgres-init-microseconds.sql"
 
 
 def postgres_schema(conn):
