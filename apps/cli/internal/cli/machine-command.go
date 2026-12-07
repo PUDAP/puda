@@ -53,6 +53,15 @@ var machineStartCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	label:     "Start",
 	sender:    pudanats.SendStartCommand,
 	runIDFlag: &machineStartRunID,
+	runEvent:  "start",
+	long: `When start creates the run in the project database (the first start of a
+run ID, e.g. the first "--run-id manual" in this project), it publishes
+puda.run.start with "protocol": null before sending start (Edge Protocol §12.2).
+The JSON result then has "published" (true when the broker accepted it) and
+"publish_error"; a failed publish is reported, not fatal, and not retried.
+Later starts of the same run ID publish nothing.`,
+	example: `  puda machine start first --run-id manual
+  puda machine start biologic,first --run-id manual`,
 })
 
 var machineEndCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
@@ -66,13 +75,19 @@ COMMAND_CANCELLED when its driver call returns; until then the machine stays
 busy and runs nothing else. --abort is a soft stop; use estop for hazards.
 Ending a run that already ended succeeds with data.already_ended, so repeating
 end is safe. RUN_ID_MISMATCH means the run is not active on that machine and
-it has no record of it ending (never started there, or the edge restarted).`,
+it has no record of it ending (never started there, or the edge restarted).
+
+When at least one edge confirms the end (not data.already_ended), end records
+it in the project database and publishes puda.run.end (Edge Protocol §12.2)
+with status "aborted" for --abort, else "completed". The JSON result then has
+"published" and "publish_error"; a failed publish is reported, not fatal.`,
 	example: `  puda machine end first --run-id <run_id>
   puda machine end biologic,first --run-id manual
   puda machine end first --run-id <run_id> --abort`,
 	label:     "End",
 	sender:    sendEndCommand,
 	runIDFlag: &machineEndRunID,
+	runEvent:  "end",
 })
 
 var machineRunCmd = &cobra.Command{
@@ -309,7 +324,11 @@ Use --human for a text summary.`, commandName, config.name)
 			if config.runIDFlag != nil {
 				runID = resolveRunID(*config.runIDFlag)
 			}
-			return runImmediateCommandForMachines(cmd.OutOrStdout(), parseMachineIDs(args), config.label, runID, config.sender)
+			var event *runEventResult
+			if config.runEvent != "" {
+				event = &runEventResult{}
+			}
+			return runImmediateCommandForMachines(cmd.OutOrStdout(), parseMachineIDs(args), config.label, runID, config.sender, config.runEvent, event)
 		},
 	}
 }
@@ -320,6 +339,8 @@ func runImmediateCommandForMachines(
 	commandLabel string,
 	runID string,
 	send immediateCommandSender,
+	runEvent string,
+	event *runEventResult,
 ) error {
 	if len(machineIDs) == 0 {
 		return fmt.Errorf("at least one machine ID is required")
@@ -341,7 +362,7 @@ func runImmediateCommandForMachines(
 
 	commandName := strings.ToLower(commandLabel)
 	write := func(results []machineCommandResult) error {
-		return writeMachineCommandResults(w, commandName, runID, "sent", results, machineHuman)
+		return writeMachineCommandResultsWithEvent(w, commandName, runID, "sent", results, machineHuman, event)
 	}
 
 	onlineMachineIDs, offlineMachineIDs := splitImmediateCommandTargets(machineIDs, onlineMachines)
@@ -358,29 +379,34 @@ func runImmediateCommandForMachines(
 
 	results := make([]machineCommandResult, 0, len(machineIDs))
 	pendingOnlineMachineIDs := make([]string, 0, len(onlineMachineIDs))
+	var batchErr error
 	for _, machineID := range machineIDs {
 		if _, found := onlineMachines[machineID]; found {
 			pendingOnlineMachineIDs = append(pendingOnlineMachineIDs, machineID)
 			continue
 		}
-		batchResults, err := sendImmediateCommandBatch(pendingOnlineMachineIDs, commandLabel, runID, send)
+		var batchResults []machineCommandResult
+		batchResults, batchErr = sendImmediateCommandBatch(pendingOnlineMachineIDs, commandLabel, runID, send, runEvent, event)
 		results = append(results, batchResults...)
-		if err != nil {
-			if writeErr := write(results); writeErr != nil {
-				return writeErr
-			}
-			return err
+		if batchErr != nil {
+			break
 		}
 		pendingOnlineMachineIDs = pendingOnlineMachineIDs[:0]
 		results = append(results, machineCommandResultFromError(machineID, errMachineOffline))
 	}
-	batchResults, err := sendImmediateCommandBatch(pendingOnlineMachineIDs, commandLabel, runID, send)
-	results = append(results, batchResults...)
+	if batchErr == nil {
+		var batchResults []machineCommandResult
+		batchResults, batchErr = sendImmediateCommandBatch(pendingOnlineMachineIDs, commandLabel, runID, send, runEvent, event)
+		results = append(results, batchResults...)
+	}
+	if runEvent == "end" && runID != "" && endConfirmed(results) {
+		publishManualRunEnd(nc, runID, event)
+	}
 	if writeErr := write(results); writeErr != nil {
 		return writeErr
 	}
-	if err != nil {
-		return err
+	if batchErr != nil {
+		return batchErr
 	}
 
 	if len(offlineMachineIDs) > 0 {
@@ -389,16 +415,49 @@ func runImmediateCommandForMachines(
 	return nil
 }
 
+// endConfirmed reports whether an edge ended the run now, rather than
+// answering that it had already ended.
+func endConfirmed(results []machineCommandResult) bool {
+	for _, result := range results {
+		if result.Status == "ok" && result.Data["already_ended"] != true {
+			return true
+		}
+	}
+	return false
+}
+
+// publishManualRunEnd records and publishes the end of a manual run after
+// puda machine end: aborted with --abort, else completed.
+func publishManualRunEnd(nc *nats.Conn, runID string, event *runEventResult) {
+	var username, userID string
+	if cfg, err := puda.LoadGlobalConfig(); err == nil {
+		username, userID = cfg.User.Username, cfg.User.UserID
+	}
+	store, err := db.Connect()
+	if err != nil {
+		store = nil
+	} else {
+		defer store.Disconnect()
+	}
+	status := db.RunCompleted
+	if machineEndAbort {
+		status = db.RunAborted
+	}
+	endManualRun(nc, store, runID, username, userID, status, nil, event)
+}
+
 func sendImmediateCommandBatch(
 	machineIDs []string,
 	commandLabel string,
 	runID string,
 	send immediateCommandSender,
+	runEvent string,
+	event *runEventResult,
 ) ([]machineCommandResult, error) {
 	if len(machineIDs) == 0 {
 		return nil, nil
 	}
-	return sendImmediateCommandToMachines(machineIDs, commandLabel, runID, send)
+	return sendImmediateCommandToMachinesWithEvent(machineIDs, commandLabel, runID, send, runEvent, event)
 }
 
 func immediateCommandFailure(commandLabel string, failedCount int) error {
@@ -410,6 +469,20 @@ func sendImmediateCommandToMachines(
 	commandLabel string,
 	runID string,
 	send immediateCommandSender,
+) ([]machineCommandResult, error) {
+	return sendImmediateCommandToMachinesWithEvent(machineIDs, commandLabel, runID, send, "", nil)
+}
+
+// sendImmediateCommandToMachinesWithEvent sends an immediate command. For
+// runEvent "start" it publishes run.start before the command when it creates
+// the run row, recording the outcome in event.
+func sendImmediateCommandToMachinesWithEvent(
+	machineIDs []string,
+	commandLabel string,
+	runID string,
+	send immediateCommandSender,
+	runEvent string,
+	event *runEventResult,
 ) ([]machineCommandResult, error) {
 	if len(machineIDs) == 0 {
 		return nil, fmt.Errorf("at least one machine ID is required")
@@ -436,10 +509,14 @@ func sendImmediateCommandToMachines(
 	}
 
 	// Lifecycle responses are logged against this run before the sender returns.
+	created := false
 	if store != nil && runID != "" {
-		if _, err := store.EnsureRun(runID, username, userID); err != nil {
+		if created, err = store.EnsureRun(runID, username, userID); err != nil {
 			return nil, fmt.Errorf("failed to create run for command: %w", err)
 		}
+	}
+	if created && runEvent == "start" {
+		publishManualRunStart(nc, store, runID, username, userID, event)
 	}
 
 	results := make([]machineCommandResult, 0, len(machineIDs))
@@ -455,6 +532,10 @@ func sendImmediateCommandToMachines(
 		}
 	}
 
+	if runEvent == "start" && !created && store != nil && failedCount < len(machineIDs) {
+		// A new session of a reused run ID (e.g. manual) is running again.
+		_ = store.ReopenRun(runID)
+	}
 	if failedCount > 0 {
 		return results, immediateCommandFailure(commandLabel, failedCount)
 	}
@@ -530,6 +611,15 @@ func machineCommandResultFromError(machineID string, err error) machineCommandRe
 }
 
 func writeMachineCommandResults(w io.Writer, command, runID, successVerb string, results []machineCommandResult, human bool) error {
+	return writeMachineCommandResultsWithEvent(w, command, runID, successVerb, results, human, nil)
+}
+
+// writeMachineCommandResultsWithEvent also reports a run event publish
+// ("published", "publish_error") when event recorded one.
+func writeMachineCommandResultsWithEvent(w io.Writer, command, runID, successVerb string, results []machineCommandResult, human bool, event *runEventResult) error {
+	if event != nil && event.Published == nil {
+		event = nil
+	}
 	succeeded := 0
 	for _, result := range results {
 		if result.Status == "ok" {
@@ -544,10 +634,18 @@ func writeMachineCommandResults(w io.Writer, command, runID, successVerb string,
 			Count     int                    `json:"count"`
 			Succeeded int                    `json:"succeeded"`
 			Failed    int                    `json:"failed"`
-		}{command, runID, results, len(results), succeeded, len(results) - succeeded})
+			*runEventResult
+		}{command, runID, results, len(results), succeeded, len(results) - succeeded, event})
 	}
 	if runID != "" {
 		fmt.Fprintf(w, "Run ID: %s\n", runID)
+	}
+	if event != nil {
+		if *event.Published {
+			fmt.Fprintln(w, "Run event published")
+		} else {
+			fmt.Fprintf(w, "Run event not published: %s\n", event.PublishError)
+		}
 	}
 	for _, result := range results {
 		if result.Status != "ok" {

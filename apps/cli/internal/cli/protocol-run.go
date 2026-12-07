@@ -27,7 +27,31 @@ A command named wait is handled by the CLI: it sleeps for params.seconds and is 
 Omit machine_id to pause the whole protocol. Set machine_id to pause only that machine while other machines at the same step run.
 Before a step containing a command with safety.confirm=true, the complete
 command and safety context are displayed and execution blocks until "yes" is entered.
-Use --yes/-y to skip confirmation.
+Use --yes/-y to skip confirmation only after the user has confirmed.
+
+Run record and events (Edge Protocol §12.2):
+  The run is recorded in the project database (run, and the commands in
+  protocol keyed by their SHA-256) and logged as "Run ID: <uuid>" in the first
+  lines of output, before any machine command. Before the first machine command it
+  publishes puda.run.start (project, protocol, commands, --steps) to the
+  RUN_EVENTS stream; on exit it publishes puda.run.end with status completed,
+  failed (a step or the cleanup failed) or aborted (SIGINT/SIGTERM), and
+  records the same status in the run row.
+
+Stopping:
+  SIGINT (Ctrl+C) or SIGTERM stops sending, aborts and ends the run on every
+  started machine, then publishes run.end. A second Ctrl+C forces exit.
+  kill -9 skips all of that and leaves the run active on the machines.
+  To keep working while a long protocol runs, start it as a background process
+  and follow it with "puda run watch --id <run_id> --timeout <s>".
+
+Errors:
+  no machine command was sent: run.start could not be published to the
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing.
+                      Check "puda healthcheck", provision the stream
+                      (infra/nats/jetstream/setup_streams.sh), then rerun.
+  A failed step or END prints the failing command and exits non-zero; the
+  run.end and the run row carry the error.
 
 Example:
   puda protocol run --file protocol.json --steps 2-5

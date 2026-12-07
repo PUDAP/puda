@@ -297,6 +297,30 @@ func TestCLIPayloadsMatchSpecSchemas(t *testing.T) {
 		}
 		validateSpec(t, envelope, "CLI "+label, encoded)
 	}
+	// Run events (§12.2) as the CLI builds them, including the null fields.
+	description := "CV screening"
+	steps := "2-5"
+	lastStep := 7
+	failure := "command 3/7 failed"
+	protocol := &puda.ProtocolFile{ProtocolID: "cv-screen", Commands: []puda.CommandRequest{{Name: "echo", Params: map[string]interface{}{"t": "<&>"}, StepNumber: 1, MachineID: "m1"}}}
+	commandsJSON, sha, err := puda.CommandsJSON(protocol.Commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := RunProject{ProjectID: "p", Name: "Screening", Description: &description}
+	for label, event := range map[string]struct {
+		schema  string
+		payload any
+	}{
+		"protocol run start": {"run-start", ProtocolRunStart(runID, protocol, commandsJSON, sha, &steps, project, "puda", user)},
+		"manual run start":   {"run-start", RunStart{RunID: "manual", StartedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Project: RunProject{}}},
+		"note":               {"run-note", RunNote{NoteID: "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e11", RunID: runID, NotedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Text: "done"}},
+		"end completed":      {"run-end", RunEnd{RunID: runID, EndedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Status: "completed"}},
+		"end failed":         {"run-end", RunEnd{RunID: runID, EndedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Status: "failed", Error: &failure, LastStep: &lastStep}},
+	} {
+		validateSpec(t, specSchema(t, event.schema), "CLI "+label, mustJSON(event.payload))
+	}
+
 	record := mustJSON(keyringRecord{
 		NewKey: encodeKey(bytes.Repeat([]byte{0x11}, 32)), OldKey: encodeKey(bytes.Repeat([]byte{0x22}, 32)),
 		EncryptKID: kidHex(kidFor(bytes.Repeat([]byte{0x11}, 32))),

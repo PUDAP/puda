@@ -391,13 +391,14 @@ func (s *Store) EndRun(runID, status, endedAt string, errText *string) error {
 	return nil
 }
 
-// AppendProtocolNote atomically appends verbatim text to an existing protocol run.
-// The returned notes are read back in the same transaction as the append.
-func (s *Store) AppendProtocolNote(runID, text string) (string, error) {
+// AppendRunNote atomically appends "[notedAt] text" to the notes of an
+// existing run (protocol or manual). notedAt is the UTC time also published
+// as noted_at. The returned notes are read back in the same transaction.
+func (s *Store) AppendRunNote(runID, text, notedAt string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("note text cannot be blank")
 	}
-	entry := "[" + time.Now().UTC().Format(time.RFC3339Nano) + "] " + text
+	entry := "[" + notedAt + "] " + text
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -405,7 +406,7 @@ func (s *Store) AppendProtocolNote(runID, text string) (string, error) {
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE run
 		SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || char(10) || ? END
-		WHERE run_id = ? AND protocol_id IS NOT NULL`, entry, entry, runID)
+		WHERE run_id = ?`, entry, entry, runID)
 	if err != nil {
 		return "", fmt.Errorf("failed to append note: %w", err)
 	}
@@ -414,7 +415,7 @@ func (s *Store) AppendProtocolNote(runID, text string) (string, error) {
 		return "", err
 	}
 	if count != 1 {
-		return "", fmt.Errorf("run %q does not exist or is not associated with a protocol", runID)
+		return "", fmt.Errorf("run %q does not exist in this project's database", runID)
 	}
 	var notes string
 	if err := tx.QueryRow("SELECT notes FROM run WHERE run_id = ?", runID).Scan(&notes); err != nil {
@@ -457,6 +458,27 @@ func (s *Store) NextStepNumber(runID string) (int, error) {
 		return 0, fmt.Errorf("failed to read step numbers: %w", err)
 	}
 	return next, nil
+}
+
+// ReopenRun marks a reused run ID (e.g. manual) running again after a new
+// start: status running, ended_at and error cleared.
+func (s *Store) ReopenRun(runID string) error {
+	_, err := s.db.Exec(`UPDATE run SET status = ?, ended_at = NULL, error = NULL WHERE run_id = ?`, RunRunning, runID)
+	return err
+}
+
+// LastQueuedStep returns the highest step number of the queued commands
+// logged for the run, nil when there are none.
+func (s *Store) LastQueuedStep(runID string) (*int, error) {
+	var last sql.NullInt64
+	if err := s.db.QueryRow(`SELECT MAX(step_number) FROM command_log WHERE run_id = ? AND command_type = 'queue'`, runID).Scan(&last); err != nil {
+		return nil, fmt.Errorf("failed to read step numbers: %w", err)
+	}
+	if !last.Valid {
+		return nil, nil
+	}
+	step := int(last.Int64)
+	return &step, nil
 }
 
 // InsertCommandLog inserts a new command log entry into the command_log table.

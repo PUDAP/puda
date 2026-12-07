@@ -21,4 +21,7 @@ type immediateMachineCommandConfig struct {
 	runIDFlag *string
 	long      string
 	example   string
+	// runEvent is "start" or "end" for the lifecycle commands that publish
+	// run.start / run.end for manual runs (Edge Protocol §12.2).
+	runEvent string
 }

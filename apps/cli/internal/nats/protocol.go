@@ -485,6 +485,7 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 		Steps:               stepsExpr,
 	}
 	progress := &RunProgress{}
+	runRecorded := false
 	if store != nil {
 		if err := store.InsertProtocol(protocolSHA256, commandsJSON); err != nil {
 			log.Printf("Warning: failed to insert protocol into database: %v", err)
@@ -494,14 +495,38 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 			// Log warning but don't fail - database logging is optional
 			log.Printf("Warning: failed to insert run into database: %v", err)
 		} else {
-			defer func() {
-				status, errText := progress.Outcome(returnErr)
-				if err := store.EndRun(runID, status, GetCurrentTimestamp(), errText); err != nil {
-					log.Printf("Warning: %v", err)
-				}
-			}()
+			runRecorded = true
 		}
 	}
+
+	// finish records how the run ended and, once run.start was published,
+	// publishes run.end. It runs once, from the first deferred call: the one
+	// registered after the NATS connection, so before the connection closes.
+	var js nats.JetStreamContext
+	startPublished, finished := false, false
+	finish := func(runErr error) {
+		if finished {
+			return
+		}
+		finished = true
+		status, errText := progress.Outcome(runErr)
+		end := RunEnd{RunID: runID, EndedAt: GetCurrentTimestamp(), Username: finalUsername, UserID: finalUserID,
+			Status: status, Error: errText, LastStep: progress.LastStep()}
+		if runRecorded {
+			if err := store.EndRun(runID, end.Status, end.EndedAt, end.Error); err != nil {
+				log.Printf("Warning: %v", err)
+			}
+		}
+		if !startPublished {
+			return
+		}
+		if err := PublishRunEnd(js, end); err != nil {
+			log.Printf("Warning: run %s ended %s but %s was not published to %s: %v", runID, status, RunEndSubject, RunEventsStream, err)
+			return
+		}
+		log.Printf("Published %s (%s) to %s", RunEndSubject, status, RunEventsStream)
+	}
+	defer func() { finish(returnErr) }()
 
 	log.Printf("Protocol created by %s (%s) at %s", finalUsername, finalUserID, protocolFile.Timestamp)
 	log.Printf("Description: %s", protocolFile.Description)
@@ -519,10 +544,11 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 	}
 	defer nc.Close()
 
-	js, err := nc.JetStream()
+	js, err = nc.JetStream()
 	if err != nil {
 		return fmt.Errorf("failed to get JetStream context: %w", err)
 	}
+	defer func() { finish(returnErr) }()
 
 	log.Printf("Connected to NATS servers")
 
@@ -572,6 +598,15 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 		commands = filteredCommands
 	}
 	log.Printf("Loaded %d commands from protocol, executing %d command(s)\n", len(protocolFile.Commands), len(commands))
+
+	// Publish run.start before any machine command. Without it observers
+	// would see commands of an unknown run, so a failed publish stops here.
+	start := ProtocolRunStart(runID, protocolFile, commandsJSON, protocolSHA256, stepsExpr, ProjectForRun(store), finalUsername, finalUserID)
+	if err := PublishRunStart(js, start); err != nil {
+		return fmt.Errorf("no machine command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", RunEventsStream, err)
+	}
+	startPublished = true
+	log.Printf("Published %s to %s", RunStartSubject, RunEventsStream)
 
 	// Send protocol commands
 	if err := SendQueueCommandsWithProgress(nc, js, dispatcher, commands, runID, finalUserID, finalUsername, store, confirmation, progress); err != nil {
