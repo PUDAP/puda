@@ -18,8 +18,8 @@ var runNoteCmd = &cobra.Command{
 	Long: `Append a UTC-stamped note to a run in the project database, then publish it
 as puda.run.note (Edge Protocol §12.2) so a logger stores it with the run.
 
-The run can be a protocol run, a machine home run or a manual run such as
-"manual"; it must exist in the project database of the current directory.
+The run can be a protocol run or a manual run such as "manual" (which
+"puda machine home" also uses); it must exist in the project database of the current directory.
 Existing notes are preserved: the note is appended as "[<noted_at>] <text>",
 separated by a blank line. Markdown links to reports, plots, logs and data are
 stored verbatim, without reading or uploading the linked files.

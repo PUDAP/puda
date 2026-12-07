@@ -3,33 +3,45 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/PUDAP/puda/apps/cli/internal/db"
 	pudanats "github.com/PUDAP/puda/apps/cli/internal/nats"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
 var machineHomeCmd = &cobra.Command{
 	Use:   "home <machine_id> [machine_id...]",
 	Short: "Home machine(s)",
-	Long: `Home machine(s) in a new run: start a run with a random UUIDv4 run ID on
-each machine, queue "home" (step 1, 2, ... in argument order), and end the run.
-SIGINT/SIGTERM aborts and ends the run on the started machines.
+	Long: `Home machine(s) in the run "manual", the run ID of manual sessions: start
+the run on each machine, queue "home" (one step per machine, in argument
+order, numbered after the highest step already logged for "manual"), and end
+the run. If a manual session is open on a machine (e.g. a UI ran "puda
+machine start <id> --run-id manual"), home joins it (start answers
+already_started) and its end ends that session. SIGINT/SIGTERM aborts and
+ends the run on the started machines.
 
-The run is recorded in the project database and published like a protocol run
-without a protocol (Edge Protocol §12.2): puda.run.start ("protocol": null)
-before the first command, puda.run.end (completed, failed or aborted) after.
-Prints JSON with command, run_id, machines, count and status; "published" is
-true when the broker accepted both events, false with "publish_error"
-otherwise. A failed publish is reported, not fatal; an unpublished run.end is
-stored in the project outbox ("queued": true) for a later puda command to
-publish, a run.start never is.
+In a project, the run is recorded and published like a manual start
+(Edge Protocol §12.2): when the "manual" run row does not exist yet, home
+creates it and publishes puda.run.start ("protocol": null) and waits for the
+broker before sending any machine command; when the row exists, it is marked
+running again and no run.start is published. After homing (done, failed or
+interrupted) home records the end and publishes puda.run.end (completed,
+failed or aborted). Outside a project nothing is recorded or published.
 
-Errors: a machine that is offline or fails to home fails the command (non-zero
-exit); check it with "puda machine state <machine_id>" and "puda machine info".
+Prints JSON with command, run_id ("manual"), machines, count and status;
+"published" and "publish_error" describe the run.end only. A run.end that
+cannot be published is not fatal: it is stored in the project outbox
+("queued": true) and a later puda command publishes it.
+
+Errors (non-zero exit):
+  no home command was sent: run.start could not be published to the
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing; the
+                      run row is marked failed. Check "puda healthcheck" and
+                      "nats stream info RUN_EVENTS" (provision it with
+                      infra/nats/jetstream/setup_streams.sh), then rerun.
+  A machine that is offline or fails to home fails the command; check it with
+  "puda machine state <machine_id>" and "puda machine info".
 
 Example:
   puda machine home first
@@ -76,49 +88,22 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 	}
 	defer dispatcher.Close()
 
-	runID := uuid.New().String()
-	event := &runEventResult{}
-	if store != nil {
-		if err := store.InsertRun(db.Run{RunID: runID, Username: username, UserID: userID}); err != nil {
-			return fmt.Errorf("failed to create run for home command: %w", err)
-		}
-		publishManualRunStart(nc, store, runID, username, userID, event)
-	}
-
-	requests := make([]puda.CommandRequest, 0, len(machineIDs))
-	for i, machineID := range machineIDs {
-		requests = append(requests, puda.CommandRequest{
-			Name:       "home",
-			Params:     make(map[string]interface{}),
-			StepNumber: i + 1,
-			MachineID:  machineID,
-		})
-	}
-
-	progress := &pudanats.RunProgress{}
-	err = pudanats.SendQueueCommandsWithProgress(nc, js, dispatcher, requests, runID, userID, username, store, nil, progress)
-	if store != nil {
-		status, errText := progress.Outcome(err)
-		end := pudanats.RunEnd{RunID: runID, EndedAt: pudanats.GetCurrentTimestamp(), Username: username, UserID: userID,
-			Status: status, Error: errText, LastStep: progress.LastStep()}
-		if endErr := store.EndRun(runID, status, end.EndedAt, errText); endErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: %v\n", endErr)
-		}
-		event.publish(nc, store, end)
-	}
+	endErr, queued, err := pudanats.HomeMachines(nc, js, dispatcher, store, machineIDs, userID, username)
 	if err != nil {
 		return fmt.Errorf("home command failed: %w", err)
 	}
 
-	if event.Published == nil {
-		event = nil
+	var event *runEventResult
+	if store != nil {
+		event = &runEventResult{Queued: queued}
+		event.record(endErr)
 	}
 	if machineHuman {
 		fmt.Fprintf(w, "Home commands sent successfully to %d machine(s)\n", len(machineIDs))
 		if event != nil && !*event.Published {
-			fmt.Fprintf(w, "Run event not published: %s\n", event.PublishError)
+			fmt.Fprintf(w, "run.end not published: %s\n", event.PublishError)
 			if event.Queued {
-				fmt.Fprintln(w, "Run event queued; a later puda command publishes it")
+				fmt.Fprintln(w, "run.end queued; a later puda command publishes it")
 			}
 		}
 		return nil
@@ -130,5 +115,5 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 		Count    int      `json:"count"`
 		Status   string   `json:"status"`
 		*runEventResult
-	}{"home", runID, machineIDs, len(machineIDs), "ok", event})
+	}{"home", pudanats.HomeRunID, machineIDs, len(machineIDs), "ok", event})
 }
