@@ -34,17 +34,7 @@ func runEventsBroker(t *testing.T, withRunEvents bool) *natsio.Conn {
 		streams = append(streams, RunEventsStream)
 	}
 	for _, name := range streams {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "infra", "nats", "jetstream", "streams", name+".json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var cfg natsio.StreamConfig
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := js.AddStream(&cfg); err != nil {
-			t.Fatal(err)
-		}
+		addStream(t, js, name)
 	}
 
 	dir := t.TempDir()
@@ -79,6 +69,26 @@ func runEventsBroker(t *testing.T, withRunEvents bool) *natsio.Conn {
 	// The test's own connection uses the same lab key as the CLI.
 	SetRing(&Ring{Encrypt: key})
 	return nc
+}
+
+// streamsDir is the provisioned stream configs, resolved before tests change
+// directory.
+var streamsDir, _ = filepath.Abs(filepath.Join("..", "..", "..", "..", "infra", "nats", "jetstream", "streams"))
+
+// addStream creates a stream from its provisioned config.
+func addStream(t *testing.T, js natsio.JetStreamContext, name string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(streamsDir, name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg natsio.StreamConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.AddStream(&cfg); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // fakeEdge answers start/end and queued commands for machine m1 and records
@@ -339,11 +349,7 @@ func testProtocolRunSignal(t *testing.T, signal syscall.Signal) {
 
 func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 	nc := runEventsBroker(t, false) // no RUN_EVENTS stream
-	ackWait, backoff, backoffCap, budget := eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget
-	eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget = 300*time.Millisecond, 10*time.Millisecond, 20*time.Millisecond, time.Second
-	t.Cleanup(func() {
-		eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget = ackWait, backoff, backoffCap, budget
-	})
+	shortPublishBudget(t)
 	edge := startFakeEdge(t, nc, successResponse)
 	protocol := runEventsProtocol()
 	err := RunProtocol(&protocol, nil, nil)
@@ -367,6 +373,9 @@ func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 	}
 	if status != db.RunFailed || !strings.Contains(errText, RunEventsStream) {
 		t.Fatalf("local run %s %q", status, errText)
+	}
+	if rows := readOutbox(t); len(rows) != 0 {
+		t.Fatalf("run.start must never be queued: %+v", rows)
 	}
 }
 

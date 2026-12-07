@@ -218,7 +218,7 @@ func TestMigrationFromPreviousSchemasKeepsEveryRow(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer fresh.Disconnect()
-			for _, table := range []string{"protocol", "run"} {
+			for _, table := range []string{"protocol", "run", "outbox"} {
 				if got, want := tableShape(t, raw, table), tableShape(t, fresh.db, table); !reflect.DeepEqual(got, want) {
 					t.Errorf("migrated %s differs from a fresh one:\n got %v\nwant %v", table, got, want)
 				}

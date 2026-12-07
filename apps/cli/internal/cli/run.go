@@ -32,9 +32,10 @@ func init() {
 }
 
 // publishRunEvent publishes one run event (pudanats.RunStart, RunNote or
-// RunEnd) through JetStream on nc, or on a new connection when nc is nil.
-// Tests replace it.
-var publishRunEvent = func(nc *natsio.Conn, event any) error {
+// RunEnd) through JetStream on nc, or on a new connection when nc is nil,
+// after the events earlier commands queued in store's outbox
+// (pudanats.FlushOutbox). Tests replace it.
+var publishRunEvent = func(nc *natsio.Conn, store *db.Store, event any) error {
 	if nc == nil {
 		conn, err := connectNATS()
 		if err != nil {
@@ -47,6 +48,7 @@ var publishRunEvent = func(nc *natsio.Conn, event any) error {
 	if err != nil {
 		return fmt.Errorf("failed to create JetStream context: %w", err)
 	}
+	pudanats.FlushOutbox(js, store)
 	switch event := event.(type) {
 	case pudanats.RunStart:
 		return pudanats.PublishRunStart(js, event)
@@ -60,10 +62,24 @@ var publishRunEvent = func(nc *natsio.Conn, event any) error {
 }
 
 // runEventResult reports a run event publish in a command's JSON result:
-// "published" is absent when the command published nothing.
+// "published" is absent when the command published nothing; "queued" is true
+// when an unpublished run.note or run.end was stored in the outbox.
 type runEventResult struct {
 	Published    *bool  `json:"published,omitempty"`
 	PublishError string `json:"publish_error,omitempty"`
+	Queued       bool   `json:"queued,omitempty"`
+}
+
+// publish publishes event (publishRunEvent) and records the outcome. A
+// run.note or run.end that cannot be published (connection or publish
+// failure) is stored in store's outbox for a later command to send; a
+// run.start never is.
+func (r *runEventResult) publish(nc *natsio.Conn, store *db.Store, event any) {
+	err := publishRunEvent(nc, store, event)
+	r.record(err)
+	if err != nil && pudanats.QueueRunEvent(store, event, err) && r != nil {
+		r.Queued = true
+	}
 }
 
 func (r *runEventResult) record(err error) {
@@ -83,13 +99,13 @@ func (r *runEventResult) record(err error) {
 // publishManualRunStart publishes run.start (protocol null) for a manual run
 // whose row was just created in store.
 func publishManualRunStart(nc *natsio.Conn, store *db.Store, runID, username, userID string, result *runEventResult) {
-	result.record(publishRunEvent(nc, pudanats.RunStart{
+	result.publish(nc, store, pudanats.RunStart{
 		RunID:     runID,
 		StartedAt: pudanats.GetCurrentTimestamp(),
 		Username:  username,
 		UserID:    userID,
 		Project:   pudanats.ProjectForRun(store),
-	}))
+	})
 }
 
 // endManualRun records the end of a manual run in store (when the run is
@@ -103,5 +119,5 @@ func endManualRun(nc *natsio.Conn, store *db.Store, runID, username, userID, sta
 		}
 		_ = store.EndRun(runID, status, end.EndedAt, errText) // the run may not be in this project
 	}
-	result.record(publishRunEvent(nc, end))
+	result.publish(nc, store, end)
 }

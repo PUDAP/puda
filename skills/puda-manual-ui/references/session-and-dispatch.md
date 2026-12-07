@@ -21,7 +21,7 @@ A **Reset** control (`puda machine reset <machine_ids>`) is optional; add it whe
 
 Do not send machine action commands until **Start** has succeeded for the current session.
 
-Start and End are also recorded centrally: the first Start of a run ID in a project publishes `puda.run.start`, and each confirmed End publishes `puda.run.end` (`aborted` with `--abort`). Their JSON may then include `"published"` and `"publish_error"`; `published: false` is a warning to show, not a failed command, and must not change session state. Session summaries go to `puda run note --run manual --text '<summary>'`.
+Start and End are also recorded centrally: the first Start of a run ID in a project publishes `puda.run.start`, and each confirmed End publishes `puda.run.end` (`aborted` with `--abort`). Their JSON may then include `"published"` and `"publish_error"`; `published: false` is a warning to show, not a failed command, and must not change session state. `"queued": true` (End only; a Start is never queued) means the event is stored locally and a later puda command publishes it. Session summaries go to `puda run note --run manual --text '<summary>'`.
 
 ## CLI backend
 

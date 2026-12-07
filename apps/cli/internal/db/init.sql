@@ -90,3 +90,20 @@ CREATE TABLE IF NOT EXISTS entity_link (
 CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at);
 CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id);
 CREATE INDEX IF NOT EXISTS idx_entity_link_retracts ON entity_link(retracts);
+
+-- 6. THE OUTBOX TABLE
+-- Events the CLI could not publish, kept until a later command sends them
+-- (oldest first) and deletes the row; normally empty. payload is the JSON
+-- before sealing, so it is sealed with the lab key current at send time.
+-- Only durable, idempotent JetStream records are queued (puda.run.note,
+-- puda.run.end, puda.entity.add, puda.entity.link), never commands or
+-- puda.run.start. msg_id is the event's Nats-Msg-Id.
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    msg_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL, -- JSON object
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    attempts INTEGER NOT NULL DEFAULT 1, -- failed publishes so far
+    last_error TEXT
+);

@@ -45,7 +45,7 @@ func runProject(t *testing.T) (*db.Store, *[]any) {
 	}
 	var published []any
 	previous := publishRunEvent
-	publishRunEvent = func(nc *natsio.Conn, event any) error {
+	publishRunEvent = func(nc *natsio.Conn, store *db.Store, event any) error {
 		published = append(published, event)
 		return nil
 	}
@@ -82,6 +82,7 @@ type noteOutput struct {
 	Notes        string `json:"notes"`
 	Published    *bool  `json:"published"`
 	PublishError string `json:"publish_error"`
+	Queued       bool   `json:"queued"`
 }
 
 func TestRunNoteAppendsVerbatimPublishesAndReturnsReadback(t *testing.T) {
@@ -130,7 +131,7 @@ func TestRunNoteAppendsVerbatimPublishesAndReturnsReadback(t *testing.T) {
 
 func TestRunNoteOnManualRunAndPublishFailure(t *testing.T) {
 	store, _ := runProject(t)
-	publishRunEvent = func(*natsio.Conn, any) error { return errors.New("NATS not configured") }
+	publishRunEvent = func(*natsio.Conn, *db.Store, any) error { return errors.New("NATS not configured") }
 	out, err := executeRunNote(t, "--run", "manual", "--text", "session summary")
 	if err != nil {
 		t.Fatalf("a failed publish must not fail the command: %v", err)
@@ -139,8 +140,13 @@ func TestRunNoteOnManualRunAndPublishFailure(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Published == nil || *result.Published || result.PublishError != "NATS not configured" {
+	if result.Published == nil || *result.Published || result.PublishError != "NATS not configured" || !result.Queued {
 		t.Fatalf("got %s", out)
+	}
+	var subject, msgID, payload string
+	if err := store.QueryRow("SELECT subject, msg_id, payload FROM outbox").Scan(&subject, &msgID, &payload); err != nil ||
+		subject != pudanats.RunNoteSubject || msgID != result.NoteID || !strings.Contains(payload, `"text":"session summary"`) {
+		t.Fatalf("outbox %s %s %s %v", subject, msgID, payload, err)
 	}
 	var notes string
 	if err := store.QueryRow("SELECT notes FROM run WHERE run_id='manual'").Scan(&notes); err != nil || !strings.HasSuffix(notes, "] session summary") {

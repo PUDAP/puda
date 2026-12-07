@@ -53,6 +53,8 @@ Errors:
                       with infra/nats/jetstream/setup_streams.sh, then rerun.
   A failed step or END prints the failing command and exits non-zero; the
   run.end and the run row carry the error.
+  A run.end that cannot be published is a logged warning, not a failure: it
+  is stored in the project outbox and a later puda command publishes it.
 
 Example:
   puda protocol run --file protocol.json --steps 2-5

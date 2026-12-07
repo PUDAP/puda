@@ -45,7 +45,7 @@ func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 	}
 	var published []entityEvent
 	previous := publishEntityEvents
-	publishEntityEvents = func(events []entityEvent) error {
+	publishEntityEvents = func(store *db.Store, events []entityEvent) error {
 		published = append(published, events...)
 		return nil
 	}
@@ -367,13 +367,16 @@ func TestEntityLink(t *testing.T) {
 
 func TestEntityPublishFailureKeepsWrite(t *testing.T) {
 	store, _ := entityProject(t)
-	publishEntityEvents = func([]entityEvent) error { return errors.New("nats: no responders available for request") }
+	publishEntityEvents = func(*db.Store, []entityEvent) error { return errors.New("nats: no responders available for request") }
 	result, err := runEntity(t, "", "link", "--run", "r1", "--json", `{"entity_id":"lims:S-1","role":"input"}`)
-	if err != nil || result["published"] != false || !strings.Contains(result["publish_error"].(string), "no responders") {
+	if err != nil || result["published"] != false || !strings.Contains(result["publish_error"].(string), "no responders") || result["queued"] != true {
 		t.Fatalf("%v %v", err, result)
 	}
 	if n := count(t, store, "SELECT COUNT(*) FROM entity_link"); n != 1 {
 		t.Fatalf("%d rows, want 1", n)
+	}
+	if n := count(t, store, "SELECT COUNT(*) FROM outbox o JOIN entity_link l ON o.msg_id = l.link_id WHERE o.subject = 'puda.entity.link'"); n != 1 {
+		t.Fatalf("%d queued links, want 1", n)
 	}
 }
 

@@ -141,6 +141,6 @@ func runEntityLink(cmd *cobra.Command, args []string) error {
 			events = append(events, entityEvent{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link})
 		}
 	}
-	result.publish(events)
+	result.publish(store, events)
 	return result.write(cmd.OutOrStdout())
 }

@@ -81,6 +81,19 @@ func PublishRunEnd(js nats.JetStreamContext, event RunEnd) error {
 	return publishSealedEvent(js, RunEndSubject, RunEndMsgID(event), event)
 }
 
+// QueueRunEvent stores a run.note or run.end whose publish failed with err in
+// store's outbox (QueueEvent) and reports whether it did. run.start is never
+// queued.
+func QueueRunEvent(store *db.Store, event any, err error) bool {
+	switch event := event.(type) {
+	case RunNote:
+		return QueueEvent(store, RunNoteSubject, event.NoteID, event, err)
+	case RunEnd:
+		return QueueEvent(store, RunEndSubject, RunEndMsgID(event), event, err)
+	}
+	return false
+}
+
 // RunEndMsgID is the Nats-Msg-Id of a run end.
 func RunEndMsgID(event RunEnd) string {
 	return event.RunID + ":end:" + event.EndedAt

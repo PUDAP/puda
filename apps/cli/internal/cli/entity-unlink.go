@@ -56,7 +56,7 @@ func runEntityUnlink(cmd *cobra.Command, args []string) error {
 	}
 	result.Results = append(result.Results, item)
 	if outcome.Status == db.EntityCreated {
-		result.publish([]entityEvent{{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link}})
+		result.publish(store, []entityEvent{{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link}})
 	}
 	return result.write(cmd.OutOrStdout())
 }

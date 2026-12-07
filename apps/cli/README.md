@@ -159,6 +159,16 @@ when the run ends, and `puda.run.note` for each note. `puda machine start` /
 `home` publish `run.start` (without a protocol) when they create a run, and
 `puda machine end` publishes `run.end` after an edge confirms the end.
 
+A `run.note`, `run.end`, `entity.add` or `entity.link` that cannot be published
+(after retrying for 30 s, or with no NATS connection) is stored in the project
+database's `outbox` table and the command's JSON shows `"queued": true`. The
+next command that publishes events (`protocol run`, `machine start`/`end`/
+`home`, `run note`, `entity`) first sends the queued ones, oldest first, one
+attempt each, stopping at the first failure, and deletes each one sent; it
+never fails because of them. Resending is safe: the broker and loggers drop
+duplicates. Commands and `run.start` are never queued: a run whose start
+cannot be published is not run.
+
 Existing project databases are upgraded once, automatically, when the CLI
 opens them: the protocol table is re-keyed by commands hash and runs get the
 new columns filled from their old protocol row, keeping every row. Old runs
@@ -181,7 +191,7 @@ blank line. Concurrent appends are serialized by SQLite, with a five-second
 lock wait. The JSON response contains `run_id`, `note_id`, `noted_at`, the
 complete saved `notes` read back in the same transaction, and `published` /
 `publish_error` for the `puda.run.note` event; a failed publish keeps the local
-note and is not retried. A deliberate repeat submission appends again.
+note and queues the event (`queued`, see above). A deliberate repeat submission appends again.
 
 Follow a run from another shell or host, read-only, until it ends:
 

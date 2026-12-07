@@ -58,7 +58,8 @@ var machineStartCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 run ID, e.g. the first "--run-id manual" in this project), it publishes
 puda.run.start with "protocol": null before sending start (Edge Protocol §12.2).
 The JSON result then has "published" (true when the broker accepted it) and
-"publish_error"; a failed publish is reported, not fatal, and not retried.
+"publish_error"; a failed publish is reported, not fatal, and not retried: a
+run.start is never queued for later.
 Later starts of the same run ID publish nothing.`,
 	example: `  puda machine start first --run-id manual
   puda machine start biologic,first --run-id manual`,
@@ -80,7 +81,9 @@ it has no record of it ending (never started there, or the edge restarted).
 When at least one edge confirms the end (not data.already_ended), end records
 it in the project database and publishes puda.run.end (Edge Protocol §12.2)
 with status "aborted" for --abort, else "completed". The JSON result then has
-"published" and "publish_error"; a failed publish is reported, not fatal.`,
+"published" and "publish_error"; a failed publish is reported, not fatal, and
+the run.end is stored in the project outbox ("queued": true) for a later puda
+command to publish.`,
 	example: `  puda machine end first --run-id <run_id>
   puda machine end biologic,first --run-id manual
   puda machine end first --run-id <run_id> --abort`,
@@ -645,6 +648,9 @@ func writeMachineCommandResultsWithEvent(w io.Writer, command, runID, successVer
 			fmt.Fprintln(w, "Run event published")
 		} else {
 			fmt.Fprintf(w, "Run event not published: %s\n", event.PublishError)
+			if event.Queued {
+				fmt.Fprintln(w, "Run event queued; a later puda command publishes it")
+			}
 		}
 	}
 	for _, result := range results {

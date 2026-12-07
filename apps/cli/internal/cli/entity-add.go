@@ -178,6 +178,6 @@ func runEntityAdd(cmd *cobra.Command, args []string) error {
 				MsgID: fmt.Sprintf("%s@%d", outcome.Entity.EntityID, outcome.Entity.Version), Payload: outcome.Entity})
 		}
 	}
-	result.publish(events)
+	result.publish(store, events)
 	return result.write(cmd.OutOrStdout())
 }

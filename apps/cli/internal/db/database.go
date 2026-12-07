@@ -516,6 +516,51 @@ func (s *Store) InsertCommandLog(message *puda.NATSMessage, commandType string) 
 	return nil
 }
 
+// OutboxEvent is an outbox row: an event to publish (payload unsealed JSON).
+type OutboxEvent struct {
+	ID      int64
+	Subject string
+	MsgID   string
+	Payload []byte
+}
+
+// QueueEvent stores an event whose publish failed with lastError in the
+// outbox; an event already queued under msgID is left as it is.
+func (s *Store) QueueEvent(subject, msgID string, payload []byte, lastError string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO outbox (subject, msg_id, payload, last_error) VALUES (?, ?, ?, ?)`,
+		subject, msgID, string(payload), lastError)
+	return err
+}
+
+// OutboxEvents returns the queued events, oldest first.
+func (s *Store) OutboxEvents() ([]OutboxEvent, error) {
+	rows, err := s.db.Query(`SELECT id, subject, msg_id, payload FROM outbox ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []OutboxEvent
+	for rows.Next() {
+		var event OutboxEvent
+		if err := rows.Scan(&event.ID, &event.Subject, &event.MsgID, &event.Payload); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+// RecordOutboxPublish deletes a queued event once it is published; with err (the
+// publish failed) it keeps the event and counts the attempt instead.
+func (s *Store) RecordOutboxPublish(id int64, err error) error {
+	if err == nil {
+		_, err = s.db.Exec(`DELETE FROM outbox WHERE id = ?`, id)
+		return err
+	}
+	_, dbErr := s.db.Exec(`UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?`, err.Error(), id)
+	return dbErr
+}
+
 // Query executes a SQL query that returns rows (e.g., SELECT).
 func (s *Store) Query(query string) (*sql.Rows, error) {
 	return s.db.Query(query)

@@ -29,8 +29,9 @@ Prints one JSON object:
   published      true when the broker accepted puda.run.note
   publish_error  why it was not published (NATS not configured or
                  unreachable, RUN_EVENTS stream missing)
-A failed publish keeps the local note and still exits 0; it is not retried
-later. RUN_EVENTS uses interest retention, so with no logger consuming it the
+  queued         true when the unpublished note was stored in the project
+                 outbox; a later puda command that publishes events sends it
+A failed publish keeps the local note and still exits 0. RUN_EVENTS uses interest retention, so with no logger consuming it the
 broker acks but keeps nothing.
 
 Errors (non-zero exit, nothing written):
@@ -82,8 +83,8 @@ func runRunNote(cmd *cobra.Command, args []string) error {
 	if cfg, err := puda.LoadGlobalConfig(); err == nil {
 		username, userID = cfg.User.Username, cfg.User.UserID
 	}
-	result.record(publishRunEvent(nil, pudanats.RunNote{
+	result.publish(nil, store, pudanats.RunNote{
 		NoteID: result.NoteID, RunID: runID, NotedAt: notedAt, Username: username, UserID: userID, Text: text,
-	}))
+	})
 	return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 }

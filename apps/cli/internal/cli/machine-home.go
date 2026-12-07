@@ -24,7 +24,9 @@ without a protocol (Edge Protocol §12.2): puda.run.start ("protocol": null)
 before the first command, puda.run.end (completed, failed or aborted) after.
 Prints JSON with command, run_id, machines, count and status; "published" is
 true when the broker accepted both events, false with "publish_error"
-otherwise. A failed publish is reported, not fatal, and not retried.
+otherwise. A failed publish is reported, not fatal; an unpublished run.end is
+stored in the project outbox ("queued": true) for a later puda command to
+publish, a run.start never is.
 
 Errors: a machine that is offline or fails to home fails the command (non-zero
 exit); check it with "puda machine state <machine_id>" and "puda machine info".
@@ -102,7 +104,7 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 		if endErr := store.EndRun(runID, status, end.EndedAt, errText); endErr != nil {
 			fmt.Fprintf(os.Stderr, "Warning: %v\n", endErr)
 		}
-		event.record(publishRunEvent(nc, end))
+		event.publish(nc, store, end)
 	}
 	if err != nil {
 		return fmt.Errorf("home command failed: %w", err)
@@ -115,6 +117,9 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 		fmt.Fprintf(w, "Home commands sent successfully to %d machine(s)\n", len(machineIDs))
 		if event != nil && !*event.Published {
 			fmt.Fprintf(w, "Run event not published: %s\n", event.PublishError)
+			if event.Queued {
+				fmt.Fprintln(w, "Run event queued; a later puda command publishes it")
+			}
 		}
 		return nil
 	}

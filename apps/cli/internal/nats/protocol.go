@@ -521,7 +521,11 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 			return
 		}
 		if err := PublishRunEnd(js, end); err != nil {
-			log.Printf("Warning: run %s ended %s but %s was not published to %s: %v", runID, status, RunEndSubject, RunEventsStream, err)
+			queued := ""
+			if QueueRunEvent(store, end, err) {
+				queued = "; queued in the project outbox, a later puda command publishes it"
+			}
+			log.Printf("Warning: run %s ended %s but %s was not published to %s: %v%s", runID, status, RunEndSubject, RunEventsStream, err, queued)
 			return
 		}
 		log.Printf("Published %s (%s) to %s", RunEndSubject, status, RunEventsStream)
@@ -551,6 +555,7 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 	defer func() { finish(returnErr) }()
 
 	log.Printf("Connected to NATS servers")
+	FlushOutbox(js, store)
 
 	// Create response dispatcher with a single long-lived subscription per user
 	dispatcher := NewResponseDispatcher(js, finalUserID)
