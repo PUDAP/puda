@@ -145,12 +145,13 @@ puda/
 │   ├── nats/           # NATS server topologies and JetStream resources
 │   └── chrony/         # Site NTP server; edge hosts sync to it
 ├── skills/             # Release-aligned agent skills
-├── test-edge/          # Software-only edge for local testing
+├── tests/
+│   └── edge/           # Software-only edge (test-edge) for local testing
 ├── pyproject.toml      # uv workspace (Python)
 └── package.json        # Nx workspace, installed with pnpm
 ```
 
-Python packages share one uv workspace ([`pyproject.toml`](pyproject.toml)) whose members are `libs/*` and `test-edge`. Workspace packages reference each other locally:
+Python packages share one uv workspace ([`pyproject.toml`](pyproject.toml)) whose members are `libs/*` and `tests/edge` (the `test-edge` package). Workspace packages reference each other locally:
 
 ```toml
 [tool.uv.sources]
@@ -173,7 +174,7 @@ cd apps/docs && pnpm install && pnpm start   # docs site at localhost:3000 (Node
 
 - CLI commands and contracts: [`apps/cli/README.md`](apps/cli/README.md) · contributing: [`apps/cli/CONTRIBUTING.md`](apps/cli/CONTRIBUTING.md)
 - Docs site: [`apps/docs/README.md`](apps/docs/README.md) — edit pages under `apps/docs/docs/`
-- Test without hardware: [`test-edge/README.md`](test-edge/README.md)
+- Test without hardware: [`tests/edge/README.md`](tests/edge/README.md)
 - NATS layouts: [`infra/nats/README.md`](infra/nats/README.md)
 - Security reports: [`SECURITY.md`](SECURITY.md)
 

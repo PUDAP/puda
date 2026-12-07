@@ -1,4 +1,4 @@
-# test-edge
+# test-edge (`tests/edge`)
 
 Software-only PUDA machine for local testing. There is no hardware: commands
 update in-memory state and publish telemetry over NATS.
@@ -24,7 +24,7 @@ The edge creates JetStream streams and KV buckets on connect if they are missing
 
 ```bash
 uv sync
-cp test-edge/.env.example test-edge/.env
+cp tests/edge/.env.example tests/edge/.env
 ```
 
 `.env` defaults to `NATS_SERVERS=nats://localhost:4222` and `MACHINE_ID=test-1`.
@@ -32,16 +32,16 @@ cp test-edge/.env.example test-edge/.env
 ### 3. Start the edge
 
 ```bash
-uv run --package test-edge python test-edge/main.py
+uv run --package test-edge python tests/edge/main.py
 ```
 
 Wait for `Edge Service Ready`. Override the ID with `--id` or `MACHINE_ID`:
 
 ```bash
-uv run --package test-edge python test-edge/main.py --id test-7
+uv run --package test-edge python tests/edge/main.py --id test-7
 ```
 
-From `test-edge/` the same command is `uv run python main.py`.
+From `tests/edge/` the same command is `uv run python main.py`.
 
 ### 4. Drive the machine
 
@@ -62,16 +62,17 @@ puda machine state
 
 ### 5. Clock sync (edge hosts)
 
-On each edge PC, run the scripts in [`infra/chrony/client`](../infra/chrony/client/README.md). Pass the
+On each edge PC, run the scripts in [`infra/chrony/client`](../../infra/chrony/client/README.md). Pass the
 site NTP server IP when you invoke them (do not put it in `.env`).
 
 ### 6. Docker (optional)
 
-Starts only the edge. Run the host Chrony script above first if this PC
+Starts only the edge. The image is built from the repository root so it
+can use the workspace `puda` SDK. Run the host Chrony script above first if this PC
 should lock to the site NTP server.
 
 ```bash
-docker compose -f test-edge/compose.yml up -d --build
+docker compose -f tests/edge/compose.yml up -d --build
 ```
 
 ## Remote commands
