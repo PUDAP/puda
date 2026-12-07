@@ -33,6 +33,7 @@ const (
 	RunWatchEnded           = "run.end"
 	RunWatchTimeout         = "timeout"
 	RunWatchEndedWithoutEnd = "run ended without run.end"
+	RunWatchNotRunning      = "not running"
 	RunWatchInterrupted     = "interrupted"
 )
 
@@ -64,7 +65,8 @@ var RunWatchSubjects = []string{"puda.*.cmd.queue", "puda.*.cmd.response.queue",
 // snapshot of the machines whose MACHINE_STATE run_id is the run, then emits
 // the run's commands, responses, run events and machine state changes until
 // run.end arrives, every machine that was in the run has left it for
-// EndGrace without a run.end, or ctx ends (deadline: timeout; cancel:
+// EndGrace without a run.end, no machine joined the run within EndGrace
+// (it already ended or never started), or ctx ends (deadline: timeout; cancel:
 // interrupted). Messages that cannot be opened or decoded are skipped.
 func WatchRun(ctx context.Context, nc *natsio.Conn, opts RunWatchOptions, emit func(RunWatchRecord) error) (RunWatchResult, error) {
 	if opts.RunID == "" {
@@ -103,6 +105,9 @@ func WatchRun(ctx context.Context, nc *natsio.Conn, opts RunWatchOptions, emit f
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
 	var leftAt time.Time
+	if len(watcher.inRun) == 0 {
+		leftAt = time.Now() // grace for a run whose start is still on its way
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -119,13 +124,16 @@ func WatchRun(ctx context.Context, nc *natsio.Conn, opts RunWatchOptions, emit f
 			if err := watcher.poll(false); err != nil {
 				return RunWatchResult{}, err
 			}
-			if len(watcher.members) == 0 || len(watcher.inRun) > 0 {
+			if len(watcher.inRun) > 0 {
 				leftAt = time.Time{}
 				continue
 			}
 			if leftAt.IsZero() {
 				leftAt = time.Now()
 			} else if time.Since(leftAt) >= opts.EndGrace {
+				if len(watcher.members) == 0 {
+					return RunWatchResult{Reason: RunWatchNotRunning}, nil
+				}
 				return RunWatchResult{Reason: RunWatchEndedWithoutEnd}, nil
 			}
 		}

@@ -25,7 +25,7 @@ Use `puda machine --help` and `puda healthcheck --help` for commands and flags.
 - Run only the inspections the task needs, typically `machine info <id>` and `machine commands <id>` before authoring or running a protocol. Use `machine data <id>` to learn what data each command produces, what it means and what it can be used for.
 - Listed machines and stored state can be stale: check timestamps and responsiveness before assuming a machine is ready.
 - Always give `machine watch` a bounded `--timeout`, and quote wildcard subjects.
-- Follow a run started elsewhere with `puda run watch --id <run_id> --timeout <seconds>`, always with `--timeout`, and read its last line (`"type": "exit"`): exit 0 means the run completed; `reason: timeout` means it may still be going.
+- Follow a run started elsewhere with `puda run watch --id <run_id> --timeout <seconds>`: it prints the machines' current state, then the run's live commands, responses and events. Always pass `--timeout` and read its last line (`"type": "exit"`): exit 0 means the run completed; `reason: timeout` means it may still be going.
 
 ## Emergency stop
 

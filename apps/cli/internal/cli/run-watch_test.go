@@ -23,6 +23,7 @@ func TestRunWatchExitCodes(t *testing.T) {
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEnded, Status: "aborted", End: &pudanats.RunEnd{}}, 1, "run.end aborted", "run r1 aborted"},
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchTimeout}, 1, "timeout", "timed out after 0s before run r1 ended"},
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEndedWithoutEnd}, 1, "run ended without run.end", "run ended without run.end"},
+		{pudanats.RunWatchResult{Reason: pudanats.RunWatchNotRunning}, 1, "not running", "no machine is in run"},
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchInterrupted}, 1, "interrupted", "interrupted"},
 	} {
 		runWatchID, runWatchHuman = "r1", false

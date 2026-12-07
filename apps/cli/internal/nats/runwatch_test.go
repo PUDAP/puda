@@ -176,6 +176,16 @@ func TestWatchRunEndsWithoutRunEndWhenMachinesLeave(t *testing.T) {
 	records.waitFor(t, "state:m2")
 }
 
+func TestWatchRunStopsWhenNoMachineIsInTheRun(t *testing.T) {
+	nc := runEventsBroker(t, true)
+	kv := machineStateKV(t, nc)
+	putState(t, kv, "m1", "idle", nil)
+	records, done := startWatch(t, context.Background(), nc, "ended-run", 200*time.Millisecond)
+	if result := waitResult(t, done); result.Reason != RunWatchNotRunning || len(records.types()) != 0 {
+		t.Fatalf("result %+v records %v", result, records.types())
+	}
+}
+
 func TestWatchRunTimeoutAndInterrupt(t *testing.T) {
 	nc := runEventsBroker(t, true) // no MACHINE_STATE bucket: no snapshot
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
