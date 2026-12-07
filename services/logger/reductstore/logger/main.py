@@ -84,7 +84,7 @@ STREAMS = {
     STREAM_RUN_EVENTS: RUN_EVENTS_SUBJECT,
 }
 # Provisioned stream settings (spec §5, infra/nats/jetstream/streams/*.json),
-# used only to create a missing stream and to report mismatches.
+# used only to report mismatches: the logger never creates streams.
 RESPONSE_STREAM_MAX_AGE = 24 * 3600  # seconds
 ENTITY_STREAM_MAX_AGE = 30 * 24 * 3600  # seconds
 RUN_STREAM_MAX_AGE = 30 * 24 * 3600  # seconds
@@ -241,6 +241,22 @@ class InvalidMessage(ValueError):
     """A payload that does not match the protocol 1.0 shape; logged and dropped."""
 
 
+class MissingStream(RuntimeError):
+    """A required stream is absent: the logger refuses to start."""
+
+
+def missing_stream_error(stream: str) -> MissingStream:
+    return MissingStream(
+        f"Stream {stream} does not exist. The logger never creates or updates streams; "
+        "provision them with infra/nats/jetstream/setup_streams.sh (run it against this "
+        "broker, for example by restarting the NATS deployment that runs it), then "
+        "restart the logger."
+    )
+
+
+PROTOCOL_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+")
+
+
 def parse_iso_timestamp(value: Any) -> Optional[datetime]:
     """Parse an ISO-8601 timestamp, including nanosecond fractions."""
     if not isinstance(value, str) or not value:
@@ -366,6 +382,12 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
     if msg_type == "response" and not isinstance(response, dict):
         raise InvalidMessage("response envelope requires a response object")
     response = response if isinstance(response, dict) else {}
+    # Required on every command and response (§2): without a MAJOR.MINOR
+    # header.protocol_version the message is dropped. Any major is stored, so
+    # an edge's refusal of another major's command is recorded.
+    version = header.get("protocol_version")
+    if not isinstance(version, str) or not PROTOCOL_VERSION_PATTERN.fullmatch(version):
+        raise InvalidMessage("header.protocol_version must be MAJOR.MINOR")
 
     timestamp = parse_iso_timestamp(header.get("timestamp")) or datetime.now(
         timezone.utc
@@ -376,7 +398,7 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
         "cmd_name": command.get("name"),
         "msg_type": msg_type,
         "status": response.get("status") if msg_type == "response" else "sent",
-        "protocol_version": header.get("protocol_version"),
+        "protocol_version": version,
         "username": header.get("username"),
         "run_id": header.get("run_id"),
         # Optional client-set UUID echoed by the edge (§8.1, §8.4, E-11): joins a
@@ -653,18 +675,15 @@ class LoggerService:
     # --- JetStream objects (§5) ----------------------------------------------
 
     async def ensure_streams(self) -> None:
-        """Check the observed streams; create only missing ones, never update."""
+        """Check the observed streams; never create, update or delete one."""
         for name, subject in STREAMS.items():
             spec = STREAM_CONFIGS[name]
             try:
                 info = await self.js.stream_info(name)
             except NotFoundError:
-                logger.warning(
-                    "Stream %s is missing; broker is unprovisioned. Creating it "
-                    "with the protocol 1.0 settings",
-                    name,
-                )
-                await self.js.add_stream(config=spec)
+                error = missing_stream_error(name)
+                logger.error("%s", error)
+                raise error from None
             else:
                 cfg = info.config
                 if cfg.retention == RetentionPolicy.WORK_QUEUE:
@@ -852,6 +871,14 @@ class LoggerService:
 
     async def _handle(self, msg: Msg, kind: str, write) -> None:
         """Open, decode and store one message; ack/nak/term JetStream deliveries."""
+        if self.config.encrypted and not is_e2e_frame(msg.data):
+            # §13.4: plaintext is rejected while keyed; it never becomes readable.
+            logger.error(
+                "Dropping plaintext %s on %s: E2EE is enabled (Edge Protocol §13.4)",
+                kind, msg.subject,
+            )
+            await self._finish(msg, "term")
+            return
         try:
             plain = await self._open(msg)
         except Exception as exc:

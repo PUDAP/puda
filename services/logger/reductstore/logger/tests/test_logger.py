@@ -288,27 +288,16 @@ async def test_matching_streams_log_no_mismatch(caplog):
     service.ensure_consumer.assert_any_await("RUN_EVENTS", "puda.run.*")
 
 
-async def test_missing_stream_created_with_spec_settings(caplog):
+async def test_missing_stream_refuses_to_start_without_creating(caplog):
     service = make_service()
     def missing(name):
         raise NotFoundError()
     service.js = js_mock(missing)
     service.ensure_consumer = AsyncMock()
-    await service.ensure_streams()
-    configs = {c.kwargs["config"].name: c.kwargs["config"] for c in service.js.add_stream.await_args_list}
-    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS", "RUN_EVENTS"}
-    for name in ("RESPONSE_QUEUE", "RESPONSE_IMMEDIATE"):
-        cfg = configs[name]
-        assert cfg.subjects == [main.STREAMS[name]]
-        assert cfg.retention == RetentionPolicy.INTEREST and cfg.storage == StorageType.FILE
-        assert cfg.max_age == 86400
-    # Same settings as infra/nats/jetstream/streams/ENTITY_EVENTS.json.
-    for name in ("ENTITY_EVENTS", "RUN_EVENTS"):
-        spec = json.loads((REPO / f"infra/nats/jetstream/streams/{name}.json").read_text())
-        cfg = configs[name].as_dict()
-        for key in ("name", "subjects", "retention", "max_age", "storage", "duplicate_window"):
-            assert cfg[key] == spec[key], (name, key)
-    assert "unprovisioned" in caplog.text
+    with pytest.raises(main.MissingStream, match="setup_streams.sh"):
+        await service.ensure_streams()
+    assert "RESPONSE_QUEUE" in caplog.text
+    service.js.add_stream.assert_not_awaited()
     service.js.update_stream.assert_not_awaited()
 
 

@@ -11,9 +11,8 @@ compatibility with 0.1.x setups (CLI 0.1.x, SDK 0.0.x).
 - Upgrade edges (SDK 0.1.0rc1) and the CLI (0.2.0-rc1) first; older envelopes
   and telemetry are now dropped as invalid.
 - The `nats-stream-init` compose service is gone. Provision streams with
-  `infra/nats/jetstream/setup_streams.sh`; the logger never updates or deletes
-  them (it only creates a missing response, `ENTITY_EVENTS` or `RUN_EVENTS` stream,
-  with a warning).
+  `infra/nats/jetstream/setup_streams.sh`; the logger never creates, updates or
+  deletes them, and refuses to start while one is missing.
 - Immediate commands are recorded from `RESPONSE_IMMEDIATE` only; the logger no
   longer subscribes to `puda.*.cmd.*`. The `version` handling is replaced by the
   `protocol_version` label.
@@ -182,7 +181,8 @@ async def main():
 ```
 
 Commands and responses must be protocol 1.0 envelopes (`header` and `command`
-objects; responses also `response`). Telemetry must use the `{timestamp, data:
+objects, and `header.protocol_version` as `MAJOR.MINOR`; responses also
+`response`). Telemetry must use the `{timestamp, data:
 {...}}` wrapper (§12). Anything else is logged and dropped (JetStream
 deliveries are terminated). The opened JSON body is stored unchanged.
 
@@ -204,11 +204,11 @@ Queued command **requests** (`puda.*.cmd.queue`) use a plain core NATS subscript
 
 The logger never subscribes to `puda.*.cmd.immediate` (§8.3: any subscriber creates interest, so the broker stops answering "no responders" for offline machines), `cmd.ping` or `update`. Immediate commands are recorded from their responses on `RESPONSE_IMMEDIATE`, which carry the full header and command.
 
-Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on the provisioned `RESPONSE_QUEUE` / `RESPONSE_IMMEDIATE` streams (interest retention, so messages are kept while the logger is down). At startup the logger checks each stream with `STREAM.INFO`: a missing stream is created with the spec settings (interest, file storage, 24 h `max_age`) and a warning; a `workqueue` stream is a startup error; any other mismatch is logged and left unchanged. The durables are created explicitly if missing and bound with `subscribe_bind`, so no stream or consumer is created implicitly.
+Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on the provisioned `RESPONSE_QUEUE` / `RESPONSE_IMMEDIATE` streams (interest retention, so messages are kept while the logger is down). At startup the logger checks each stream with `STREAM.INFO`: a missing stream stops startup with an error naming the stream and how to provision it (run `setup_streams.sh` against the broker, for example by restarting the NATS deployment that runs it); a `workqueue` stream is a startup error; any other mismatch is logged and left unchanged. The durables are created explicitly if missing and bound with `subscribe_bind`, so no stream or consumer is created implicitly.
 
-Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way; a missing one is created with the settings of `infra/nats/jetstream/streams/ENTITY_EVENTS.json` (interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and a warning. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
+Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way (`infra/nats/jetstream/streams/ENTITY_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`); a missing one stops startup. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
 
-Run events (`puda.run.start`, `puda.run.note`, `puda.run.end`) use the durable push consumer `reductstore_logger_run_events` (filter `puda.run.*`) on the provisioned `RUN_EVENTS` stream, checked and created (from `infra/nats/jetstream/streams/RUN_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and handled exactly like entity events.
+Run events (`puda.run.start`, `puda.run.note`, `puda.run.end`) use the durable push consumer `reductstore_logger_run_events` (filter `puda.run.*`) on the provisioned `RUN_EVENTS` stream, checked the same way (`infra/nats/jetstream/streams/RUN_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and handled exactly like entity events.
 
 Durable names are `reductstore_logger_resp_queue`, `reductstore_logger_resp_immediate`, `reductstore_logger_entity_events` and `reductstore_logger_run_events` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
 
@@ -231,7 +231,8 @@ If both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` are unset, the logger runs in
 plaintext and rejects sealed payloads. If both are set, it connects over TLS,
 opens every payload with `puda.e2e.Context`, follows key rotation from KV
 `E2E_KEYRING/current` (polled every 2 s, persisted to the key file) and rejects
-plaintext. Setting only one is a startup error. In compose, set them to host
+plaintext (§13.4): a plaintext payload is logged and dropped (terminated, never
+retried). Setting only one is a startup error. In compose, set them to host
 paths in `.env`; they are mounted into the container.
 
 ## Running

@@ -327,19 +327,9 @@ async def test_write_first_other_errors_propagate():
 # --- stream and consumer ------------------------------------------------------------------
 
 
-async def test_run_stream_created_when_missing_and_consumer():
+async def test_run_consumer_created_when_missing():
     service = make_service()
     service.js = MagicMock()
-    service.js.stream_info = AsyncMock(side_effect=NotFoundError())
-    service.js.add_stream = AsyncMock()
-    service.ensure_consumer = AsyncMock()
-    await service.ensure_streams()
-    configs = {c.kwargs["config"].name: c.kwargs["config"] for c in service.js.add_stream.await_args_list}
-    run = configs["RUN_EVENTS"]
-    assert run.subjects == ["puda.run.start", "puda.run.note", "puda.run.end"]
-    assert run.max_age == 30 * 24 * 3600 and run.duplicate_window == 120
-    service.ensure_consumer.assert_any_await("RUN_EVENTS", "puda.run.*")
-
     service.js.consumer_info = AsyncMock(side_effect=NotFoundError())
     service.js.add_consumer = AsyncMock(side_effect=lambda stream, config: SimpleNamespace(config=config))
     config = await main.LoggerService.ensure_consumer(service, "RUN_EVENTS", "puda.run.*")
