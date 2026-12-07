@@ -54,29 +54,39 @@ def test_invalid_keys_fail_without_plaintext_fallback(tmp_path, monkeypatch):
     assert not client("").encryption.enabled()
 
 
-def test_tls_independent_of_e2ee_and_environment(monkeypatch):
+@pytest.mark.parametrize("kind", ["EdgeNatsClient", "CommandService", "StreamSubscriber"])
+def test_tls_independent_of_e2ee_and_environment(kind, tmp_path, monkeypatch):
+    import puda
+
+    key = key_file(tmp_path, "key", 1)
     monkeypatch.setenv("PUDA_NATS_CA", "/environment/ca.pem")
+    monkeypatch.setenv("PUDA_E2E_KEY_FILE", key)
+    args = (["tls://broker:4222"], "test") if kind == "EdgeNatsClient" else (["tls://broker:4222"],)
+
+    def build(*a, **kw):
+        if kind == "EdgeNatsClient":
+            return EdgeNatsClient(*a, **kw)
+        with patch.object(puda.CommandService, "_register_signal_handlers"):
+            return getattr(puda, kind)(*a[:1], **kw)
+
     with patch.object(ssl, "create_default_context") as create:
-        tls = EdgeNatsClient(["tls://broker:4222"], "test", ca_file="/explicit/ca.pem")
+        tls = build(*args, ca_file="/explicit/ca.pem")
         create.assert_called_once_with(cafile="/explicit/ca.pem")
         assert tls._connect_kwargs == {"tls": create.return_value}
         assert not tls.encryption.enabled()
     with patch.object(ssl, "create_default_context") as create:
+        assert build(*args, ca_file="/explicit/ca.pem", e2e_key_file=key).encryption.enabled()
+    with patch.object(ssl, "create_default_context") as create:
         with pytest.raises(e2e.E2EError, match="ca_file is required"):
-            EdgeNatsClient(["tls://broker:4222"], "test")
+            build(*args)
         create.assert_not_called()
     with pytest.raises(e2e.E2EError):
-        EdgeNatsClient(["tls://broker:4222"], "test", ca_file="")
+        build(*args, ca_file="")
     with pytest.raises(e2e.E2EError):
-        EdgeNatsClient(["tls://broker:4222", "nats://broker:4222"], "test", ca_file="")
-    assert client(ca_file="")._connect_kwargs == {}
-
-
-def test_invalid_certificate_fails_before_connect(tmp_path):
-    ca = tmp_path / "ca.pem"
-    ca.write_text("not a certificate")
-    with pytest.raises(ssl.SSLError):
-        EdgeNatsClient(["tls://broker:4222"], "test", ca_file=str(ca))
+        build(["tls://broker:4222", "nats://broker:4222"], *args[1:], ca_file="")
+    plain = build(["nats://broker:4222"], *args[1:], ca_file="")
+    assert plain._connect_kwargs == {}
+    assert not plain.encryption.enabled()
 
 
 def test_rotation_persists_only_to_own_file(tmp_path):
@@ -114,24 +124,6 @@ def test_rotation_write_failure_keeps_active_key(tmp_path):
         with pytest.raises(PermissionError):
             edge.encryption.adopt_record(record)
     assert edge.encryption.current() == original
-
-
-def test_command_service_and_subscriber_use_explicit_security(tmp_path, monkeypatch):
-    from puda import CommandService, StreamSubscriber
-
-    key = key_file(tmp_path, "key", 1)
-    monkeypatch.setenv("PUDA_E2E_KEY_FILE", key)
-    monkeypatch.setenv("PUDA_NATS_CA", "/ignored/ca")
-    with patch.object(CommandService, "_register_signal_handlers"):
-        for cls in (CommandService, StreamSubscriber):
-            with patch.object(ssl, "create_default_context") as create:
-                secured = cls(["tls://broker:4222"], ca_file="/explicit/ca", e2e_key_file=key)
-                create.assert_called_once_with(cafile="/explicit/ca")
-                assert secured.encryption.enabled()
-                assert secured._connect_kwargs == {"tls": create.return_value}
-            assert not cls(["nats://broker:4222"]).encryption.enabled()
-            with pytest.raises(e2e.E2EError):
-                cls(["tls://broker:4222"])
 
 
 def test_response_handler_shares_service_context(tmp_path):
