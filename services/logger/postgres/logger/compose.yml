@@ -1,7 +1,7 @@
 services:
   postgres-logger:
     build: .
-    image: ghcr.io/pudap/postgres-logger:latest
+    image: pudap/postgres-logger:local
     container_name: postgres-logger
     restart: unless-stopped
     network_mode: host
