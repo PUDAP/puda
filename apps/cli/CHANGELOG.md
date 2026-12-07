@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.0-rc4 — 2026-12-07 (prerelease)
+
+Pairs with Python SDK 0.1.0rc5 (the `end` verb replaces `complete`; see the SDK changelog). Edges, CLIs and UIs must be upgraded together.
+
 ### Added
 
 - Run events (Edge Protocol §12.2) on the new `RUN_EVENTS` stream, sealed when E2E is on, so loggers can store runs centrally. `puda protocol run` publishes `puda.run.start` (project, protocol label and description, the commands as `commands_json` with their `sha256`, `--steps`, `username`, `user_id`) before any machine command, and `puda.run.end` (`completed`, `failed` or `aborted`, `error`, `last_step`) when it ends, including after the abort + `end` cleanup on SIGINT/SIGTERM. `run.start` is published first, before the run is recorded in the project database: if it cannot be published, no run row is written, no machine command is sent and the command fails naming `RUN_EVENTS`; provision the stream before upgrading. `puda machine start` publishes `run.start` without a protocol on every start, also of a reused run ID such as `manual` (the broker drops repeats within its 2-minute duplicate window and loggers keep the first start per `run_id`), then records the run and sends start; a failed `run.start` fails the command the same way. `puda machine end` publishes `run.end` after an edge confirms the end (`aborted` with `--abort`), not for `data.already_ended`. Their JSON reports `published` and `publish_error`; a failed `run.end` is not fatal.
