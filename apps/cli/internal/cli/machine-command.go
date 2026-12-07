@@ -20,8 +20,8 @@ const immediateCommandTimeoutSeconds = 5
 var errMachineOffline = errors.New("offline or does not exist")
 
 var machineStartRunID string
-var machineCompleteRunID string
-var machineCompleteAbort bool
+var machineEndRunID string
+var machineEndAbort bool
 var machineRunID string
 var machineRunParams string
 var machineRunKwargs string
@@ -55,24 +55,30 @@ var machineStartCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	runIDFlag: &machineStartRunID,
 })
 
-var machineCompleteCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
-	name:  "complete",
-	short: "Complete a run on machine(s)",
-	long: `complete is refused with EXECUTION_LOCKED while a queued command of the run
+var machineEndCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
+	name:  "end",
+	short: "End a run on machine(s)",
+	long: `end is refused with EXECUTION_LOCKED while a queued command of the run
 is running; data.running names it and data.queued counts the commands behind
-it. --abort ends the run at once instead: the edge starts the driver abort
-(data.driver_abort) and answers the running command COMMAND_CANCELLED when its
-driver call returns; until then the machine stays busy and runs nothing else.
-Completing a run that already ended succeeds with data.already_completed.`,
-	label:     "Complete",
-	sender:    sendCompleteCommand,
-	runIDFlag: &machineCompleteRunID,
+it. Wait and end again, or use --abort to end the run at once: the edge starts
+the driver abort (data.driver_abort) and answers the running command
+COMMAND_CANCELLED when its driver call returns; until then the machine stays
+busy and runs nothing else. --abort is a soft stop; use estop for hazards.
+Ending a run that already ended succeeds with data.already_ended, so repeating
+end is safe. RUN_ID_MISMATCH means the run is not active on that machine and
+it has no record of it ending (never started there, or the edge restarted).`,
+	example: `  puda machine end first --run-id <run_id>
+  puda machine end biologic,first --run-id manual
+  puda machine end first --run-id <run_id> --abort`,
+	label:     "End",
+	sender:    sendEndCommand,
+	runIDFlag: &machineEndRunID,
 })
 
 var machineRunCmd = &cobra.Command{
 	Use:   "run <machine_id> <command_name> [params_json]",
 	Short: "Run a single machine command",
-	Long: `Run one command through the machine queue without sending START or COMPLETE.
+	Long: `Run one command through the machine queue without sending START or END.
 Use --run-id to associate the command with an existing run; if it is omitted, a
 new UUIDv4 run ID is generated.
 
@@ -120,8 +126,8 @@ Examples:
 
 func init() {
 	machineStartCmd.Flags().StringVar(&machineStartRunID, "run-id", "", "Run ID (default: random UUIDv4)")
-	machineCompleteCmd.Flags().StringVar(&machineCompleteRunID, "run-id", "", "Run ID (default: random UUIDv4)")
-	machineCompleteCmd.Flags().BoolVar(&machineCompleteAbort, "abort", false, "Stop the running command instead of refusing")
+	machineEndCmd.Flags().StringVar(&machineEndRunID, "run-id", "", "Run ID (default: random UUIDv4)")
+	machineEndCmd.Flags().BoolVar(&machineEndAbort, "abort", false, "Stop the running command instead of refusing")
 	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Optional run ID (default: random UUIDv4)")
 	machineRunCmd.Flags().StringVar(&machineRunParams, "params", "", "Command parameters as a JSON object")
 	machineRunCmd.Flags().StringVar(&machineRunKwargs, "kwargs", "", "Command keyword arguments as a JSON object")
@@ -129,7 +135,7 @@ func init() {
 	machineCmd.AddCommand(machineResumeCmd)
 	machineCmd.AddCommand(machineResetCmd)
 	machineCmd.AddCommand(machineStartCmd)
-	machineCmd.AddCommand(machineCompleteCmd)
+	machineCmd.AddCommand(machineEndCmd)
 	machineCmd.AddCommand(machineRunCmd)
 }
 
@@ -164,13 +170,13 @@ func confirmMachineCommand(cmd *cobra.Command, request puda.CommandRequest) erro
 	return confirmation(cmd.Context(), request.StepNumber, []puda.CommandRequest{request})
 }
 
-func sendCompleteCommand(
+func sendEndCommand(
 	nc *nats.Conn,
 	machineID, runID, userID, username string,
 	timeoutSeconds int,
 	store *db.Store,
 ) (*puda.NATSMessage, error) {
-	return pudanats.SendCompleteCommand(nc, machineID, runID, userID, username, timeoutSeconds, 0, machineCompleteAbort, store)
+	return pudanats.SendEndCommand(nc, machineID, runID, userID, username, timeoutSeconds, 0, machineEndAbort, store)
 }
 
 func parseMachineIDs(args []string) []string {
@@ -293,10 +299,11 @@ Use --human for a text summary.`, commandName, config.name)
 	}
 
 	return &cobra.Command{
-		Use:   config.name + " <machine_ids>",
-		Short: config.short,
-		Long:  long,
-		Args:  cobra.MinimumNArgs(1),
+		Use:     config.name + " <machine_ids>",
+		Short:   config.short,
+		Long:    long,
+		Example: config.example,
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			runID := ""
 			if config.runIDFlag != nil {

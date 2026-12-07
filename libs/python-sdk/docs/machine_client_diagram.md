@@ -90,19 +90,19 @@ flowchart TD
     StartSuccess -->|Yes| PublishStartState[Publish State:<br/>'active', run_id]
     PublishStartState --> ResponseStartSuccess[Response: SUCCESS]
     
-    CheckCommand -->|COMPLETE| CompleteLogic{run_id<br/>provided?}
-    CompleteLogic -->|No| ResponseCompleteError[Response:<br/>MISSING_RUN_ID]
-    CompleteLogic -->|Yes| CompleteRun[run_manager.complete_run<br/>run_id]
-    CompleteRun --> CompleteSuccess{Success?}
-    CompleteSuccess -->|No| ResponseCompleteMismatch[Response:<br/>RUN_ID_MISMATCH<br/>'run not active']
-    CompleteSuccess -->|Yes| PublishCompleteState[Publish State:<br/>'idle', run_id: None]
-    PublishCompleteState --> ResponseCompleteSuccess[Response: SUCCESS]
+    CheckCommand -->|END| EndLogic{run_id<br/>provided?}
+    EndLogic -->|No| ResponseEndError[Response:<br/>MISSING_RUN_ID]
+    EndLogic -->|Yes| EndRun[run_manager.end_run<br/>run_id]
+    EndRun --> EndSuccess{Success?}
+    EndSuccess -->|No| ResponseEndMismatch[Response:<br/>RUN_ID_MISMATCH<br/>'run not active']
+    EndSuccess -->|Yes| PublishEndState[Publish State:<br/>'idle', run_id: None]
+    PublishEndState --> ResponseEndSuccess[Response: SUCCESS]
     
     CheckCommand -->|PAUSE| PauseLogic[Set _is_paused = True<br/>with _pause_lock<br/>Publish State: 'paused']
     CheckCommand -->|RESUME| ResumeLogic[Set _is_paused = False<br/>with _pause_lock<br/>Publish State: 'idle']
     CheckCommand -->|CANCEL| CancelLogic{run_id<br/>provided?}
     CancelLogic -->|No| ResponseCancelError[Response:<br/>MISSING_RUN_ID]
-    CancelLogic -->|Yes| CancelRun[run_manager.complete_run<br/>run_id<br/>Publish State: 'idle']
+    CancelLogic -->|Yes| CancelRun[run_manager.end_run<br/>run_id<br/>Publish State: 'idle']
     CancelRun --> ExecuteHandler[Execute Handler]
     
     PauseLogic --> ExecuteHandler
@@ -111,9 +111,9 @@ flowchart TD
     ResponseStartSuccess --> PublishResponse[Publish Response<br/>to RESPONSE_IMMEDIATE stream]
     ResponseStartError --> PublishResponse
     ResponseStartMismatch --> PublishResponse
-    ResponseCompleteSuccess --> PublishResponse
-    ResponseCompleteError --> PublishResponse
-    ResponseCompleteMismatch --> PublishResponse
+    ResponseEndSuccess --> PublishResponse
+    ResponseEndError --> PublishResponse
+    ResponseEndMismatch --> PublishResponse
     ResponseCancelError --> PublishResponse
     ExecuteHandler --> HandlerResult{Handler<br/>Result?}
     
@@ -133,7 +133,7 @@ flowchart TD
     style AckImmediate fill:#fff3cd,color:#000000
     style ExecuteHandler fill:#d1ecf1,color:#000000
     style StartRun fill:#d1ecf1,color:#000000
-    style CompleteRun fill:#d1ecf1,color:#000000
+    style EndRun fill:#d1ecf1,color:#000000
     style CancelRun fill:#d1ecf1,color:#000000
 ```
 
@@ -221,10 +221,10 @@ flowchart TB
 - **Immediate Ack**: Acknowledges message immediately after parsing
 - **Built-in Commands**: 
   - **START**: Uses `run_manager.start_run()` to set active run_id, publishes state 'active'
-  - **COMPLETE**: Uses `run_manager.complete_run()` to clear active run_id, publishes state 'idle'
+  - **END**: Uses `run_manager.end_run()` to clear active run_id, publishes state 'idle'
   - **PAUSE**: Sets `_is_paused = True` (with lock), publishes state 'paused', calls handler
   - **RESUME**: Sets `_is_paused = False` (with lock), publishes state 'idle', calls handler
-  - **CANCEL**: Uses `run_manager.complete_run()` to clear active run_id, publishes state 'idle', calls handler
+  - **CANCEL**: Uses `run_manager.end_run()` to clear active run_id, publishes state 'idle', calls handler
 - **State Updates**: Publishes machine state to KV store for all built-in commands
 - **Error Handling**: Publishes error responses even after ack (since ack already sent)
 
@@ -244,11 +244,11 @@ flowchart TB
 - **RunManager**: Thread-safe run state management
   - Tracks `active_run_id` for the machine
   - `start_run(run_id)`: Sets active run_id (fails if another run is active)
-  - `complete_run(run_id)`: Clears active run_id (fails if run_id doesn't match)
+  - `end_run(run_id)`: Clears active run_id (fails if run_id doesn't match)
   - `validate_run_id(run_id)`: Checks if run_id matches active run_id
   - `get_active_run_id()`: Returns current active run_id
 - **Run Lifecycle**: 
   - START command sets active run_id
   - Queue commands must match active run_id
-  - COMPLETE or CANCEL command clears active run_id
+  - END or CANCEL command clears active run_id
 

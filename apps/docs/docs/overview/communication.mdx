@@ -47,7 +47,7 @@ Telemetry uses core NATS without JetStream persistence.
 
 Commands use JetStream and include a `run_id` for exactly-once command handling. The `run_id` also acts as a machine lock so only one workflow can operate a machine at a time, preventing workflows from clashing.
 
-The `start` immediate command sets the active `run_id`. The `complete` immediate command clears the active `run_id`.
+The `start` immediate command sets the active `run_id`. The `end` immediate command clears the active `run_id`.
 
 | Subject | Stream semantics |
 | --- | --- |

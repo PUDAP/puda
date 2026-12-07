@@ -24,12 +24,12 @@ type CommandSafety struct {
 
 // ImmediateCommand is the command name for immediate commands (matches puda.models.ImmediateCommand).
 const (
-	ImmediateCommandStart    = "start"
-	ImmediateCommandComplete = "complete"
-	ImmediateCommandPause    = "pause"
-	ImmediateCommandResume   = "resume"
-	ImmediateCommandReset    = "reset"
-	ImmediateCommandEstop    = "estop"
+	ImmediateCommandStart  = "start"
+	ImmediateCommandEnd    = "end"
+	ImmediateCommandPause  = "pause"
+	ImmediateCommandResume = "resume"
+	ImmediateCommandReset  = "reset"
+	ImmediateCommandEstop  = "estop"
 )
 
 // WaitCommandName is a protocol command handled by the CLI. It is not sent to a machine.

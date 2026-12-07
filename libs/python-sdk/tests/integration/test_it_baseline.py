@@ -14,7 +14,7 @@ class BaselineTests(EdgeTestCase):
         self.assertEqual(response["status"], "success")
         self.assertEqual(response["data"], {"message": "hi"})
 
-        self.assertEqual((await self.wire.call("complete", run))["status"], "success")
+        self.assertEqual((await self.wire.call("end", run))["status"], "success")
         state = await self.wire.state()
         self.assertEqual((state["state"], state["run_id"]), ("idle", None))
 

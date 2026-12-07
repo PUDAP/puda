@@ -94,7 +94,7 @@ NATS_URL=tls://127.0.0.1:4222 NATS_CA=/path/to/ca.pem REPLICAS=1 ./setup_streams
 | `RESPONSE_QUEUE` | `puda.*.cmd.response.queue` | interest (24h max-age) |
 | `RESPONSE_IMMEDIATE` | `puda.*.cmd.response.immediate` | interest (24h max-age) |
 
-Immediate commands (`start`, `complete`, `pause`, `resume`, `reset`, `estop`)
+Immediate commands (`start`, `end`, `pause`, `resume`, `reset`, `estop`)
 use Core NATS request/reply on `puda.*.cmd.immediate`: the edge answers on the
 request's inbox and keeps a copy on `RESPONSE_IMMEDIATE`. No stream may capture
 `puda.*.cmd.immediate`, and only the edge subscribes to it: any other

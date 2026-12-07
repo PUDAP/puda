@@ -109,7 +109,7 @@ class RunEndedMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("reset", response["message"])
 
     async def test_unknown_run_says_it_was_never_started_here(self) -> None:
-        await self.processor._immediate_complete("run-1", _message("complete"), success)
+        await self.processor._immediate_end("run-1", _message("end"), success)
         await self.processor.process_queue(FakeMsg(_message("move", run_id="run-x"), seq=22), success)
         response = self.client.js.responses()[-1]
         self.assertEqual(response["code"], "RUN_ID_MISMATCH")

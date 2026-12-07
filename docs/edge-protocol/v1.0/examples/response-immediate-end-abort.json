@@ -9,7 +9,7 @@
     "timestamp": "2026-11-25T04:22:01Z"
   },
   "command": {
-    "name": "complete",
+    "name": "end",
     "params": {
       "abort": true
     },

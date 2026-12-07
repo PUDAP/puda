@@ -28,7 +28,7 @@ class RunManager:
         self.machine_id = machine_id
         self._active_run_id: Optional[str] = None
         self._lock = asyncio.Lock()
-        # Recently ended runs and why they ended, so a repeated COMPLETE is
+        # Recently ended runs and why they ended, so a repeated END is
         # idempotent and a late queued command is told why its run is gone.
         self._ended: OrderedDict[str, str] = OrderedDict()
     
@@ -60,28 +60,28 @@ class RunManager:
         while len(self._ended) > 64:
             self._ended.popitem(last=False)
 
-    async def complete_run(self, run_id: str, reason: str = "completed") -> bool:
+    async def end_run(self, run_id: str, reason: str = "completed") -> bool:
         """
         Clear run_id if it matches. Returns True if successful.
         
         Args:
-            run_id: Run ID to complete
+            run_id: Run ID to end
             reason: Why the run ended, quoted to later commands of the run
             
         Returns:
-            True if run was completed successfully, False if run_id doesn't match active run
+            True if the run was ended, False if run_id doesn't match active run
         """
         async with self._lock:
             if self._active_run_id != run_id:
                 logger.warning(
-                    "Cannot complete run %s: active run is %s on machine %s",
+                    "Cannot end run %s: active run is %s on machine %s",
                     run_id, self._active_run_id, self.machine_id
                 )
                 return False
             
             self._active_run_id = None
             self._remember_ended(run_id, reason)
-            logger.info("Completed run %s on machine %s (%s)", run_id, self.machine_id, reason)
+            logger.info("Ended run %s on machine %s (%s)", run_id, self.machine_id, reason)
             return True
     
     async def clear_run(self, reason: str = "cleared by reset") -> Optional[str]:

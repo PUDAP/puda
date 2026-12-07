@@ -1,7 +1,7 @@
 """
 Execution State Management
 Tracks the queued command that is executing. Running commands are never
-cancelled: estop and complete --abort stop them through the driver, and the
+cancelled: estop and end --abort stop them through the driver, and the
 next command waits until the driver call returns.
 """
 import asyncio

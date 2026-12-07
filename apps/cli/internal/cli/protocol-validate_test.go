@@ -420,10 +420,10 @@ func TestValidateAndEnrichProtocolAllowsWaitOnlyProtocol(t *testing.T) {
 
 func TestValidateAndEnrichProtocolRejectsLifecycleSteps(t *testing.T) {
 	for name, want := range map[string]string{
-		"complete": "puda protocol run starts and completes every machine itself",
-		"Start":    "puda protocol run starts and completes every machine itself",
-		"pause":    "is a lifecycle hook, not a protocol step",
-		"abort":    "is a lifecycle hook, not a protocol step",
+		"end":   "puda protocol run starts and ends every machine itself",
+		"Start": "puda protocol run starts and ends every machine itself",
+		"pause": "is a lifecycle hook, not a protocol step",
+		"abort": "is a lifecycle hook, not a protocol step",
 	} {
 		protocol := validProtocol(puda.CommandRequest{StepNumber: 1, MachineID: "machine-001", Name: name})
 		got, validationErrors := validateAndEnrichProtocol(protocol, func(string) (pudanats.MachineCommands, error) {

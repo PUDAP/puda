@@ -1,4 +1,4 @@
-"""COMPLETE: refused while a command runs, --abort stops it, repeats succeed."""
+"""END: refused while a command runs, --abort stops it, repeats succeed."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +16,7 @@ from puda.models import (
 )
 
 
-class CompleteTests(unittest.IsolatedAsyncioTestCase):
+class EndTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.processor = CommandProcessor(FakeClient(queued=3))
         await self.processor.run_manager.start_run("run-1")
@@ -33,8 +33,8 @@ class CompleteTests(unittest.IsolatedAsyncioTestCase):
         self.release.set()
         await asyncio.wait_for(self.queued, 1)
 
-    async def test_plain_complete_is_refused_with_running_details(self) -> None:
-        response = await self.processor._immediate_complete("run-1", _message("complete"), None)
+    async def test_plain_end_is_refused_with_running_details(self) -> None:
+        response = await self.processor._immediate_end("run-1", _message("end"), None)
         self.assertEqual(response.code, CommandResponseCode.EXECUTION_LOCKED)
         self.assertEqual(response.data["running"]["name"], "move")
         self.assertEqual(response.data["running"]["step_number"], 1)
@@ -46,8 +46,8 @@ class CompleteTests(unittest.IsolatedAsyncioTestCase):
             # The driver abort is only started; the command keeps running.
             return CommandResponse(status=CommandResponseStatus.SUCCESS, data={"driver_abort": True})
 
-        response = await self.processor._immediate_complete(
-            "run-1", _message("complete", params={"abort": True}), stop)
+        response = await self.processor._immediate_end(
+            "run-1", _message("end", params={"abort": True}), stop)
         self.assertEqual(response.status, CommandResponseStatus.SUCCESS)
         self.assertEqual(response.data["aborted"]["name"], "move")
         self.assertTrue(response.data["driver_abort"])
@@ -59,16 +59,16 @@ class CompleteTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.queued, 1)
         answered = self.processor._client.js.responses()[-1]
         self.assertEqual(answered["code"], CommandResponseCode.COMMAND_CANCELLED)
-        self.assertEqual(answered["message"], "Stopped by complete --abort")
+        self.assertEqual(answered["message"], "Stopped by end --abort")
 
-    async def test_repeat_complete_reports_already_completed(self) -> None:
+    async def test_repeat_end_reports_already_ended(self) -> None:
         self.release.set()
         await asyncio.wait_for(self.queued, 1)
-        first = await self.processor._immediate_complete("run-1", _message("complete"), None)
-        again = await self.processor._immediate_complete("run-1", _message("complete"), None)
+        first = await self.processor._immediate_end("run-1", _message("end"), None)
+        again = await self.processor._immediate_end("run-1", _message("end"), None)
         self.assertEqual(first.status, CommandResponseStatus.SUCCESS)
-        self.assertEqual(again.data, {"already_completed": True})
-        other = await self.processor._immediate_complete("run-x", _message("complete", "run-x"), None)
+        self.assertEqual(again.data, {"already_ended": True})
+        other = await self.processor._immediate_end("run-x", _message("end", "run-x"), None)
         self.assertEqual(other.code, CommandResponseCode.RUN_ID_MISMATCH)
 
     async def test_cancel_is_unknown(self) -> None:

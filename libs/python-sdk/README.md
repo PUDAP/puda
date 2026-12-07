@@ -413,7 +413,7 @@ runner = EdgeRunner(nats_client=nats_client, machine_driver=driver)
 Thread-safe state management for command execution. Provides:
 - Execution lock to prevent concurrent commands
 - Current task tracking for cancellation
-- Running-command tracking for `complete` refusals and `complete --abort`
+- Running-command tracking for `end` refusals and `end --abort`
 - Thread-safe access to execution state
 
 ## Sending Commands
@@ -464,7 +464,7 @@ See [`tests/commands.py`](tests/commands.py) for complete examples.
 Immediate commands are control commands that interrupt or modify execution. They are core NATS request/reply on `puda.<id>.cmd.immediate`: an offline machine fails at once (no responders) and nothing is stored for later, so `None` after a timeout means the outcome is unknown and the command can be retried. Use `send_immediate_command()` for:
 - `pause`: Hold the queue; the running command finishes, later queued commands wait in the stream
 - `resume`: Run the held commands in order
-- `complete`: End the run; refused with `EXECUTION_LOCKED` while a command runs unless `params: {"abort": true}`, which calls the driver `abort` and answers the running command `COMMAND_CANCELLED`
+- `end`: End the run; refused with `EXECUTION_LOCKED` while a command runs unless `params: {"abort": true}`, which calls the driver `abort` and answers the running command `COMMAND_CANCELLED`
 
 **Examples:**
 

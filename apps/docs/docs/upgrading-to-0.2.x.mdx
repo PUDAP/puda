@@ -10,8 +10,8 @@ These steps take a **0.1.x** setup (CLI **v0.1.x**, Python SDK **0.0.x**) to **0
 
 Here's what's updated in 0.2.x:
 
-- Immediate commands (`start`, `complete`, `pause`, `resume`, `reset`, `estop`) are core NATS request/reply. An offline machine fails at once with `no responders`, and a stale command can no longer replay when an edge comes back.
-- `puda machine complete --abort` stops the running command and ends the run. `cancel` is removed.
+- Immediate commands (`start`, `end`, `pause`, `resume`, `reset`, `estop`) are core NATS request/reply. An offline machine fails at once with `no responders`, and a stale command can no longer replay when an edge comes back.
+- `puda machine complete` is renamed `puda machine end`, with no alias. `puda machine end --abort` stops the running command and ends the run. `cancel` is removed.
 - Pause holds the queue instead of rejecting commands; `resume` runs them in order.
 - Lifecycle hooks (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) are plain driver methods, reported by `puda machine commands`.
 - A queued command's result is stored before the command is acknowledged, so a result is never lost while the broker is unreachable.
@@ -98,14 +98,14 @@ Hooks are listed under `hooks` in `puda machine commands`, not as commands. Queu
 
 ### Replace `cancel` with `abort`
 
-The `cancel` immediate command is removed; edges answer it with `UNKNOWN_COMMAND`. Delete any `cancel` method. To stop a running command, add an optional `abort` hook that makes in-flight hardware calls return. `puda machine complete --abort` calls it on its own thread:
+The `cancel` immediate command is removed; edges answer it with `UNKNOWN_COMMAND`. Delete any `cancel` method. To stop a running command, add an optional `abort` hook that makes in-flight hardware calls return. `puda machine end --abort` calls it on its own thread:
 
 ```python title="driver.py"
 def abort(self):
     self.gantry.halt()
 ```
 
-Without `abort`, `complete --abort` still ends the run, but the running command continues until its driver call returns.
+Without `abort`, `end --abort` still ends the run, but the running command continues until its driver call returns.
 
 ### Redeploy
 
@@ -119,7 +119,7 @@ On the agent host:
 puda skills update
 ```
 
-The updated **puda** skill covers `complete --abort`: when `complete` is refused with `EXECUTION_LOCKED`, and when an operator wants the running command stopped.
+The updated **puda** skill covers `end --abort`: when `end` is refused with `EXECUTION_LOCKED`, and when an operator wants the running command stopped.
 
 ## 5. Re-validate protocols
 
@@ -127,7 +127,7 @@ The updated **puda** skill covers `complete --abort`: when `complete` is refused
 puda protocol validate <protocol.json>
 ```
 
-`start`, `complete` and lifecycle hook names are rejected as protocol steps; the runner sends `start` and `complete` itself, and pause, resume, reset and estop are CLI commands. Interrupting `puda protocol run` (Ctrl+C) now sends `complete --abort` to every started machine.
+`start`, `end` and lifecycle hook names are rejected as protocol steps; the runner sends `start` and `end` itself, and pause, resume, reset and estop are CLI commands. Interrupting `puda protocol run` (Ctrl+C) now sends `end --abort` to every started machine.
 
 ## 6. PUDA Logger
 

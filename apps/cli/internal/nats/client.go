@@ -246,16 +246,16 @@ func SendStartCommandWithContext(ctx context.Context, interlock *sync.Mutex, nc 
 	return sendImmediateCommandWithContext(ctx, interlock, nc, request, runID, userID, username, timeoutSeconds, store, onPublishAttempt)
 }
 
-// SendCompleteCommand sends a COMPLETE command to a machine. With abort the
+// SendEndCommand sends a END command to a machine. With abort the
 // edge stops the running queued command instead of refusing with
 // EXECUTION_LOCKED.
-func SendCompleteCommand(nc *nats.Conn, machineID, runID, userID, username string, timeoutSeconds int, stepNumber int, abort bool, store *db.Store) (*puda.NATSMessage, error) {
+func SendEndCommand(nc *nats.Conn, machineID, runID, userID, username string, timeoutSeconds int, stepNumber int, abort bool, store *db.Store) (*puda.NATSMessage, error) {
 	params := make(map[string]interface{})
 	if abort {
 		params["abort"] = true
 	}
 	request := puda.CommandRequest{
-		Name:       puda.ImmediateCommandComplete,
+		Name:       puda.ImmediateCommandEnd,
 		MachineID:  machineID,
 		Params:     params,
 		StepNumber: stepNumber,

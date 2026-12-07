@@ -21,7 +21,7 @@
     "status": "error",
     "completed_at": "2026-11-25T04:22:01Z",
     "code": "COMMAND_CANCELLED",
-    "message": "Stopped by complete --abort",
+    "message": "Stopped by end --abort",
     "data": {
       "waited": 30,
       "stopped": true

@@ -2,7 +2,7 @@
 
 ## Layout
 
-Prefer a **single-screen layout**: livestream and all controls visible together. Put **Start** / **Complete** at the top and keep machine controls beside the camera when screen width allows. Do not hide core controls in tabs unless explicitly requested.
+Prefer a **single-screen layout**: livestream and all controls visible together. Put **Start** / **End** at the top and keep machine controls beside the camera when screen width allows. Do not hide core controls in tabs unless explicitly requested.
 
 ## Livestream URLs
 

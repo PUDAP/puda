@@ -9,6 +9,7 @@
 
 ### Changed
 
+- **Breaking:** `puda machine complete` is now `puda machine end` (`puda machine end <machine_ids> --run-id <run_id> [--abort]`), sending the Edge Protocol 1.0 verb `end` instead of `complete`, with no alias. Repeating it for a run that already ended reports `data.already_ended` instead of `data.already_completed`. `puda protocol run` sends `end` (with `abort` when interrupted) to every started machine, and `protocol validate`/`run` reject `end` instead of `complete` as a step. Edges need the matching Python SDK: an older edge answers `end` with `UNKNOWN_COMMAND`, and a new edge answers `complete` the same way.
 - `puda project hash` help describes what it hashes: the whole project database file, now including entities and links. It no longer mentions the removed sample and measurement data.
 
 ### Removed
