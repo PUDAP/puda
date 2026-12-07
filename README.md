@@ -146,7 +146,8 @@ puda/
 │   └── chrony/         # Site NTP server; edge hosts sync to it
 ├── skills/             # Release-aligned agent skills
 ├── tests/
-│   └── edge/           # Software-only edge (test-edge) for local testing
+│   ├── edge/           # Software-only edge (test-edge) for local testing
+│   └── e2e/            # End-to-end suite: nats-server + SDK edges + built CLI
 ├── pyproject.toml      # uv workspace (Python)
 └── package.json        # Nx workspace, installed with pnpm
 ```
@@ -175,6 +176,9 @@ cd apps/docs && pnpm install && pnpm start   # docs site at localhost:3000 (Node
 - CLI commands and contracts: [`apps/cli/README.md`](apps/cli/README.md) · contributing: [`apps/cli/CONTRIBUTING.md`](apps/cli/CONTRIBUTING.md)
 - Docs site: [`apps/docs/README.md`](apps/docs/README.md) — edit pages under `apps/docs/docs/`
 - Test without hardware: [`tests/edge/README.md`](tests/edge/README.md)
+- End-to-end tests: `just e2e` (from the root) builds the CLI and runs [`tests/e2e`](tests/e2e) against a
+  private nats-server (plaintext and `tls://` + payload encryption) and test-edge SDK edges. It needs
+  `nats-server` (`PUDA_NATS_SERVER` or `PATH`), Go and `openssl`; a missing one fails the run.
 - NATS layouts: [`infra/nats/README.md`](infra/nats/README.md)
 - Security reports: [`SECURITY.md`](SECURITY.md)
 

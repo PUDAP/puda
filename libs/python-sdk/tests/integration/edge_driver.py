@@ -37,13 +37,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("kind", nargs="?", choices=("full", "minimal"), default="full")
     parser.add_argument("--key-file", default=None, help="lab key file (payload encryption)")
     parser.add_argument("--ca", default=None, help="CA file for tls:// URLs")
+    parser.add_argument("--protocol-version", default=None,
+                        help="advertise this protocol_version in pongs ('none' omits it), to test CLI warnings")
     return parser.parse_args(argv)
+
+
+def _advertise_protocol_version(client: EdgeNatsClient, value: str) -> None:
+    original = client._pong_payload
+
+    async def pong() -> dict:
+        payload = await original()
+        payload.pop("protocol_version", None)
+        if value != "none":
+            payload["protocol_version"] = value
+        return payload
+
+    client._pong_payload = pong
 
 
 async def main(args: argparse.Namespace) -> None:
     driver = Driver() if args.kind == "full" else MinimalDriver()
     client = EdgeNatsClient(servers=[args.url], machine_id=args.machine_id,
                             ca_file=args.ca, e2e_key_file=args.key_file)
+    if args.protocol_version is not None:
+        _advertise_protocol_version(client, args.protocol_version)
     runner = EdgeRunner(nats_client=client, machine_driver=driver, host_health=False)
     await runner.connect()
     await runner.run()

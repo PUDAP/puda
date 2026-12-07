@@ -168,8 +168,10 @@ class Edge:
     """``edge_driver.py`` running as a subprocess against the broker."""
 
     def __init__(self, broker: Broker, machine_id: str, driver: str = "full",
-                 env: dict[str, str] | None = None, key_file: Path | str | None = None) -> None:
+                 env: dict[str, str] | None = None, key_file: Path | str | None = None,
+                 extra_args: tuple[str, ...] = ()) -> None:
         self.broker = broker
+        self.extra_args = tuple(extra_args)
         self.env = env or {}
         self.machine_id = machine_id
         self.driver = driver
@@ -183,6 +185,7 @@ class Edge:
             args += ["--key-file", str(self.key_file)]
         if self.broker.ca:
             args += ["--ca", str(self.broker.ca)]
+        args += self.extra_args
         self.proc = subprocess.Popen(
             args,
             stdout=open(self.log, "ab"),
