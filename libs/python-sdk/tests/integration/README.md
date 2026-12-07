@@ -28,6 +28,15 @@ touched, and no CLI profile or key is read.
 - `nats_harness.py`: `Broker`, `Edge`, `Wire` (raw client that records every
   response) and `EdgeTestCase` (one broker per class, a fresh machine and edge
   per test).
-- `edge_driver.py`: the edge process. `full` implements every lifecycle hook
-  (`pause`, `resume`, `reset`, `estop`, `abort`); `minimal` has none. Its slow
-  command is `hold`, because `wait` is a CLI built-in in protocols.
+- `edge_driver.py`: the edge process, a thin launcher for the drivers in
+  [`tests/edge/driver.py`](../../../../tests/edge/driver.py) (the test-edge
+  simulator). `full` runs `Driver`, which implements every lifecycle hook
+  (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) and the
+  controllable `hold` (stopped by estop/abort), `stuck` (ignores them) and
+  `fail` commands; `minimal` runs `MinimalDriver`, which has no hooks. Its slow
+  command is `hold`, because `wait` is a CLI built-in in protocols. Driver
+  calls are logged as `EXEC <command>`. `--key-file` and `--ca` run it against
+  an encrypted `tls://` broker (`Broker(tls=True)`, `Edge`/`Wire(key_file=...)`).
+
+The repository e2e suite ([`tests/e2e`](../../../../tests/e2e)) reuses this
+harness with the built CLI.

@@ -1,8 +1,8 @@
 services:
   edge:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: tests/edge/Dockerfile
     image: test-edge:local
     restart: unless-stopped
     extra_hosts:
@@ -13,7 +13,7 @@ services:
       MACHINE_ID: ${MACHINE_ID:-test-1}
       NATS_SERVERS: ${NATS_SERVERS:-nats://host.docker.internal:4222}
     volumes:
-      - ./.env:/app/.env:ro
+      - ./.env:/app/tests/edge/.env:ro
     healthcheck:
       test: ["CMD", "uv", "run", "python", "-c", "import sys; sys.exit(0)"]
       interval: 30s

@@ -44,17 +44,10 @@ applies to any future SDK, such as a C SDK for ESP32 edges.
 
 Only edges that answer the fresh ping are checked; offline or late edges are not.
 
-## Contract smoke test
+## End-to-end tests
 
-`apps/cli/tests/test_python_sdk_contract.py` runs the real compiled CLI against
-the installed Python SDK on a private loopback JetStream broker with a software
-driver. It never uses an installed PUDA profile or hardware.
-
-```sh
-export TMPDIR=/path/to/scratch
-uv venv "$TMPDIR/puda-sdk"
-uv pip install --python "$TMPDIR/puda-sdk/bin/python" ./libs/python-sdk
-(cd apps/cli && go build -o "$TMPDIR/puda-contract-cli" ./cmd/puda)
-PUDA_TEST_CLI="$TMPDIR/puda-contract-cli" PUDA_TEST_NATS_SERVER=/absolute/path/to/nats-server \
-  "$TMPDIR/puda-sdk/bin/python" -m unittest discover -s apps/cli/tests -p test_python_sdk_contract.py -v
-```
+The repository e2e suite ([`tests/e2e`](../../../tests/e2e)) runs the CLI built
+from this module against real Python SDK edges on a private loopback broker,
+plaintext and encrypted. It covers the protocol-version advisory above (edges
+advertising no, `2.0`, garbage and `1.7` versions) and never uses an installed
+PUDA profile or hardware. Run it from the repository root with `just e2e`.

@@ -1,7 +1,8 @@
 # PUDA load generator
 
 `puda-loadgen` is a Go workload generator for testing PUDA and NATS at fleet
-scale. It complements the Python `test-edge` simulator:
+scale. It complements the Python `test-edge` simulator
+([`tests/edge`](../../tests/edge/README.md)):
 
 - `test-edge`: functional fidelity and driver behavior
 - `puda-loadgen`: connection, consumer, telemetry, reconnect, and soak load
