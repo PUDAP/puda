@@ -8,8 +8,8 @@ import (
 	natsio "github.com/nats-io/nats.go"
 )
 
-// PUDA JetStream resources. The three command/response streams and the two
-// machine KV buckets are required: edges create them with one replica when they
+// PUDA JetStream resources. The command/response streams, ENTITY_EVENTS,
+// RUN_EVENTS and the two machine KV buckets are required: edges create them with one replica when they
 // are missing, and infra/nats/jetstream/setup_streams.sh creates them with the
 // deployment's replica count. LIVESTREAMS and E2E_* are created on demand.
 var pudaResourceSpecs = []struct {
@@ -22,6 +22,8 @@ var pudaResourceSpecs = []struct {
 	{"RESPONSE_IMMEDIATE", "stream", true},
 	{"MACHINE_STATE", "kv", true},
 	{"MACHINE_COMMANDS", "kv", true},
+	{"ENTITY_EVENTS", "stream", true},
+	{"RUN_EVENTS", "stream", true},
 	{"LIVESTREAMS", "kv", false},
 	{"E2E_KEYRING", "kv", false},
 	{"E2E_KEYFILES", "kv", false},
