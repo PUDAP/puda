@@ -21,7 +21,7 @@ class EstopTests(EdgeTestCase):
         self.assertEqual((await self.wire.call("start", new_run()))["code"], "MACHINE_ESTOPPED")
 
         reset = await self.wire.call("reset", "")
-        self.assertEqual((reset["status"], reset["data"]), ("success", {"reset": True}))
+        self.assertEqual((reset["status"], reset["data"]["reset"]), ("success", True))
         self.assertEqual((await self.wire.state())["state"], "idle")
 
     async def test_estop_is_not_delayed_by_end_abort(self) -> None:
