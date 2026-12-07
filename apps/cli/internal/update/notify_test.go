@@ -37,40 +37,11 @@ func TestBuildNotice(t *testing.T) {
 			if hasHard != tc.wantHard {
 				t.Errorf("hard notice: got %v, want %v (msg=%q)", hasHard, tc.wantHard, msg)
 			}
+			// A notice names the latest version (and, when hard, the current
+			// one) and ends with a newline so it renders cleanly on stderr.
+			if msg != "" && (!strings.Contains(msg, tc.latest) || tc.wantHard && !strings.Contains(msg, tc.current) || !strings.HasSuffix(msg, "\n")) {
+				t.Errorf("notice %q", msg)
+			}
 		})
-	}
-}
-
-func TestBuildNoticePatchContainsLatestVersion(t *testing.T) {
-	msg := buildNotice("v0.1.0", "v0.1.5")
-	if !strings.Contains(msg, "v0.1.5") {
-		t.Errorf("expected latest version in soft notice, got: %q", msg)
-	}
-}
-
-func TestBuildNoticeHardContainsBothVersions(t *testing.T) {
-	msg := buildNotice("v0.1.0", "v0.3.0")
-	if !strings.Contains(msg, "v0.1.0") {
-		t.Errorf("expected current version in hard notice, got: %q", msg)
-	}
-	if !strings.Contains(msg, "v0.3.0") {
-		t.Errorf("expected latest version in hard notice, got: %q", msg)
-	}
-}
-
-func TestBuildNoticeWritesToStderr(t *testing.T) {
-	// Ensure the message ends with a newline so it renders cleanly on stderr.
-	for _, tc := range []struct{ cur, lat string }{
-		{"v0.1.0", "v0.1.9"},
-		{"v0.1.0", "v0.9.0"},
-	} {
-		msg := buildNotice(tc.cur, tc.lat)
-		if msg == "" {
-			t.Errorf("buildNotice(%q, %q) returned empty", tc.cur, tc.lat)
-			continue
-		}
-		if !strings.HasSuffix(msg, "\n") {
-			t.Errorf("notice does not end with newline: %q", msg)
-		}
 	}
 }
