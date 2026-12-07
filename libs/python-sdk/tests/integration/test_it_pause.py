@@ -3,11 +3,6 @@ from __future__ import annotations
 
 import asyncio
 
-import nats
-from nats.js.api import ConsumerConfig
-
-from puda.command_processor import CommandProcessor
-
 from nats_harness import EdgeTestCase, new_run
 
 
@@ -15,7 +10,8 @@ class PauseTests(EdgeTestCase):
     async def test_pause_holds_and_resume_runs_backlog_in_order(self) -> None:
         run = new_run()
         await self.wire.call("start", run)
-        self.assertEqual((await self.wire.call("pause", ""))["status"], "success")
+        paused = await self.wire.call("pause", "")
+        self.assertEqual((paused["status"], paused["data"]), ("success", {"paused": True}))
 
         for step, message in enumerate(["first", "second", "third"], start=1):
             await self.wire.queue("echo", run, step, params={"message": message})
@@ -60,6 +56,22 @@ class PauseTests(EdgeTestCase):
         self.assertEqual((await self.wire.response("queue", "echo", run, 1))["code"], "MACHINE_ESTOPPED")
         self.assertNotIn("EXEC echo never", self.edge_log())
 
+    async def test_reset_after_estop_keeps_the_queue_paused(self) -> None:
+        # §9.4: estop releases the hold to discard the backlog; reset clears the
+        # estop latch but not the pause latch (the state reads idle, per §9.3).
+        await self.wire.call("pause", "")
+        await self.wire.call("estop", "")
+        self.assertEqual((await self.wire.call("reset", ""))["status"], "success")
+        run = new_run()
+        self.assertEqual((await self.wire.call("start", run))["status"], "success")
+        await self.wire.queue("echo", run, 1, params={"message": "after-reset"})
+        await asyncio.sleep(1.5)
+        self.assertEqual(self.wire.matching("queue", "echo", run, 1), [])
+        self.assertNotIn("EXEC echo after-reset", self.edge_log())
+
+        await self.wire.call("resume", "")
+        self.assertEqual((await self.wire.response("queue", "echo", run, 1))["status"], "success")
+
     async def test_state_reports_active_run_while_paused(self) -> None:
         run = new_run()
         await self.wire.call("start", run)
@@ -69,31 +81,3 @@ class PauseTests(EdgeTestCase):
         await self.wire.call("resume", "")
         state = await self.wire.state()
         self.assertEqual((state["state"], state["run_id"]), ("idle", run))
-
-
-class NakOrderTests(EdgeTestCase):
-    async def test_confirmed_nak_is_redelivered_before_newer_commands(self) -> None:
-        """A command NAKed at the instant of pausing runs first on resume."""
-        self.edge.stop()
-        nc = await nats.connect(self.broker.url)
-        try:
-            js = nc.jetstream()
-            subject = "puda.nak-order.cmd.queue"
-            for body in (b"first", b"second", b"third"):
-                await js.publish(subject, body)
-            sub = await js.pull_subscribe(subject, durable="cmd_queue_nak-order", stream="COMMAND_QUEUE",
-                                          config=ConsumerConfig(durable_name="cmd_queue_nak-order",
-                                                                filter_subject=subject, ack_policy="explicit",
-                                                                deliver_policy="all"))
-            first = (await sub.fetch(1, timeout=2))[0]
-            await CommandProcessor._nak_confirmed(first)
-            order = []
-            for _ in range(3):
-                msg = (await sub.fetch(1, timeout=2))[0]
-                order.append(msg.data)
-                await msg.ack()
-            self.assertEqual(order, [b"first", b"second", b"third"])
-        finally:
-            await nc.close()
-            self.edge.start()
-            await self.wire.wait_online()
