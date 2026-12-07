@@ -48,3 +48,17 @@ startup check fails until both tables exist, and grant the writer
 ```sh
 docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-entities.sql
 ```
+
+## Adding the run tables (Edge Protocol 1.0 §12.2)
+
+New volumes get `puda.runs`, `puda.protocols`, `puda.run_notes` and
+`puda.run_ends` from `initdb/004-runs.sql`. On an existing volume run it once
+(idempotent, `CREATE TABLE IF NOT EXISTS` only) before starting the new logger,
+whose startup check fails until all four tables exist, and grant the writer
+`INSERT, SELECT` on them (see [README](README.md)). Make sure `RUN_EVENTS` is
+provisioned (`infra/nats/jetstream/setup_streams.sh`); a missing stream is
+created by the logger with the same settings and a warning.
+
+```sh
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/004-runs.sql
+```

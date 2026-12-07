@@ -143,8 +143,12 @@ def test_config_requires_credentials_and_validates_identifiers(monkeypatch):
     assert config.database == "puda"
     assert config.command_table == "command_logs" and config.telemetry_table == "telemetry"
     assert config.entity_link_table == "entity_links" and config.entity_table == "entities"
+    assert (config.run_table, config.protocol_table, config.run_note_table, config.run_end_table) == (
+        "runs", "protocols", "run_notes", "run_ends")
     for name in ("CLICKHOUSE_COMMAND_TABLE", "CLICKHOUSE_TELEMETRY_TABLE",
-                 "CLICKHOUSE_ENTITY_LINK_TABLE", "CLICKHOUSE_ENTITY_TABLE"):
+                 "CLICKHOUSE_ENTITY_LINK_TABLE", "CLICKHOUSE_ENTITY_TABLE",
+                 "CLICKHOUSE_RUN_TABLE", "CLICKHOUSE_PROTOCOL_TABLE",
+                 "CLICKHOUSE_RUN_NOTE_TABLE", "CLICKHOUSE_RUN_END_TABLE"):
         with monkeypatch.context() as local:
             local.setenv(name, "bad;sql")
             with pytest.raises(ValueError):
@@ -160,6 +164,10 @@ def test_config_requires_credentials_and_validates_identifiers(monkeypatch):
             Config.from_env()
     with monkeypatch.context() as local:
         local.setenv("CLICKHOUSE_ENTITY_TABLE", "entity_links")
+        with pytest.raises(ValueError):
+            Config.from_env()
+    with monkeypatch.context() as local:
+        local.setenv("CLICKHOUSE_RUN_END_TABLE", "runs")
         with pytest.raises(ValueError):
             Config.from_env()
     for key, value in [

@@ -29,6 +29,11 @@ ENTITY_STREAM = "ENTITY_EVENTS"
 ENTITY_SUBJECTS = ["puda.entity.link", "puda.entity.add"]
 ENTITY_MAX_AGE = 30 * 86400  # seconds
 ENTITY_DUPLICATE_WINDOW = 120  # seconds
+# Provisioner-owned run event stream (§5, §12.2; infra/nats/jetstream/streams/RUN_EVENTS.json).
+RUN_STREAM = "RUN_EVENTS"
+RUN_SUBJECTS = ["puda.run.start", "puda.run.note", "puda.run.end"]
+RUN_MAX_AGE = 30 * 86400  # seconds
+RUN_DUPLICATE_WINDOW = 120  # seconds
 
 
 @dataclass(repr=False)
@@ -42,6 +47,10 @@ class Config:
     telemetry_table: str = "telemetry"
     entity_link_table: str = "entity_links"
     entity_table: str = "entities"
+    run_table: str = "runs"
+    protocol_table: str = "protocols"
+    run_note_table: str = "run_notes"
+    run_end_table: str = "run_ends"
     encrypted: bool = False
     connect_options: dict = field(default_factory=dict)
     max_ack_pending: int = 4096
@@ -154,12 +163,16 @@ class Config:
             ("TELEMETRY_TABLE", "telemetry"),
             ("ENTITY_LINK_TABLE", "entity_links"),
             ("ENTITY_TABLE", "entities"),
+            ("RUN_TABLE", "runs"),
+            ("PROTOCOL_TABLE", "protocols"),
+            ("RUN_NOTE_TABLE", "run_notes"),
+            ("RUN_END_TABLE", "run_ends"),
         ):
             value = os.getenv("CLICKHOUSE_" + name, default)
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value):
                 raise ValueError(f"CLICKHOUSE_{name} must be a SQL identifier")
             identifiers[name.lower()] = value
-        if len({v for k, v in identifiers.items() if k != "database"}) != 4:
+        if len({v for k, v in identifiers.items() if k != "database"}) != 8:
             raise ValueError("ClickHouse tables must differ")
         return cls(
             servers=servers,
@@ -212,7 +225,17 @@ class ClickHouse:
 
     def write(self, rows):
         c = self.config
-        groups = {c.command_table: [], c.telemetry_table: [], c.entity_link_table: [], c.entity_table: []}
+        groups = {
+            table: []
+            for table in (
+                c.command_table, c.telemetry_table, c.entity_link_table, c.entity_table,
+                c.protocol_table, c.run_table, c.run_note_table, c.run_end_table,
+            )
+        }
+        run_tables = {
+            "run": c.run_table, "run_note": c.run_note_table, "run_end": c.run_end_table,
+        }
+        protocols = set()
         for row in rows:
             kind = row["msg_type"]
             if kind in ("command", "response"):
@@ -223,6 +246,14 @@ class ClickHouse:
                 # Routing key only; the entity tables have no msg_type column.
                 table = c.entity_link_table if kind == "entity_link" else c.entity_table
                 groups[table].append({k: v for k, v in row.items() if k != "msg_type"})
+            elif kind in run_tables:
+                row = {k: v for k, v in row.items() if k != "msg_type"}
+                protocol = row.pop("protocol", None)
+                # commands_json is stored once per sha256; skip repeats within a batch.
+                if protocol is not None and protocol["sha256"] not in protocols:
+                    protocols.add(protocol["sha256"])
+                    groups[c.protocol_table].append(protocol)
+                groups[run_tables[kind]].append(row)
             else:
                 raise ValueError("Unsupported row type")
         for table, batch in groups.items():
@@ -257,6 +288,11 @@ class ClickHouse:
             # Added by server/initdb/003-entities.sql.
             (self.config.entity_link_table, ""),
             (self.config.entity_table, ""),
+            # Added by server/initdb/004-runs.sql.
+            (self.config.run_table, ""),
+            (self.config.protocol_table, ""),
+            (self.config.run_note_table, ""),
+            (self.config.run_end_table, ""),
         ):
             if self.request(
                 f"SELECT count({column}) FROM `{self.config.database}`.`{table}` WHERE 0"
@@ -277,6 +313,14 @@ async def ensure_entity_stream(js, log):
     await ensure_stream(
         js, log, ENTITY_STREAM, ENTITY_SUBJECTS, RetentionPolicy.INTEREST,
         ENTITY_MAX_AGE, ENTITY_DUPLICATE_WINDOW,
+    )
+
+
+async def ensure_run_stream(js, log):
+    """Check the provisioner-owned RUN_EVENTS stream (§5, §12.2)."""
+    await ensure_stream(
+        js, log, RUN_STREAM, RUN_SUBJECTS, RetentionPolicy.INTEREST,
+        RUN_MAX_AGE, RUN_DUPLICATE_WINDOW,
     )
 
 
@@ -427,6 +471,107 @@ def entity_row(subject, data):
     )
 
 
+NOTE_ID = r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"  # UUIDv7
+SHA256 = r"[0-9a-f]{64}"
+RUN_KEYS = {
+    "puda.run.start": {
+        "run_id", "started_at", "username", "user_id", "steps", "project", "protocol",
+    },
+    "puda.run.note": {"note_id", "run_id", "noted_at", "username", "user_id", "text"},
+    "puda.run.end": {
+        "run_id", "ended_at", "username", "user_id", "status", "error", "last_step",
+    },
+}
+PROJECT_KEYS = {"project_id", "name", "description"}
+PROTOCOL_KEYS = {"protocol_id", "description", "sha256", "commands_json"}
+RUN_STATUSES = ("completed", "failed", "aborted")
+
+
+class ProtocolHashMismatch(ValueError):
+    """protocol.sha256 is not the SHA-256 of commands_json; never stored."""
+
+
+def run_row(subject, data):
+    """Validate a §12.2 run event (exact keys) and map it to its table row(s).
+
+    A start with a protocol carries its protocols row under "protocol"; the
+    message is rejected when sha256 does not match commands_json.
+    """
+
+    def exact(obj, keys, what):
+        if not isinstance(obj, dict) or obj.keys() != keys:
+            raise ValueError(f"{what} must have exactly the keys {sorted(keys)}")
+        return obj
+
+    def text(obj, key, pattern=r"(?s).*", nullable=False):
+        value = obj[key]
+        if value is None and nullable:
+            return None
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            raise ValueError(f"invalid run field {key}")
+        return value
+
+    exact(data, RUN_KEYS[subject], subject)
+    common = dict(
+        run_id=text(data, "run_id", r"(?s).+"),
+        username=text(data, "username"),
+        user_id=text(data, "user_id"),
+    )
+    if subject == "puda.run.note":
+        return dict(
+            msg_type="run_note",
+            note_id=text(data, "note_id", NOTE_ID),
+            noted_at=utc_datetime64(data["noted_at"]),
+            **common,
+            text=text(data, "text", r"(?s).+"),
+        )
+    if subject == "puda.run.end":
+        step = data["last_step"]
+        if step is not None and (
+            isinstance(step, bool) or not isinstance(step, int) or not -(2**63) <= step < 2**63
+        ):
+            raise ValueError("last_step must be an int64 or null")
+        if data["status"] not in RUN_STATUSES:
+            raise ValueError("invalid run status")
+        return dict(
+            msg_type="run_end",
+            ended_at=utc_datetime64(data["ended_at"]),
+            **common,
+            status=data["status"],
+            error=text(data, "error", nullable=True),
+            last_step=step,
+        )
+    started_at = utc_datetime64(data["started_at"])
+    project = exact(data["project"], PROJECT_KEYS, "project")
+    protocol = data["protocol"]
+    row = dict(
+        msg_type="run",
+        started_at=started_at,
+        **common,
+        steps=text(data, "steps", nullable=True),
+        project_id=text(project, "project_id"),
+        project_name=text(project, "name"),
+        project_description=text(project, "description", nullable=True),
+        protocol_id=None,
+        protocol_description=None,
+        protocol_sha256=None,
+        protocol=None,
+    )
+    if protocol is not None:
+        exact(protocol, PROTOCOL_KEYS, "protocol")
+        sha256 = text(protocol, "sha256", SHA256)
+        commands_json = text(protocol, "commands_json")
+        if hashlib.sha256(commands_json.encode("utf-8")).hexdigest() != sha256:
+            raise ProtocolHashMismatch("protocol.sha256 does not match commands_json")
+        row.update(
+            protocol_id=text(protocol, "protocol_id"),
+            protocol_description=text(protocol, "description", nullable=True),
+            protocol_sha256=sha256,
+            protocol=dict(sha256=sha256, commands_json=commands_json, first_seen=started_at),
+        )
+    return row
+
+
 def to_row(subject, payload):
     def reject_constant(_):
         raise ValueError("non-finite JSON number")
@@ -438,6 +583,8 @@ def to_row(subject, payload):
     json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
     if subject in ENTITY_SUBJECTS:
         return entity_row(subject, data)
+    if subject in RUN_SUBJECTS:
+        return run_row(subject, data)
     parts = subject.split(".")
     if (
         len(parts) < 4

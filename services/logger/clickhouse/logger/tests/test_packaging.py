@@ -14,7 +14,16 @@ def test_server_pins_verified_latest_stable_image():
 def test_protocol_1_0_schema_is_fresh_split_tables_only():
     initdb = ROOT.parent / "server/initdb"
     assert sorted(p.name for p in initdb.glob("*.sql")) == [
-        "002-split-events.sql", "003-entities.sql"]
+        "002-split-events.sql", "003-entities.sql", "004-runs.sql"]
+    runs = (initdb / "004-runs.sql").read_text()
+    for table in ("puda.runs", "puda.protocols", "puda.run_notes", "puda.run_ends"):
+        assert f"CREATE TABLE IF NOT EXISTS {table}" in runs
+    assert runs.count("ENGINE = ReplacingMergeTree") == 4
+    assert "ORDER BY run_id;" in runs and "ORDER BY sha256;" in runs
+    assert "ORDER BY (run_id, noted_at, note_id)" in runs
+    assert "ORDER BY (run_id, ended_at)" in runs
+    assert "started_at DateTime64(9, 'UTC')" in runs and "last_step Nullable(Int64)" in runs
+    assert "DROP" not in runs.upper()
     entities = (initdb / "003-entities.sql").read_text()
     assert "puda.entity_links" in entities and "puda.entities" in entities
     assert entities.count("ENGINE = ReplacingMergeTree") == 2

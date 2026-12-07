@@ -16,10 +16,12 @@ def test_check_requires_all_tables(http_server):
     client = ClickHouse(Config([], f"http://127.0.0.1:{server.server_port}", "test", "fake"))
     client.check()
     queries = [parse_qs(urlsplit(path).query)["query"][0] for path, _, _ in records]
-    assert len(queries) == 5
+    assert len(queries) == 9
     assert "`command_logs`" in queries[0] and "`command_logs`" in queries[1]
     assert "`telemetry`" in queries[2]
     assert "`entity_links`" in queries[3] and "`entities`" in queries[4]
+    assert ["`runs`" in queries[5], "`protocols`" in queries[6],
+            "`run_notes`" in queries[7], "`run_ends`" in queries[8]] == [True] * 4
     # A pre-1.0 command table without protocol_version fails the check, as does
     # one missing the additive command_id migration.
     assert "count(protocol_version)" in queries[0]

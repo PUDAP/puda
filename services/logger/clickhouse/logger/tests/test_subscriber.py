@@ -228,7 +228,7 @@ async def test_missing_streams_created_with_spec_settings_and_warning(caplog):
     sub.js = stream_js({})
     await sub.ensure_streams()
     created = [call.kwargs["config"] for call in sub.js.add_stream.call_args_list]
-    assert [c.name for c in created] == [*RESPONSE_STREAMS, "ENTITY_EVENTS"]
+    assert [c.name for c in created] == [*RESPONSE_STREAMS, "ENTITY_EVENTS", "RUN_EVENTS"]
     for config in created[:2]:
         assert config.subjects == [RESPONSE_STREAMS[config.name]]
         assert config.retention == RetentionPolicy.INTEREST
@@ -240,7 +240,13 @@ async def test_missing_streams_created_with_spec_settings_and_warning(caplog):
     assert entity.retention == RetentionPolicy.INTEREST
     assert entity.storage == StorageType.FILE
     assert entity.max_age == 30 * 86400 and entity.duplicate_window == 120
-    assert caplog.text.count("unprovisioned") == 3
+    # infra/nats/jetstream/streams/RUN_EVENTS.json
+    run = created[3]
+    assert run.subjects == ["puda.run.start", "puda.run.note", "puda.run.end"]
+    assert run.retention == RetentionPolicy.INTEREST
+    assert run.storage == StorageType.FILE
+    assert run.max_age == 30 * 86400 and run.duplicate_window == 120
+    assert caplog.text.count("unprovisioned") == 4
     sub.js.update_stream.assert_not_called()
     sub.js.delete_stream.assert_not_called()
     for call in sub.js.add_consumer.call_args_list:
@@ -253,7 +259,11 @@ async def test_missing_streams_created_with_spec_settings_and_warning(caplog):
     entity = durables["clickhouse_logger_entity_events"]
     assert entity.args[0] == "ENTITY_EVENTS"
     assert entity.kwargs["config"].filter_subject == "puda.entity.>"
-    assert len(durables) == 3
+    run = durables["clickhouse_logger_run_events"]
+    assert run.args[0] == "RUN_EVENTS"
+    assert run.kwargs["config"].filter_subject == "puda.run.>"
+    assert run.kwargs["config"].deliver_subject == "puda.logger.clickhouse.deliver.run_events"
+    assert len(durables) == 4
     assert not any(
         name.startswith("puda_logger") for name in RESPONSE_CONSUMERS.values()
     )
@@ -303,6 +313,32 @@ async def test_entity_stream_workqueue_or_missing_subject_fails_closed(retention
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retention,subjects", [
+    (RetentionPolicy.WORK_QUEUE, ["puda.run.start", "puda.run.note", "puda.run.end"]),
+    (RetentionPolicy.INTEREST, ["puda.run.start", "puda.run.note"]),
+])
+async def test_run_stream_workqueue_or_missing_subject_fails_closed(retention, subjects):
+    from subscriber import RESPONSE_STREAMS
+
+    sub = service()
+    configs = {
+        name: StreamConfig(name=name, subjects=[subject], retention=RetentionPolicy.INTEREST,
+                           storage=StorageType.FILE, max_age=86400)
+        for name, subject in RESPONSE_STREAMS.items()
+    }
+    configs["ENTITY_EVENTS"] = StreamConfig(
+        name="ENTITY_EVENTS", subjects=["puda.entity.link", "puda.entity.add"],
+        retention=RetentionPolicy.INTEREST)
+    configs["RUN_EVENTS"] = StreamConfig(name="RUN_EVENTS", subjects=subjects, retention=retention)
+    sub.js = stream_js(configs)
+    with pytest.raises(ValueError):
+        await sub.ensure_streams()
+    sub.js.add_stream.assert_not_called()
+    sub.js.update_stream.assert_not_called()
+    sub.js.delete_stream.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("retention,max_age,mismatch", [
     (RetentionPolicy.INTEREST, 86400, False),
     (RetentionPolicy.INTEREST, 7200, True),
@@ -324,15 +360,21 @@ async def test_existing_streams_left_unchanged_and_mismatch_logged(
         retention=RetentionPolicy.INTEREST, storage=StorageType.FILE,
         max_age=30 * 86400, duplicate_window=120 if not mismatch else 60,
     )
-    sub.js = stream_js({**configs, "ENTITY_EVENTS": entity})
+    run = StreamConfig(
+        name="RUN_EVENTS", subjects=["puda.run.start", "puda.run.note", "puda.run.end"],
+        retention=RetentionPolicy.INTEREST, storage=StorageType.FILE,
+        max_age=30 * 86400 if not mismatch else 86400, duplicate_window=120,
+    )
+    sub.js = stream_js({**configs, "ENTITY_EVENTS": entity, "RUN_EVENTS": run})
     await sub.ensure_streams()
     sub.js.add_stream.assert_not_awaited()
     sub.js.update_stream.assert_not_called()
     sub.js.delete_stream.assert_not_called()
-    assert sub.js.add_consumer.await_count == 3
+    assert sub.js.add_consumer.await_count == 4
     assert entity.duplicate_window == (120 if not mismatch else 60)
+    assert run.max_age == (30 * 86400 if not mismatch else 86400)
     assert all(c.retention == retention and c.max_age == max_age for c in configs.values())
-    assert caplog.text.count("leaving it unchanged") == (3 if mismatch else 0)
+    assert caplog.text.count("leaving it unchanged") == (4 if mismatch else 0)
 
 
 @pytest.mark.asyncio
@@ -353,14 +395,17 @@ async def test_subscriptions_never_use_machine_jetstream_consumers():
     subjects = [c.args[0] for c in calls + sub.js.subscribe.call_args_list]
     assert not any(
         s.endswith((".cmd.immediate", ".cmd.ping", ".update", ".update.response", ">"))
-        and s not in ("puda.*.tlm.stream.>", "puda.entity.>")
+        and s not in ("puda.*.tlm.stream.>", "puda.entity.>", "puda.run.>")
         for s in subjects
     )
     assert all(c.kwargs["queue"].startswith("clickhouse_") for c in calls)
     js_calls = sub.js.subscribe.call_args_list
     assert [(c.kwargs["stream"], c.args[0], c.kwargs["durable"]) for c in js_calls] == list(DURABLES)
-    assert js_calls[-1].kwargs["stream"] == "ENTITY_EVENTS"
-    assert js_calls[-1].kwargs["durable"] == "clickhouse_logger_entity_events"
+    assert js_calls[-2].kwargs["stream"] == "ENTITY_EVENTS"
+    assert js_calls[-2].kwargs["durable"] == "clickhouse_logger_entity_events"
+    assert js_calls[-1].kwargs["stream"] == "RUN_EVENTS"
+    assert js_calls[-1].args[0] == "puda.run.>"
+    assert js_calls[-1].kwargs["durable"] == "clickhouse_logger_run_events"
     for call in js_calls:
         assert call.kwargs["manual_ack"] is True
         assert call.kwargs["queue"] == call.kwargs["durable"]
