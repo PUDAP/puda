@@ -33,7 +33,19 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `runs` | `puda.run.start` | Run starts (§12.2), one record per `run_id` (the first start wins) |
 | `protocols` | `puda.run.start` | Exact protocol command lists (`commands_json`), one record per `sha256` |
 | `run_notes` | `puda.run.note` | Run notes (§12.2), one record per `note_id` |
-| `run_ends` | `puda.run.end` | Run ends (§12.2), one record per `(run_id, ended_at)` |
+| `run_ends` | `puda.run.end` | Run ends (§12.2), one record per `(run_id, event_ns)` |
+
+### Timestamps
+
+ReductStore record timestamps are microseconds. Every record also carries an
+`event_ns` label: the exact event time in nanoseconds since the Unix epoch
+(`header.timestamp`, the telemetry wrapper `timestamp`, or the event's
+`linked_at`/`created_at`/`started_at`/`noted_at`/`ended_at`). The record
+timestamp is `event_ns // 1000`, moved on by 1 µs when another record holds that
+microsecond, so use `event_ns` for the exact time and for ordering events less
+than a microsecond apart. `when` compares numeric-looking labels as numbers
+(floating point), so do not filter on `event_ns` with `$eq`; read it from
+`record.labels`. Records written before this label existed have no `event_ns`.
 
 ### `commands` labels
 
@@ -51,6 +63,7 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `subject` | NATS subject |
 | `user_id` | `header.user_id` |
 | `step_number` | `command.step_number` |
+| `event_ns` | `header.timestamp` in nanoseconds (every entry has it) |
 | `response_code` | `response.code` (responses only) |
 | `completed_at` | `response.completed_at` (responses only) |
 | `response` | `response.message`, or `response.data` when message is empty, or `response.code` (responses only; truncated at 4000 chars). Commas are stored as `;` so Grafana's batch label parser does not split the value. |
@@ -121,7 +134,7 @@ like any invalid payload, is terminated and nothing is stored.
 | `runs` | `started_at` | the start event JSON | `run_id`, `project_id`, `protocol_id`, `protocol_sha256` (protocol labels absent for manual runs) | `run_id` |
 | `protocols` | `started_at` of the first run that carried it | `commands_json`, the exact bytes that were hashed | `sha256`, `run_id` (that first run) | `sha256` |
 | `run_notes` | `noted_at` | the note event JSON | `run_id`, `note_id` | `note_id` |
-| `run_ends` | `ended_at` | the end event JSON | `run_id`, `ended_at` (exact string), `status`, `last_step` | `(run_id, ended_at)` |
+| `run_ends` | `ended_at` | the end event JSON | `run_id`, `ended_at` (exact string), `status`, `last_step`, `event_ns` | `(run_id, event_ns)` |
 
 `project_id` and `protocol_id` labels store commas as `;`. `runs` and
 `protocols` are written only if no record in the entry has the same `run_id` /
@@ -130,8 +143,8 @@ redelivered start, a protocol used by many runs and the `manual` run ID reused b
 every manual session are stored once; the first start received wins. (Two
 replicas of this logger racing on the same new run could each write it once.)
 `run_notes` and `run_ends` use the same 409 read-back de-duplication as entity
-events; `ended_at` is a label so two ends in the same microsecond stay distinct,
-and every manual session's end is kept. Events are accepted in any order: a note
+events, keyed on `(run_id, event_ns)`, so two ends in the same microsecond (even
+1 ns apart) stay distinct and every manual session's end is kept. Events are accepted in any order: a note
 or end may be stored before its start.
 
 ReductStore has no joins: read the entries and combine them in the client.
@@ -186,7 +199,7 @@ objects, and `header.protocol_version` as `MAJOR.MINOR`; responses also
 {...}}` wrapper (§12). Anything else is logged and dropped (JetStream
 deliveries are terminated). The opened JSON body is stored unchanged.
 
-Record timestamps come from `header.timestamp` (commands) or the outer `timestamp` (telemetry). ReductStore requires unique timestamps per entry; collisions increment by 1 µs.
+Record timestamps come from `header.timestamp` (commands, required) or the outer `timestamp` (telemetry), see [Timestamps](#timestamps). ReductStore requires unique timestamps per entry; collisions increment by 1 µs.
 
 Labels whose value is missing, `null` or `""` are not written.
 

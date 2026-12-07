@@ -9,6 +9,7 @@ and never updates or deletes the provisioned response, entity and run streams.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import hashlib
 import json
 import logging
@@ -16,7 +17,7 @@ import os
 import re
 import signal
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -257,37 +258,24 @@ def missing_stream_error(stream: str) -> MissingStream:
 PROTOCOL_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+")
 
 
-def parse_iso_timestamp(value: Any) -> Optional[datetime]:
-    """Parse an ISO-8601 timestamp, including nanosecond fractions."""
-    if not isinstance(value, str) or not value:
+RFC3339_PATTERN = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})"
+)
+
+
+def timestamp_ns(value: Any) -> Optional[int]:
+    """RFC 3339 text (`Z` or an offset, up to 9 fraction digits) to exact
+    nanoseconds since the Unix epoch, or None if invalid."""
+    match = isinstance(value, str) and RFC3339_PATTERN.fullmatch(value)
+    if not match:
         return None
-
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-
     try:
-        return datetime.fromisoformat(text)
+        moment = datetime.fromisoformat(match[1] + ("+00:00" if match[3] == "Z" else match[3]))
     except ValueError:
-        pass
-
-    # Trim fractional seconds to microseconds when the payload has nanos.
-    if "." in text:
-        head, rest = text.split(".", 1)
-        digits = ""
-        tz_part = ""
-        for index, char in enumerate(rest):
-            if char.isdigit():
-                digits += char
-            else:
-                tz_part = rest[index:]
-                break
-        text = f"{head}.{digits[:6]}{tz_part}"
-        try:
-            return datetime.fromisoformat(text)
-        except ValueError:
-            return None
-    return None
+        return None
+    ns = calendar.timegm(moment.utctimetuple()) * 1_000_000_000 + int((match[2] or "").ljust(9, "0"))
+    # ReductStore record timestamps are unsigned microseconds.
+    return ns if 0 <= ns < 2**63 else None
 
 
 def machine_id_from_subject(subject: str) -> Optional[str]:
@@ -319,16 +307,16 @@ def telemetry_stream_entry(machine_id: str, stream: str) -> str:
     return f"stream__{machine_id}__{stream}"
 
 
-def unwrap_telemetry(payload: Any) -> tuple[datetime, dict]:
+def unwrap_telemetry(payload: Any) -> tuple[int, dict]:
     """Return (timestamp, data) from the §12 `{timestamp, data}` wrapper."""
     if not isinstance(payload, dict):
         raise InvalidMessage("telemetry must be a JSON object")
     data = payload.get("data")
     if not isinstance(data, dict):
         raise InvalidMessage("telemetry must use the {timestamp, data} wrapper")
-    timestamp = parse_iso_timestamp(payload.get("timestamp"))
+    timestamp = timestamp_ns(payload.get("timestamp"))
     if timestamp is None:
-        raise InvalidMessage("telemetry timestamp must be ISO 8601")
+        raise InvalidMessage("telemetry timestamp must be RFC 3339")
     return timestamp, data
 
 
@@ -370,7 +358,7 @@ def response_column_value(response: dict) -> Optional[str]:
     return None
 
 
-def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime, dict]:
+def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[int, dict]:
     """Map a protocol 1.0 command/response envelope (§8.1, §8.4) to labels."""
     if not isinstance(payload, dict):
         raise InvalidMessage("envelope must be a JSON object")
@@ -389,9 +377,9 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[datetime,
     if not isinstance(version, str) or not PROTOCOL_VERSION_PATTERN.fullmatch(version):
         raise InvalidMessage("header.protocol_version must be MAJOR.MINOR")
 
-    timestamp = parse_iso_timestamp(header.get("timestamp")) or datetime.now(
-        timezone.utc
-    )
+    timestamp = timestamp_ns(header.get("timestamp"))
+    if timestamp is None:
+        raise InvalidMessage("header.timestamp must be RFC 3339")
     labels = {
         "machine_id": header.get("machine_id") or machine_id_from_subject(subject),
         "topic": topic_from_subject(subject),
@@ -438,16 +426,16 @@ def _optional_str(value: Any, name: str, max_length: int = 0) -> None:
         raise InvalidMessage(f"invalid {name}")
 
 
-def event_timestamp(value: Any, name: str) -> datetime:
-    """A §4.3 UTC timestamp (`Z`, up to 9 fractional digits)."""
+def event_timestamp(value: Any, name: str) -> int:
+    """A §4.3 UTC timestamp (`Z`, up to 9 fractional digits) in nanoseconds."""
     _match(TIMESTAMP_PATTERN, value, name)
-    timestamp = parse_iso_timestamp(value)
+    timestamp = timestamp_ns(value)
     if timestamp is None:
         raise InvalidMessage(f"invalid {name}")
     return timestamp
 
 
-def link_labels(payload: Any) -> tuple[datetime, dict]:
+def link_labels(payload: Any) -> tuple[int, dict]:
     """Validate a `puda.entity.link` event (§12.1) and map it to labels."""
     link = _require(payload, LINK_KEYS, "entity link")
     _match(UUID_PATTERN, link["link_id"], "link_id")
@@ -472,7 +460,7 @@ def link_labels(payload: Any) -> tuple[datetime, dict]:
     return timestamp, labels
 
 
-def entity_labels(payload: Any) -> tuple[datetime, dict]:
+def entity_labels(payload: Any) -> tuple[int, dict]:
     """Validate a `puda.entity.add` registry version (§12.1) and map it to labels."""
     entity = _require(payload, ENTITY_KEYS, "entity")
     _match(REGISTRY_ID_PATTERN, entity["entity_id"], "entity_id")
@@ -519,7 +507,7 @@ def _run_common(event: dict) -> None:
     _str(event["user_id"], "user_id")
 
 
-def run_start_records(payload: Any) -> tuple[datetime, dict, Optional[tuple[bytes, dict]]]:
+def run_start_records(payload: Any) -> tuple[int, dict, Optional[tuple[bytes, dict]]]:
     """Validate `puda.run.start` (§12.2): (timestamp, run labels, protocol record).
 
     The protocol record is (exact commands_json UTF-8 bytes, labels), or None
@@ -554,7 +542,7 @@ def run_start_records(payload: Any) -> tuple[datetime, dict, Optional[tuple[byte
     return timestamp, labels, (commands, {"sha256": protocol["sha256"], "run_id": start["run_id"]})
 
 
-def run_note_labels(payload: Any) -> tuple[datetime, dict]:
+def run_note_labels(payload: Any) -> tuple[int, dict]:
     """Validate `puda.run.note` (§12.2) and map it to labels."""
     note = _exact(payload, RUN_NOTE_KEYS, "run note")
     _run_common(note)
@@ -564,7 +552,7 @@ def run_note_labels(payload: Any) -> tuple[datetime, dict]:
     return timestamp, {"run_id": note["run_id"], "note_id": note["note_id"]}
 
 
-def run_end_labels(payload: Any) -> tuple[datetime, dict]:
+def run_end_labels(payload: Any) -> tuple[int, dict]:
     """Validate `puda.run.end` (§12.2) and map it to labels."""
     end = _exact(payload, RUN_END_KEYS, "run end")
     _run_common(end)
@@ -575,8 +563,8 @@ def run_end_labels(payload: Any) -> tuple[datetime, dict]:
     step = end["last_step"]
     if step is not None and (not isinstance(step, int) or isinstance(step, bool)):
         raise InvalidMessage("invalid last_step")
-    # ended_at (exact string) is a label: with run_id it is the end's identity,
-    # finer than the record's microsecond timestamp.
+    # With run_id, the exact event_ns label (added to every record) is the
+    # end's identity, finer than the record's microsecond timestamp.
     return timestamp, {
         "run_id": end["run_id"],
         "ended_at": end["ended_at"],
@@ -821,7 +809,7 @@ class LoggerService:
             elif msg.subject == RUN_END_SUBJECT:
                 timestamp, labels = run_end_labels(payload)
                 stored = await self.db.write_once(
-                    ENTRY_RUN_ENDS, raw, timestamp, labels, ("run_id", "ended_at")
+                    ENTRY_RUN_ENDS, raw, timestamp, labels, ("run_id", "event_ns")
                 )
             else:
                 raise InvalidMessage("unsupported run subject")

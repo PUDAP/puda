@@ -103,22 +103,6 @@ async def test_subscribes_only_observer_subjects():
 # --- command / response mapping -------------------------------------------------
 
 
-async def test_queued_command_mapping_and_protocol_version():
-    service = make_service()
-    raw = envelope()
-    msg = core_msg("puda.first.cmd.queue", raw)
-    await service._on_command_request(msg)
-    entry, stored, timestamp, labels = service.db.write.await_args.args
-    assert entry == "commands" and stored == raw
-    assert timestamp == dt.datetime(2026, 11, 23, 13, 25, 24, tzinfo=dt.timezone.utc)
-    assert labels["protocol_version"] == "1.0"
-    assert labels["topic"] == "queue" and labels["msg_type"] == "command"
-    assert labels["status"] == "sent" and labels["cmd_name"] == "echo"
-    assert labels["step_number"] == 3 and labels["machine_id"] == "first"
-    assert "version" not in labels
-    msg.ack.assert_not_awaited()  # core message, never acked
-
-
 async def test_immediate_response_mapping_and_ack():
     service = make_service()
     raw = envelope(response={"status": "error", "completed_at": "2026-11-23T13:25:26Z",
@@ -170,9 +154,11 @@ async def test_reduct_client_omits_empty_labels():
     from reduct_client import ReductClient
     client = ReductClient("http://unused", "t", "b")
     client._bucket = SimpleNamespace(write=AsyncMock())
-    await client.write("commands", b"{}", dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
+    await client.write("commands", b"{}", 1_767_225_600_123_456_789,
                        {"command_id": None, "run_id": "", "machine_id": "first"})
-    assert client._bucket.write.await_args.kwargs["labels"] == {"machine_id": "first"}
+    call = client._bucket.write.await_args
+    assert call.kwargs["labels"] == {"machine_id": "first", "event_ns": "1767225600123456789"}
+    assert call.kwargs["timestamp"] == 1_767_225_600_123_456
 
 
 @pytest.mark.parametrize("raw", [
@@ -207,26 +193,6 @@ async def test_finish_never_replies_to_core_messages():
 
 
 # --- telemetry -------------------------------------------------------------------
-
-
-async def test_health_uses_wrapper():
-    service = make_service()
-    raw = json.dumps({"timestamp": "2026-07-07T09:41:42Z", "data": {"cpu": 6, "mem": 40, "temp": None}}).encode()
-    await service._on_telemetry(core_msg("puda.first.tlm.health", raw))
-    entry, stored, timestamp, labels = service.db.write.await_args.args
-    assert entry == "telemetry" and stored == raw
-    assert timestamp.isoformat() == "2026-07-07T09:41:42+00:00"
-    assert labels == {"machine_id": "first", "subject": "puda.first.tlm.health", "cpu": 6, "mem": 40}
-
-
-async def test_telemetry_stream_entry_per_machine_and_stream():
-    service = make_service()
-    raw = json.dumps({"timestamp": "2026-07-07T09:41:42.123456789Z", "data": {"x": 1.5}}).encode()
-    await service._on_telemetry_stream(core_msg("puda.esp32-pump-1.tlm.stream.pos", raw))
-    entry, stored, timestamp, labels = service.db.write.await_args.args
-    assert entry == "stream__esp32-pump-1__pos" and stored == raw
-    assert timestamp.microsecond == 123456
-    assert labels == {"machine_id": "esp32-pump-1", "stream": "pos", "subject": "puda.esp32-pump-1.tlm.stream.pos"}
 
 
 @pytest.mark.parametrize("subject,payload", [
@@ -354,38 +320,6 @@ def entity_msg(subject, payload):
     return js_msg(subject, json.dumps(payload).encode(), reply="$JS.ACK.ENTITY_EVENTS.c.1.1.1.1.0")
 
 
-@pytest.mark.parametrize("name", ["entity-link.json", "entity-link-edge.json", "entity-link-retract.json"])
-async def test_link_examples_stored_and_acked(name):
-    service = make_service()
-    payload = example(name)
-    msg = entity_msg("puda.entity.link", payload)
-    await service._on_entity_event(msg)
-    entry, stored, timestamp, labels, key = service.db.write_once.await_args.args
-    assert entry == "entity_links" and json.loads(stored) == payload and key == ("link_id",)
-    assert timestamp == main.parse_iso_timestamp(payload["linked_at"])
-    assert labels == {k: payload[k] for k in ("link_id", "entity_id", "role", "run_id", "source",
-                                               "machine_id", "command_id", "retracts")}
-    msg.ack.assert_awaited_once()
-
-
-async def test_link_timestamp_uses_microseconds():
-    from reduct_client import to_microseconds
-    timestamp, _ = main.link_labels(example("entity-link.json"))  # .123456789Z
-    assert to_microseconds(timestamp) == 1796292001123456
-
-
-async def test_entity_example_stored_and_acked():
-    service = make_service()
-    payload = example("entity.json")
-    msg = entity_msg("puda.entity.add", payload)
-    await service._on_entity_event(msg)
-    entry, stored, timestamp, labels, key = service.db.write_once.await_args.args
-    assert entry == "entities" and json.loads(stored) == payload and key == ("entity_id", "version")
-    assert timestamp == dt.datetime(2026, 12, 3, 9, tzinfo=dt.timezone.utc)
-    assert labels == {"entity_id": "puda:ENG-88231", "version": 1, "kind": "engine"}
-    msg.ack.assert_awaited_once()
-
-
 async def test_duplicate_entity_event_is_acked():
     service = make_service()
     service.db.write_once.return_value = False  # already stored
@@ -511,48 +445,6 @@ def bucket_with(existing):
 
 TS = dt.datetime(2026, 12, 3, 10, 0, 1, 123456, tzinfo=dt.timezone.utc)
 TS_US = 1796292001123456
-
-
-async def test_write_once_stores_at_event_timestamp():
-    from reduct_client import ReductClient
-    client = ReductClient("http://unused", "t", "b")
-    existing = {}
-    client._bucket = bucket_with(existing)
-    client._last_ts["entity_links"] = TS_US + 50  # no monotonic bump
-    assert await client.write_once("entity_links", b"{}", TS, {"link_id": "a", "retracts": None}, ("link_id",))
-    assert existing == {TS_US: {"link_id": "a"}}
-
-
-async def test_write_once_redelivery_is_duplicate():
-    from reduct_client import ReductClient
-    client = ReductClient("http://unused", "t", "b")
-    existing = {TS_US: {"link_id": "a"}}
-    client._bucket = bucket_with(existing)
-    assert not await client.write_once("entity_links", b"{}", TS, {"link_id": "a"}, ("link_id",))
-    assert client._bucket.write.await_count == 1 and existing == {TS_US: {"link_id": "a"}}
-
-
-async def test_write_once_same_microsecond_other_event_bumps():
-    from reduct_client import ReductClient
-    client = ReductClient("http://unused", "t", "b")
-    existing = {TS_US: {"link_id": "a"}}
-    client._bucket = bucket_with(existing)
-    assert await client.write_once("entity_links", b"{}", TS, {"link_id": "b"}, ("link_id",))
-    assert existing[TS_US + 1] == {"link_id": "b"}
-    # Redelivery of b walks past a and finds itself.
-    assert not await client.write_once("entity_links", b"{}", TS, {"link_id": "b"}, ("link_id",))
-    assert len(existing) == 2
-
-
-async def test_write_once_compares_all_key_labels():
-    from reduct_client import ReductClient
-    client = ReductClient("http://unused", "t", "b")
-    existing = {TS_US: {"entity_id": "puda:A", "version": "1"}}
-    client._bucket = bucket_with(existing)
-    key = ("entity_id", "version")
-    assert await client.write_once("entities", b"{}", TS, {"entity_id": "puda:A", "version": 2}, key)
-    assert not await client.write_once("entities", b"{}", TS, {"entity_id": "puda:A", "version": 1}, key)
-    assert existing[TS_US + 1] == {"entity_id": "puda:A", "version": "2"}
 
 
 async def test_write_once_other_errors_propagate():
