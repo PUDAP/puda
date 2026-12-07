@@ -44,7 +44,7 @@ func TestRequireSuccessfulLifecycleResponseFailsClosed(t *testing.T) {
 
 func TestRequireSuccessfulLifecycleResponseAcceptsOnlySuccess(t *testing.T) {
 	response := &puda.NATSMessage{Response: &puda.CommandResponse{Status: puda.StatusSuccess}}
-	if err := requireSuccessfulLifecycleResponse("COMPLETE", response); err != nil {
+	if err := requireSuccessfulLifecycleResponse("END", response); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -152,9 +152,9 @@ func TestPublishStartReleasesInterlockAfterPublication(t *testing.T) {
 }
 
 func TestAttemptedStartIsEligibleForCleanupWhenResponseIsLost(t *testing.T) {
-	completed := []string(nil)
+	ended := []string(nil)
 	cleanup := newStartedMachineCleanup(func(machineIDs []string) error {
-		completed = append(completed, machineIDs...)
+		ended = append(ended, machineIDs...)
 		return nil
 	})
 
@@ -167,23 +167,23 @@ func TestAttemptedStartIsEligibleForCleanupWhenResponseIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No response is observed after the successful publication.
-	if cleanupErr := cleanup.complete(); cleanupErr != nil {
+	if cleanupErr := cleanup.end(); cleanupErr != nil {
 		t.Fatal(cleanupErr)
 	}
 
-	if len(completed) != 1 || completed[0] != "machine-1" {
-		t.Fatalf("completed machines = %v", completed)
+	if len(ended) != 1 || ended[0] != "machine-1" {
+		t.Fatalf("ended machines = %v", ended)
 	}
 }
 
-func TestStartedMachineCleanupCompletesEachMachineOnlyOnce(t *testing.T) {
+func TestStartedMachineCleanupEndsEachMachineOnlyOnce(t *testing.T) {
 	var mutex sync.Mutex
-	completed := make(map[string]int)
+	ended := make(map[string]int)
 	cleanup := newStartedMachineCleanup(func(machineIDs []string) error {
 		mutex.Lock()
 		defer mutex.Unlock()
 		for _, machineID := range machineIDs {
-			completed[machineID]++
+			ended[machineID]++
 		}
 		return nil
 	})
@@ -195,22 +195,22 @@ func TestStartedMachineCleanupCompletesEachMachineOnlyOnce(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			if err := cleanup.complete(); err != nil {
+			if err := cleanup.end(); err != nil {
 				t.Errorf("cleanup failed: %v", err)
 			}
 		}()
 	}
 	wait.Wait()
 
-	if completed["machine-1"] != 1 || completed["machine-2"] != 1 || len(completed) != 2 {
-		t.Fatalf("completion counts = %v", completed)
+	if ended["machine-1"] != 1 || ended["machine-2"] != 1 || len(ended) != 2 {
+		t.Fatalf("end counts = %v", ended)
 	}
 }
 
-func TestCompleteMachinesAggregatesFailures(t *testing.T) {
-	first := errors.New("first COMPLETE failed")
-	second := errors.New("second COMPLETE failed")
-	err := completeMachines([]string{"machine-1", "machine-2"}, func(machineID string) error {
+func TestEndMachinesAggregatesFailures(t *testing.T) {
+	first := errors.New("first END failed")
+	second := errors.New("second END failed")
+	err := endMachines([]string{"machine-1", "machine-2"}, func(machineID string) error {
 		if machineID == "machine-1" {
 			return first
 		}
@@ -218,12 +218,12 @@ func TestCompleteMachinesAggregatesFailures(t *testing.T) {
 	})
 
 	if !errors.Is(err, first) || !errors.Is(err, second) {
-		t.Fatalf("error = %v, want both COMPLETE failures", err)
+		t.Fatalf("error = %v, want both END failures", err)
 	}
 }
 
 func TestStartedMachineCleanupReturnsCachedErrorOnlyOnce(t *testing.T) {
-	want := errors.New("COMPLETE failed")
+	want := errors.New("END failed")
 	calls := 0
 	cleanup := newStartedMachineCleanup(func([]string) error {
 		calls++
@@ -231,8 +231,8 @@ func TestStartedMachineCleanupReturnsCachedErrorOnlyOnce(t *testing.T) {
 	})
 	cleanup.markStarted("machine-1")
 
-	first := cleanup.complete()
-	second := cleanup.complete()
+	first := cleanup.end()
+	second := cleanup.end()
 	if calls != 1 || !errors.Is(first, want) || !errors.Is(second, want) {
 		t.Fatalf("calls = %d, first = %v, second = %v", calls, first, second)
 	}
@@ -240,15 +240,15 @@ func TestStartedMachineCleanupReturnsCachedErrorOnlyOnce(t *testing.T) {
 
 func TestJoinProtocolAndCleanupErrorsPreservesExistingFailure(t *testing.T) {
 	runErr := errors.New("queue failed")
-	cleanupErr := errors.New("COMPLETE failed")
+	cleanupErr := errors.New("END failed")
 	err := joinProtocolAndCleanupErrors(runErr, cleanupErr)
 	if !errors.Is(err, runErr) || !errors.Is(err, cleanupErr) {
-		t.Fatalf("error = %v, want queue and COMPLETE failures", err)
+		t.Fatalf("error = %v, want queue and END failures", err)
 	}
 }
 
 func TestJoinProtocolAndCleanupErrorsReturnsCleanupFailureAfterSuccess(t *testing.T) {
-	cleanupErr := errors.New("COMPLETE failed")
+	cleanupErr := errors.New("END failed")
 	if err := joinProtocolAndCleanupErrors(nil, cleanupErr); !errors.Is(err, cleanupErr) {
 		t.Fatalf("error = %v, want %v", err, cleanupErr)
 	}

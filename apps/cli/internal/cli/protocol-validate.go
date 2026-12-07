@@ -634,10 +634,10 @@ func formatProtocolValidationErrors(validationErrors []puda.ValidationError) err
 // actions or driver lifecycle hooks rather than machine commands.
 func reservedProtocolStepMessage(name string) (string, bool) {
 	switch strings.ToLower(name) {
-	case puda.ImmediateCommandStart, puda.ImmediateCommandComplete:
-		return fmt.Sprintf("%q is not a protocol step: puda protocol run starts and completes every machine itself", name), true
+	case puda.ImmediateCommandStart, puda.ImmediateCommandEnd:
+		return fmt.Sprintf("%q is not a protocol step: puda protocol run starts and ends every machine itself", name), true
 	case puda.ImmediateCommandPause, puda.ImmediateCommandResume, puda.ImmediateCommandReset, puda.ImmediateCommandEstop, "abort", "shutdown":
-		return fmt.Sprintf("%q is a lifecycle hook, not a protocol step; use puda machine pause/resume/reset/estop or complete --abort", name), true
+		return fmt.Sprintf("%q is a lifecycle hook, not a protocol step; use puda machine pause/resume/reset/estop or end --abort", name), true
 	}
 	return "", false
 }

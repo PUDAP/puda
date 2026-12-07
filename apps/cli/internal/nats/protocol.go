@@ -37,43 +37,43 @@ func requireSuccessfulQueueResponse(response *puda.NATSMessage) error {
 	return requireSuccessfulLifecycleResponse("queued command", response)
 }
 
-func completeMachines(machineIDs []string, completeFn func(string) error) error {
-	var completeErrs []error
+func endMachines(machineIDs []string, endFn func(string) error) error {
+	var endErrs []error
 	for _, machineID := range machineIDs {
-		if err := completeFn(machineID); err != nil {
-			completeErrs = append(completeErrs, fmt.Errorf("COMPLETE command failed for machine %s: %w", machineID, err))
+		if err := endFn(machineID); err != nil {
+			endErrs = append(endErrs, fmt.Errorf("END command failed for machine %s: %w", machineID, err))
 		}
 	}
-	return errors.Join(completeErrs...)
+	return errors.Join(endErrs...)
 }
 
-// completeAllMachines sends COMPLETE commands to all started machines and
+// endAllMachines sends END commands to all started machines and
 // returns every failure as one joined error.
-func completeAllMachines(nc *nats.Conn, startedMachines []string, runID, userID, username string, timeoutSeconds int, stepNumber int, abort bool, store *db.Store) error {
+func endAllMachines(nc *nats.Conn, startedMachines []string, runID, userID, username string, timeoutSeconds int, stepNumber int, abort bool, store *db.Store) error {
 	if abort {
 		log.Printf("Aborting runs on all machines")
 	} else {
-		log.Printf("Completing runs on all machines")
+		log.Printf("Ending runs on all machines")
 	}
-	return completeMachines(startedMachines, func(machineID string) error {
-		response, err := SendCompleteCommand(nc, machineID, runID, userID, username, timeoutSeconds, stepNumber, abort, store)
+	return endMachines(startedMachines, func(machineID string) error {
+		response, err := SendEndCommand(nc, machineID, runID, userID, username, timeoutSeconds, stepNumber, abort, store)
 		if err != nil {
 			return err
 		}
-		return requireSuccessfulLifecycleResponse("COMPLETE", response)
+		return requireSuccessfulLifecycleResponse("END", response)
 	})
 }
 
 type startedMachineCleanup struct {
-	mu          sync.Mutex
-	once        sync.Once
-	machines    map[string]struct{}
-	completeFn  func([]string) error
-	completeErr error
+	mu       sync.Mutex
+	once     sync.Once
+	machines map[string]struct{}
+	endFn    func([]string) error
+	endErr   error
 }
 
-func newStartedMachineCleanup(completeFn func([]string) error) *startedMachineCleanup {
-	return &startedMachineCleanup{machines: make(map[string]struct{}), completeFn: completeFn}
+func newStartedMachineCleanup(endFn func([]string) error) *startedMachineCleanup {
+	return &startedMachineCleanup{machines: make(map[string]struct{}), endFn: endFn}
 }
 
 func (cleanup *startedMachineCleanup) markStarted(machineID string) {
@@ -82,7 +82,7 @@ func (cleanup *startedMachineCleanup) markStarted(machineID string) {
 	cleanup.mu.Unlock()
 }
 
-func (cleanup *startedMachineCleanup) complete() error {
+func (cleanup *startedMachineCleanup) end() error {
 	cleanup.once.Do(func() {
 		cleanup.mu.Lock()
 		machineIDs := make([]string, 0, len(cleanup.machines))
@@ -91,9 +91,9 @@ func (cleanup *startedMachineCleanup) complete() error {
 		}
 		cleanup.mu.Unlock()
 		sort.Strings(machineIDs)
-		cleanup.completeErr = cleanup.completeFn(machineIDs)
+		cleanup.endErr = cleanup.endFn(machineIDs)
 	})
-	return cleanup.completeErr
+	return cleanup.endErr
 }
 
 func joinProtocolAndCleanupErrors(protocolErr, cleanupErr error) error {
@@ -241,9 +241,9 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 		return fmt.Errorf("no commands to send")
 	}
 
-	completeStepNumber := len(requests) + 1
+	endStepNumber := len(requests) + 1
 	if lastStepNumber := requests[len(requests)-1].StepNumber; lastStepNumber > 0 {
-		completeStepNumber = lastStepNumber + 1
+		endStepNumber = lastStepNumber + 1
 	}
 
 	// Collect unique machine IDs. wait is handled locally and is not a machine.
@@ -278,13 +278,13 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 	cleanup := newStartedMachineCleanup(func(machineIDs []string) error {
 		// Interrupted (SIGINT/SIGTERM): stop whatever is still running on the
 		// edges; the CLI stopped waiting for it, so nothing would report it.
-		return completeAllMachines(nc, machineIDs, runID, userID, username, defaultTimeout, completeStepNumber, ctx.Err() != nil, store)
+		return endAllMachines(nc, machineIDs, runID, userID, username, defaultTimeout, endStepNumber, ctx.Err() != nil, store)
 	})
 	defer func() {
-		returnErr = joinProtocolAndCleanupErrors(returnErr, cleanup.complete())
+		returnErr = joinProtocolAndCleanupErrors(returnErr, cleanup.end())
 	}()
 
-	// Signal handling only requests cancellation. COMPLETE publication is
+	// Signal handling only requests cancellation. END publication is
 	// centralized in the main execution path's once-only deferred cleanup.
 	go func() {
 		select {
@@ -350,7 +350,7 @@ func SendQueueCommands(nc *nats.Conn, js nats.JetStreamContext, dispatcher *Resp
 
 	log.Printf("All %d commands completed successfully", len(requests))
 	if len(machineIDList) > 0 {
-		log.Printf("Sending COMPLETE commands to all machines: %v", machineIDList)
+		log.Printf("Sending END commands to all machines: %v", machineIDList)
 	}
 	return nil
 }

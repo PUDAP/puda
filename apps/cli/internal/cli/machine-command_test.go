@@ -170,7 +170,7 @@ func TestMachineRunCommand(t *testing.T) {
 	if got, want := machineRunCmd.Use, "run <machine_id> <command_name> [params_json]"; got != want {
 		t.Fatalf("Use = %q, want %q", got, want)
 	}
-	if !strings.Contains(machineRunCmd.Long, "without sending START or COMPLETE") {
+	if !strings.Contains(machineRunCmd.Long, "without sending START or END") {
 		t.Fatalf("Long = %q, want direct queue documentation", machineRunCmd.Long)
 	}
 	if machineRunCmd.Flags().Lookup("params") == nil {

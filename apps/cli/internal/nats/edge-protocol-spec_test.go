@@ -285,8 +285,8 @@ func TestCLIPayloadsMatchSpecSchemas(t *testing.T) {
 		"pause": BuildCommandPayload(puda.CommandRequest{
 			Name: puda.ImmediateCommandPause, Params: map[string]interface{}{}, MachineID: "proto-test",
 		}, "proto-test", "", user, "puda"),
-		"complete abort": BuildCommandPayload(puda.CommandRequest{
-			Name: puda.ImmediateCommandComplete, Params: map[string]interface{}{"abort": true}, MachineID: "proto-test",
+		"end abort": BuildCommandPayload(puda.CommandRequest{
+			Name: puda.ImmediateCommandEnd, Params: map[string]interface{}{"abort": true}, MachineID: "proto-test",
 		}, "proto-test", runID, user, "puda"),
 		"update": buildUpdateMessage("proto-test", runID, user, "puda", UpdateParams{SourceType: "git", Ref: "main"}),
 	} {

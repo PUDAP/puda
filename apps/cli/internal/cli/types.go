@@ -20,4 +20,5 @@ type immediateMachineCommandConfig struct {
 	sender    immediateCommandSender
 	runIDFlag *string
 	long      string
+	example   string
 }

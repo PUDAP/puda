@@ -436,7 +436,7 @@ var machineCommandsCmd = &cobra.Command{
 
 Lifecycle hooks (pause, resume, reset, estop, abort, shutdown) are not
 commands. The edge calls them as part of puda machine pause/resume/reset/estop
-and complete --abort; "hooks" lists the ones the driver implements, so an
+and end --abort; "hooks" lists the ones the driver implements, so an
 empty list or no "estop" means estop only halts the queue.
 
 Use --command to show one or more commands by name. Command names can be
