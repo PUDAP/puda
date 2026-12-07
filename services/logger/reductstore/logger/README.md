@@ -273,5 +273,11 @@ uv run python main.py
 ### Tests
 
 ```bash
-uv run pytest
+uv run pytest -q
 ```
+
+Unit tests cover the ReductStore client details (empty labels, the `event_ns`
+label, error propagation), never replying to core messages, and configuration.
+Storage, validation, de-duplication, delivery, E2EE and stream behaviour is
+tested against a real `nats-server` and ReductStore binary by
+[the contract suite](../../contract/README.md).
