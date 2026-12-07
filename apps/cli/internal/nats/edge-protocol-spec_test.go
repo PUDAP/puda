@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
@@ -184,7 +186,9 @@ func TestSpecE2EVectors(t *testing.T) {
 	}
 }
 
-func TestSpecEnvelopeExamplesDecode(t *testing.T) {
+// The CLI decodes every spec example (envelopes, pong, catalog) and re-encodes
+// it without losing a field the schema defines.
+func TestSpecExamplesDecode(t *testing.T) {
 	schema := specSchema(t, "nats-message")
 	sections := map[string][]string{}
 	for _, section := range []string{"header", "command", "response"} {
@@ -217,10 +221,9 @@ func TestSpecEnvelopeExamplesDecode(t *testing.T) {
 			requirePreserved(t, label+" "+section, want, got, fields)
 		}
 	}
-}
 
-func TestSpecPongExampleDecodes(t *testing.T) {
-	fields := schemaProperties(t, "pong")
+	// Pongs.
+	pongFields := schemaProperties(t, "pong")
 	// pong-error.json is not covered: the CLI only ever sends "ping", and
 	// parsePong discards error pongs.
 	for _, path := range specExamples(t, "pong.json") {
@@ -238,7 +241,7 @@ func TestSpecPongExampleDecodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		requirePreserved(t, label, original, jsonValue(t, encoded).(map[string]any), fields)
+		requirePreserved(t, label, original, jsonValue(t, encoded).(map[string]any), pongFields)
 		if _, ok := parsePong(data); !ok {
 			t.Errorf("%s: CLI does not accept the spec pong", label)
 		}
@@ -246,29 +249,30 @@ func TestSpecPongExampleDecodes(t *testing.T) {
 			t.Errorf("%s: CLI classifies spec protocol_version %q as unsupported", label, pong.ProtocolVersion)
 		}
 	}
-}
 
-func TestSpecCatalogExampleDecodes(t *testing.T) {
-	data := specFile(t, "examples", "machine-commands.json")
-	var catalog MachineCommands
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	validateSpec(t, specSchema(t, "machine-commands"), "machine-commands.json re-encoded by the CLI", encoded)
-	original := jsonValue(t, data).(map[string]any)
-	decoded := jsonValue(t, encoded).(map[string]any)
-	requirePreserved(t, "machine-commands.json", original, decoded, []string{"commands", "hooks"})
-	entryFields := schemaProperties(t, "machine-commands", "$defs", "entry")
-	wantEntries, gotEntries := original["catalog"].([]any), decoded["catalog"].([]any)
-	if len(gotEntries) != len(wantEntries) {
-		t.Fatalf("catalog has %d entries after decoding, want %d", len(gotEntries), len(wantEntries))
-	}
-	for i := range wantEntries {
-		requirePreserved(t, "catalog entry", wantEntries[i].(map[string]any), gotEntries[i].(map[string]any), entryFields)
+	// The machine command catalog.
+	{
+		data := specFile(t, "examples", "machine-commands.json")
+		var catalog MachineCommands
+		if err := json.Unmarshal(data, &catalog); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		validateSpec(t, specSchema(t, "machine-commands"), "machine-commands.json re-encoded by the CLI", encoded)
+		original := jsonValue(t, data).(map[string]any)
+		decoded := jsonValue(t, encoded).(map[string]any)
+		requirePreserved(t, "machine-commands.json", original, decoded, []string{"commands", "hooks"})
+		entryFields := schemaProperties(t, "machine-commands", "$defs", "entry")
+		wantEntries, gotEntries := original["catalog"].([]any), decoded["catalog"].([]any)
+		if len(gotEntries) != len(wantEntries) {
+			t.Fatalf("catalog has %d entries after decoding, want %d", len(gotEntries), len(wantEntries))
+		}
+		for i := range wantEntries {
+			requirePreserved(t, "catalog entry", wantEntries[i].(map[string]any), gotEntries[i].(map[string]any), entryFields)
+		}
 	}
 }
 
@@ -296,6 +300,11 @@ func TestCLIPayloadsMatchSpecSchemas(t *testing.T) {
 			t.Fatal(err)
 		}
 		validateSpec(t, envelope, "CLI "+label, encoded)
+	}
+	// Protocol safety is for the operator; it is never sent to the edge.
+	withSafety := BuildCommandPayload(puda.CommandRequest{Name: "move", MachineID: "m1", Safety: &puda.CommandSafety{Summary: "Motion risk.", Confirm: true}}, "m1", runID, user, "puda")
+	if encoded := mustJSON(withSafety); bytes.Contains(encoded, []byte(`"safety"`)) {
+		t.Fatalf("protocol safety leaked into the edge command payload: %s", encoded)
 	}
 	// Run events (§12.2) as the CLI builds them, including the null fields.
 	description := "CV screening"
@@ -379,4 +388,29 @@ func cloneWith(object map[string]any, key string, value any) map[string]any {
 		out[key] = value
 	}
 	return out
+}
+
+func TestClassifyEdgeProtocol(t *testing.T) {
+	for version, want := range map[string]string{
+		"1.0":    ProtocolSupported,
+		"1.7":    ProtocolSupported,
+		"":       ProtocolUnsupported, // edge predates Edge Protocol 1.0
+		"2.0":    ProtocolUnsupported,
+		"0.9":    ProtocolUnsupported,
+		"1":      ProtocolUnsupported,
+		"1.0.0":  ProtocolUnsupported,
+		"v1.0":   ProtocolUnsupported,
+		"1.x":    ProtocolUnsupported,
+		"banana": ProtocolUnsupported,
+	} {
+		if got := ClassifyProtocol(version); got != want {
+			t.Errorf("ClassifyProtocol(%q)=%s want %s", version, got, want)
+		}
+	}
+	if ClassifyProtocol(ProtocolVersion) != ProtocolSupported || ProtocolVersion[:strings.Index(ProtocolVersion, ".")] != strconv.Itoa(SupportedProtocolMajor) {
+		t.Fatalf("ProtocolVersion %s disagrees with SupportedProtocolMajor %d", ProtocolVersion, SupportedProtocolMajor)
+	}
+	if ProtocolLabel("") != "none" || ProtocolLabel("1.0") != "1.0" {
+		t.Fatal("protocol label")
+	}
 }

@@ -1,8 +1,6 @@
 package nats
 
 import (
-	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,78 +16,6 @@ import (
 	natsio "github.com/nats-io/nats.go"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
-
-// runEventsBroker starts a loopback broker with the queue and response
-// streams (and RUN_EVENTS when withRunEvents), writes a project and an E2E
-// profile for it in a temp directory, and returns a connection.
-func runEventsBroker(t *testing.T, withRunEvents bool) *natsio.Conn {
-	t.Helper()
-	nc := immediateTestBroker(t)
-	js, err := nc.JetStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	streams := []string{"COMMAND_QUEUE", "RESPONSE_QUEUE"}
-	if withRunEvents {
-		streams = append(streams, RunEventsStream)
-	}
-	for _, name := range streams {
-		addStream(t, js, name)
-	}
-
-	dir := t.TempDir()
-	t.Chdir(dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Cleanup(ResetSession)
-	key := bytes.Repeat([]byte{0x42}, 32)
-	keyFile := filepath.Join(dir, "lab.key")
-	if err := os.WriteFile(keyFile, []byte("encrypt="+base64.StdEncoding.EncodeToString(key)+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	global := fmt.Sprintf(`{"user":{"user_id":"u1","username":"zhao"},"active_profile":"test","profiles":{"test":{"nats_servers":%q,"e2e":true,"key_file":%q}}}`, nc.ConnectedUrl(), keyFile)
-	if err := os.MkdirAll(filepath.Join(dir, "puda"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "puda", "config.json"), []byte(global), 0600); err != nil {
-		t.Fatal(err)
-	}
-	project := `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"},"project_id":"proj-1"}`
-	if err := os.WriteFile("puda.config", []byte(project), 0600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := db.Connect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Disconnect()
-	if _, err := store.ExecSQL(`INSERT INTO project(project_id,name,description) VALUES ('proj-1','Screening','CV screening')`); err != nil {
-		t.Fatal(err)
-	}
-	// The test's own connection uses the same lab key as the CLI.
-	SetRing(&Ring{Encrypt: key})
-	return nc
-}
-
-// streamsDir is the provisioned stream configs, resolved before tests change
-// directory.
-var streamsDir, _ = filepath.Abs(filepath.Join("..", "..", "..", "..", "infra", "nats", "jetstream", "streams"))
-
-// addStream creates a stream from its provisioned config.
-func addStream(t *testing.T, js natsio.JetStreamContext, name string) {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(streamsDir, name+".json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg natsio.StreamConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.AddStream(&cfg); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // fakeEdge answers start/end and queued commands for machine m1 and records
 // the order of everything it and the run event subscription saw. startRows
@@ -402,49 +328,114 @@ func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 	}
 }
 
-func TestJitteredBackoffStaysWithinItsCap(t *testing.T) {
-	for attempt := 1; attempt <= 40; attempt++ {
-		limit := eventPublishBackoffCap
-		if attempt < 6 && eventPublishBackoff<<(attempt-1) < limit {
-			limit = eventPublishBackoff << (attempt - 1)
-		}
-		for i := 0; i < 50; i++ {
-			if wait := jitteredBackoff(attempt); wait < 0 || wait > limit {
-				t.Fatalf("attempt %d: wait %s outside [0, %s]", attempt, wait, limit)
-			}
-		}
+// runHome runs HomeMachines for m1 like "puda machine home m1" does, on its
+// own connection with the profile runEventsBroker wrote.
+func runHome(t *testing.T) (endErr error, queued bool, err error) {
+	t.Helper()
+	cfg, err := puda.LoadGlobalConfig()
+	if err != nil {
+		t.Fatal(err)
 	}
+	conn, err := puda.ResolveConnection(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyConnection(conn); err != nil {
+		t.Fatal(err)
+	}
+	nc, err := Connect(conn.Servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := NewResponseDispatcher(js, "u1")
+	if err := dispatcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer dispatcher.Close()
+	store, project, err := OpenRunProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	return HomeMachines(nc, js, dispatcher, store, project, []string{"m1"}, "u1", "zhao")
 }
 
-// TestRunRequiresAProject covers a protocol run outside a PUDA project and in
-// a project database without a project row: it fails before publishing or
-// sending anything, so run.start never has an empty project.
-func TestRunRequiresAProject(t *testing.T) {
-	nc := runEventsBroker(t, true)
-	edge := startFakeEdge(t, nc, successResponse)
-	protocol := runEventsProtocol()
-
+func manualRunRow(t *testing.T) (status, errText string) {
+	t.Helper()
 	store, err := db.Connect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.ExecSQL("DELETE FROM project")
-	store.Disconnect()
-	if err != nil {
+	defer store.Disconnect()
+	if err := store.QueryRow("SELECT status, COALESCE(error, '') FROM run WHERE run_id = ?", HomeRunID).Scan(&status, &errText); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunProtocol(&protocol, nil, nil); err == nil || !strings.Contains(err.Error(), `has no project row for project_id "proj-1"`) {
-		t.Fatalf("no project row: %v", err)
+	return status, errText
+}
+
+func TestHomePublishesRunStartBeforeHomingAndRunEndAfter(t *testing.T) {
+	nc := runEventsBroker(t, true)
+	edge := startFakeEdge(t, nc, successResponse)
+	if endErr, queued, err := runHome(t); err != nil || endErr != nil || queued {
+		t.Fatalf("home: %v %v %v", err, endErr, queued)
 	}
-	if err := os.Remove("puda.config"); err != nil {
-		t.Fatal(err)
+	edge.waitForEvents(t, RunEndSubject, 1)
+	want := []string{RunStartSubject, "immediate:start", "queue:home:1", "immediate:end", RunEndSubject}
+	if got := edge.log(); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("order %v, want %v", got, want)
 	}
-	err = RunProtocol(&protocol, nil, nil)
-	if err == nil || err.Error() != "run this inside a PUDA project: no puda.config in the current directory (create one with puda init)" {
-		t.Fatalf("outside a project: %v", err)
+	var start RunStart
+	if err := json.Unmarshal(edge.waitForEvents(t, RunStartSubject, 1)[0], &start); err != nil || start.RunID != HomeRunID || start.Protocol != nil || start.Project.ProjectID != "proj-1" || start.Project.Name != "Screening" {
+		t.Fatalf("start %+v %v", start, err)
+	}
+
+	// A second home reuses the existing "manual" row: run.start again (the
+	// broker and loggers drop the repeat), a run.end, and steps after the ones
+	// already logged.
+	if endErr, queued, err := runHome(t); err != nil || endErr != nil || queued {
+		t.Fatalf("second home: %v %v %v", err, endErr, queued)
+	}
+	ends := edge.waitForEvents(t, RunEndSubject, 2)
+	want = append(want, RunStartSubject, "immediate:start", "queue:home:3", "immediate:end", RunEndSubject)
+	if got := edge.log(); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	var end RunEnd
+	if err := json.Unmarshal(ends[1], &end); err != nil || end.RunID != HomeRunID || end.Status != db.RunCompleted || end.LastStep == nil || *end.LastStep != 3 {
+		t.Fatalf("end %+v %v", end, err)
+	}
+	validateRunEvent(t, "run-end", ends[1])
+	if status, _ := manualRunRow(t); status != db.RunCompleted {
+		t.Fatalf("local run %s", status)
+	}
+	if fmt.Sprint(edge.startRows) != "[true true]" {
+		t.Fatalf("run row recorded before start: %v", edge.startRows)
+	}
+}
+
+func TestHomeRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
+	nc := runEventsBroker(t, false) // no RUN_EVENTS stream
+	shortPublishBudget(t)
+	edge := startFakeEdge(t, nc, successResponse)
+	_, _, err := runHome(t)
+	if err == nil || !strings.Contains(err.Error(), RunEventsStream) || !strings.Contains(err.Error(), "no home command was sent") {
+		t.Fatalf("err = %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := edge.log(); len(got) != 0 {
-		t.Fatalf("published or sent %v", got)
+	for _, entry := range edge.log() {
+		if strings.HasPrefix(entry, "immediate:") || strings.HasPrefix(entry, "queue:") || entry == RunEndSubject {
+			t.Fatalf("sent %s after run.start failed: %v", entry, edge.log())
+		}
+	}
+	if n := countRows(t, "SELECT COUNT(*) FROM run"); n != 0 {
+		t.Fatalf("a home whose start failed wrote %d run rows", n)
+	}
+	if rows := readOutbox(t); len(rows) != 0 {
+		t.Fatalf("run.start must never be queued: %+v", rows)
 	}
 }
