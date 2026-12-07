@@ -1,8 +1,9 @@
 """
-Logger service that logs queued commands, command responses and entity events to PostgreSQL.
+Logger service that logs queued commands, command responses, entity events and run
+events to PostgreSQL.
 
-PUDA Edge Protocol 1.0 observer: it reads RESPONSE_QUEUE, RESPONSE_IMMEDIATE and
-ENTITY_EVENTS through its own durable consumers and taps queued commands on the core subject
+PUDA Edge Protocol 1.0 observer: it reads RESPONSE_QUEUE, RESPONSE_IMMEDIATE,
+ENTITY_EVENTS and RUN_EVENTS through its own durable consumers and taps queued commands on the core subject
 puda.*.cmd.queue (a queue group, so replicas store each once). It never
 consumes COMMAND_QUEUE, never subscribes to puda.*.cmd.immediate, cmd.ping or
 update subjects, and never creates, updates or deletes streams (they belong
@@ -22,7 +23,15 @@ from nats.js.errors import NotFoundError
 from pydantic import ValidationError
 from puda import StreamSubscriber, e2e
 from puda.models import NATSMessage
-from db_client import DatabaseClient, parse_entity, parse_entity_link
+from db_client import (
+    DatabaseClient,
+    ProtocolHashMismatch,
+    parse_entity,
+    parse_entity_link,
+    parse_run_end,
+    parse_run_note,
+    parse_run_start,
+)
 
 # Load environment variables from .env file
 load_dotenv()
@@ -93,6 +102,7 @@ class NatsConfig:
 STREAM_RESPONSE_QUEUE = "RESPONSE_QUEUE"
 STREAM_RESPONSE_IMMEDIATE = "RESPONSE_IMMEDIATE"
 STREAM_ENTITY_EVENTS = "ENTITY_EVENTS"
+STREAM_RUN_EVENTS = "RUN_EVENTS"
 
 # Subject patterns to subscribe to (all machines)
 NAMESPACE = "puda"
@@ -111,6 +121,22 @@ ENTITY_EVENTS_DURABLE = "logger_entity_events"
 ENTITY_HANDLERS = {
     ENTITY_LINK_SUBJECT: (parse_entity_link, "insert_entity_link"),
     ENTITY_ADD_SUBJECT: (parse_entity, "insert_entity"),
+}
+# Run events (§12.2): one durable consumer for the three subjects of RUN_EVENTS.
+RUN_START_SUBJECT = f"{NAMESPACE}.run.start"
+RUN_NOTE_SUBJECT = f"{NAMESPACE}.run.note"
+RUN_END_SUBJECT = f"{NAMESPACE}.run.end"
+RUN_EVENTS_PATTERN = f"{NAMESPACE}.run.*"
+RUN_EVENTS_DURABLE = "logger_run_events"
+RUN_HANDLERS = {
+    RUN_START_SUBJECT: (parse_run_start, "insert_run_start"),
+    RUN_NOTE_SUBJECT: (parse_run_note, "insert_run_note"),
+    RUN_END_SUBJECT: (parse_run_end, "insert_run_end"),
+}
+# Event stream -> (filter subject, durable consumer, subject handlers)
+EVENT_STREAMS = {
+    STREAM_ENTITY_EVENTS: (ENTITY_EVENTS_PATTERN, ENTITY_EVENTS_DURABLE, ENTITY_HANDLERS),
+    STREAM_RUN_EVENTS: (RUN_EVENTS_PATTERN, RUN_EVENTS_DURABLE, RUN_HANDLERS),
 }
 
 # stream -> (subject, durable consumer, command_type)
@@ -167,13 +193,14 @@ class LoggerService(StreamSubscriber):
     # ==================== Streams (provisioner-owned) ====================
 
     async def check_streams(self):
-        """Check the provisioned response and entity streams with STREAM.INFO only.
+        """Check the provisioned response, entity and run streams with STREAM.INFO only.
 
         Never creates, updates or deletes a stream. A missing stream is a startup
         error; a mismatched stream is left unchanged and logged.
         """
         streams = [(stream, [subject], RetentionPolicy.INTEREST) for stream, (subject, _, _) in SUBSCRIPTIONS.items()]
-        streams.append((STREAM_ENTITY_EVENTS, list(ENTITY_HANDLERS), RetentionPolicy.INTEREST))
+        for stream, (_, _, handlers) in EVENT_STREAMS.items():
+            streams.append((stream, list(handlers), RetentionPolicy.INTEREST))
         for stream, subjects, retention in streams:
             try:
                 info = await self.js.stream_info(stream)
@@ -191,15 +218,15 @@ class LoggerService(StreamSubscriber):
                 )
 
     async def subscribe_stream(self, stream: str):
-        """Bind (or create) this logger's durable push consumer on a response or entity stream.
+        """Bind (or create) this logger's durable push consumer on a response, entity or run stream.
 
         Uses manual acks: the SDK's StreamSubscriber.subscribe auto-acks after the
         callback even when decryption or the database insert failed, and deletes
         the durable when it is "already bound" (dropping interest on an interest
         stream), so it is not used here.
         """
-        if stream == STREAM_ENTITY_EVENTS:
-            subject, durable = ENTITY_EVENTS_PATTERN, ENTITY_EVENTS_DURABLE
+        if stream in EVENT_STREAMS:
+            subject, durable, _ = EVENT_STREAMS[stream]
         else:
             subject, durable, _ = SUBSCRIPTIONS[stream]
         try:
@@ -227,6 +254,8 @@ class LoggerService(StreamSubscriber):
         async def callback(msg: Msg):
             if stream == STREAM_ENTITY_EVENTS:
                 await self.handle_entity_event(msg)
+            elif stream == STREAM_RUN_EVENTS:
+                await self.handle_run_event(msg)
             else:
                 await self.handle_message(msg, stream, subject)
 
@@ -320,9 +349,20 @@ class LoggerService(StreamSubscriber):
         Ack after the insert commits (a repeat is ignored by ON CONFLICT DO NOTHING),
         nak (redeliver) on decrypt/database failure, term on an invalid payload.
         """
-        handler = ENTITY_HANDLERS.get(msg.subject)
+        await self._handle_event(msg, STREAM_ENTITY_EVENTS, ENTITY_HANDLERS)
+
+    async def handle_run_event(self, msg: Msg):
+        """Store a run start, note or end from RUN_EVENTS (§12.2).
+
+        Same rules as entity events. A start whose protocol sha256 does not match
+        its commands_json is terminated and nothing is stored.
+        """
+        await self._handle_event(msg, STREAM_RUN_EVENTS, RUN_HANDLERS)
+
+    async def _handle_event(self, msg: Msg, stream: str, handlers: dict):
+        handler = handlers.get(msg.subject)
         if handler is None:
-            logger.error("Unexpected subject on %s: %s", STREAM_ENTITY_EVENTS, msg.subject)
+            logger.error("Unexpected subject on %s: %s", stream, msg.subject)
             await msg.term()
             return
         parse, insert = handler
@@ -334,6 +374,10 @@ class LoggerService(StreamSubscriber):
             return
         try:
             event = parse(payload)
+        except ProtocolHashMismatch as e:
+            logger.error("Rejected %s: %s", msg.subject, e)
+            await msg.term()
+            return
         except ValueError as e:
             logger.error("Invalid message on %s: %s", msg.subject, e)
             await msg.term()
@@ -376,7 +420,7 @@ class LoggerService(StreamSubscriber):
         await self.sync_keyring()
         if self.encryption.enabled():
             self._key_task = asyncio.create_task(self._watch_keys())
-        for stream in [*SUBSCRIPTIONS, STREAM_ENTITY_EVENTS]:
+        for stream in [*SUBSCRIPTIONS, *EVENT_STREAMS]:
             await self.subscribe_stream(stream)
         await self.subscribe_commands()
         logger.info("Logger ready (%s)", "E2EE" if self.encryption.enabled() else "plaintext")

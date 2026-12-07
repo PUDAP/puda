@@ -1,5 +1,6 @@
 """PostgreSQL database client for PUDA platform."""
 
+import hashlib
 import json
 import os
 import logging
@@ -33,6 +34,27 @@ SCHEMA_MIGRATIONS = (
     "retracts UUID, linked_at TIMESTAMP NOT NULL )",
     "CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at)",
     "CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id)",
+    # Run events (Edge Protocol 1.0 §12.2); same statements as init.sql.
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS started_at TIMESTAMP",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS username TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS user_id TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS steps TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS project_id TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS project_name TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS project_description TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_id TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_description TEXT",
+    "ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_sha256 TEXT",
+    "CREATE INDEX IF NOT EXISTS idx_run_protocol_sha256 ON run(protocol_sha256)",
+    "CREATE TABLE IF NOT EXISTS protocol ( sha256 TEXT PRIMARY KEY, commands_json TEXT NOT NULL, "
+    "first_seen TIMESTAMP NOT NULL )",
+    "CREATE TABLE IF NOT EXISTS run_note ( note_id UUID PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run(run_id), "
+    "noted_at TIMESTAMP NOT NULL, username TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL )",
+    "CREATE INDEX IF NOT EXISTS idx_run_note_run ON run_note(run_id, noted_at)",
+    "CREATE TABLE IF NOT EXISTS run_end ( run_id TEXT NOT NULL REFERENCES run(run_id), ended_at TIMESTAMP NOT NULL, "
+    "username TEXT NOT NULL, user_id TEXT NOT NULL, "
+    "status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'aborted')), error TEXT, last_step BIGINT, "
+    "PRIMARY KEY (run_id, ended_at) )",
 )
 
 # Entity event validation (docs/edge-protocol/v1.0/schemas/entity-link.schema.json, entity.schema.json)
@@ -47,6 +69,19 @@ ENTITY_KEYS = ("entity_id", "version", "kind", "label", "attributes", "username"
 ROLES = ("input", "output", "subject", "context")
 SOURCES = ("cli", "edge", "external")
 MAX_INTEGER = 2**31 - 1  # PostgreSQL INTEGER
+
+# Run event validation (§12.2): every key required, no extra keys.
+NOTE_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")  # UUIDv7
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+RUN_START_KEYS = ("run_id", "started_at", "username", "user_id", "steps", "project", "protocol")
+PROJECT_KEYS = ("project_id", "name", "description")
+PROTOCOL_KEYS = ("protocol_id", "description", "sha256", "commands_json")
+RUN_NOTE_KEYS = ("note_id", "run_id", "noted_at", "username", "user_id", "text")
+RUN_END_KEYS = ("run_id", "ended_at", "username", "user_id", "status", "error", "last_step")
+RUN_STATUSES = ("completed", "failed", "aborted")
+MAX_BIGINT = 2**63 - 1  # PostgreSQL BIGINT
+RUN_COLUMNS = ("run_id", "started_at", "username", "user_id", "steps", "project_id", "project_name",
+               "project_description", "protocol_id", "protocol_description", "protocol_sha256")
 
 
 def _check(ok: bool, field: str) -> None:
@@ -105,6 +140,80 @@ def parse_entity(payload: bytes) -> dict:
     _check(_is_str(entity["username"], nullable=True), "username")
     _check(_is_timestamp(entity["created_at"]), "created_at")
     return entity
+
+
+class ProtocolHashMismatch(ValueError):
+    """protocol.sha256 is not the SHA-256 of the UTF-8 bytes of commands_json."""
+
+
+def _exact(obj, keys: tuple, what: str) -> dict:
+    _check(isinstance(obj, dict), what)
+    _check(set(obj) == set(keys), f"{what}, expected exactly the keys {list(keys)} (got {sorted(obj)})")
+    return obj
+
+
+def _run_common(event: dict) -> None:
+    _check(_is_str(event["run_id"]) and event["run_id"] != "", "run_id")
+    _check(_is_str(event["username"]), "username")
+    _check(_is_str(event["user_id"]), "user_id")
+
+
+def parse_run_start(payload: bytes) -> dict:
+    """Parse and validate puda.run.start; return a flat run row plus "protocol"
+    ({sha256, commands_json} or None). Raise ValueError (ProtocolHashMismatch for a
+    wrong sha256) if invalid."""
+    start = _exact(json.loads(payload), RUN_START_KEYS, "payload")
+    _run_common(start)
+    _check(_is_timestamp(start["started_at"]), "started_at")
+    _check(_is_str(start["steps"], nullable=True), "steps")
+    project = _exact(start["project"], PROJECT_KEYS, "project")
+    _check(_is_str(project["project_id"]), "project.project_id")
+    _check(_is_str(project["name"]), "project.name")
+    _check(_is_str(project["description"], nullable=True), "project.description")
+    row = {
+        "run_id": start["run_id"], "started_at": start["started_at"], "username": start["username"],
+        "user_id": start["user_id"], "steps": start["steps"], "project_id": project["project_id"],
+        "project_name": project["name"], "project_description": project["description"],
+        "protocol_id": None, "protocol_description": None, "protocol_sha256": None, "protocol": None,
+    }
+    protocol = start["protocol"]
+    if protocol is not None:
+        _exact(protocol, PROTOCOL_KEYS, "protocol")
+        _check(_is_str(protocol["protocol_id"]), "protocol.protocol_id")
+        _check(_is_str(protocol["description"], nullable=True), "protocol.description")
+        _check(_is_str(protocol["sha256"], SHA256_RE), "protocol.sha256")
+        _check(_is_str(protocol["commands_json"]), "protocol.commands_json")
+        if hashlib.sha256(protocol["commands_json"].encode("utf-8")).hexdigest() != protocol["sha256"]:
+            raise ProtocolHashMismatch("protocol.sha256 does not match commands_json")
+        row.update(
+            protocol_id=protocol["protocol_id"], protocol_description=protocol["description"],
+            protocol_sha256=protocol["sha256"],
+            protocol={"sha256": protocol["sha256"], "commands_json": protocol["commands_json"]},
+        )
+    return row
+
+
+def parse_run_note(payload: bytes) -> dict:
+    """Parse and validate puda.run.note; raise ValueError if invalid."""
+    note = _exact(json.loads(payload), RUN_NOTE_KEYS, "payload")
+    _run_common(note)
+    _check(_is_str(note["note_id"], NOTE_ID_RE), "note_id")
+    _check(_is_timestamp(note["noted_at"]), "noted_at")
+    _check(_is_str(note["text"]) and note["text"] != "", "text")
+    return note
+
+
+def parse_run_end(payload: bytes) -> dict:
+    """Parse and validate puda.run.end; raise ValueError if invalid."""
+    end = _exact(json.loads(payload), RUN_END_KEYS, "payload")
+    _run_common(end)
+    _check(_is_timestamp(end["ended_at"]), "ended_at")
+    _check(end["status"] in RUN_STATUSES, "status")
+    _check(_is_str(end["error"], nullable=True), "error")
+    step = end["last_step"]
+    _check(step is None or (isinstance(step, int) and not isinstance(step, bool)
+                            and -MAX_BIGINT - 1 <= step <= MAX_BIGINT), "last_step")
+    return end
 
 
 def valid_command_id(value):
@@ -341,3 +450,60 @@ class DatabaseClient:
             params,
         )])
         logger.info("Inserted entity %s version %s", entity['entity_id'], entity['version'])
+
+    # ---- Run events (§12.2): any order; the run row may already exist as a placeholder ----
+
+    def insert_run_start(self, start: dict) -> None:
+        """Insert a validated start (parse_run_start).
+
+        The protocol's commands_json is stored once per sha256. The run row may
+        already exist as a bare placeholder (created by a command, link, note or
+        end that arrived first): it is filled in. Once a start is stored, later
+        starts for the same run_id (redeliveries, or the reused "manual" run ID)
+        change nothing: the first start wins.
+        """
+        statements = []
+        if start['protocol'] is not None:
+            statements.append((
+                "INSERT INTO protocol (sha256, commands_json, first_seen) "
+                "VALUES (%(sha256)s, %(commands_json)s, %(first_seen)s) ON CONFLICT (sha256) DO NOTHING",
+                {**start['protocol'], 'first_seen': start['started_at']},
+            ))
+        columns = ", ".join(RUN_COLUMNS)
+        values = ", ".join(f"%({column})s" for column in RUN_COLUMNS)
+        updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in RUN_COLUMNS[1:])
+        statements.append((
+            f"INSERT INTO run ({columns}) VALUES ({values}) "
+            f"ON CONFLICT (run_id) DO UPDATE SET {updates} WHERE run.started_at IS NULL",
+            {column: start[column] for column in RUN_COLUMNS},
+        ))
+        self._write(statements)
+        logger.info("Inserted run start %s", start['run_id'])
+
+    def insert_run_note(self, note: dict) -> None:
+        """Insert a validated note (parse_run_note); a repeated note_id is ignored."""
+        self._write([
+            ("INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
+             {'run_id': note['run_id']}),
+            (
+                "INSERT INTO run_note (note_id, run_id, noted_at, username, user_id, text) "
+                "VALUES (%(note_id)s, %(run_id)s, %(noted_at)s, %(username)s, %(user_id)s, %(text)s) "
+                "ON CONFLICT (note_id) DO NOTHING",
+                {key: note[key] for key in RUN_NOTE_KEYS},
+            ),
+        ])
+        logger.info("Inserted run note %s", note['note_id'])
+
+    def insert_run_end(self, end: dict) -> None:
+        """Insert a validated end (parse_run_end); a repeated (run_id, ended_at) is ignored."""
+        self._write([
+            ("INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
+             {'run_id': end['run_id']}),
+            (
+                "INSERT INTO run_end (run_id, ended_at, username, user_id, status, error, last_step) "
+                "VALUES (%(run_id)s, %(ended_at)s, %(username)s, %(user_id)s, %(status)s, %(error)s, "
+                "%(last_step)s) ON CONFLICT (run_id, ended_at) DO NOTHING",
+                {key: end[key] for key in RUN_END_KEYS},
+            ),
+        ])
+        logger.info("Inserted run end %s at %s", end['run_id'], end['ended_at'])
