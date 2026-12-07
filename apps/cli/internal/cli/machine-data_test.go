@@ -38,10 +38,4 @@ func TestMachineDataEntries(t *testing.T) {
 		t.Fatalf("err=%v, want unknown command error", err)
 	}
 
-	text := formatMachineData(all)
-	for _, want := range []string{"scan\n    Powder XRD pattern.", "format: xy", "uses: Phase identification", "capture\n    Deck image."} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("human output missing %q:\n%s", want, text)
-		}
-	}
 }

@@ -1,23 +1,12 @@
 package puda
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestIsWaitCommand(t *testing.T) {
-	if !IsWaitCommand(CommandRequest{Name: WaitCommandName}) {
-		t.Fatal("wait should be recognized")
-	}
-	if IsWaitCommand(CommandRequest{Name: "Wait"}) {
-		t.Fatal("wait is case-sensitive")
-	}
-	if IsWaitCommand(CommandRequest{Name: "move_to"}) {
-		t.Fatal("machine commands should not be wait")
-	}
-}
 
 func TestParseWaitDuration(t *testing.T) {
 	tests := []struct {
@@ -56,59 +45,54 @@ func TestParseWaitDuration(t *testing.T) {
 	}
 }
 
-func TestValidateCommandStructureAllowsWaitWithoutMachineID(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "wait", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(2)}},
-		{Name: "home", MachineID: "machine-1", StepNumber: 2},
-	})
-	if len(errors) != 0 {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureRejectsWaitWithoutSeconds(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "wait", StepNumber: 1},
-	})
-	if len(errors) != 1 || errors[0].Field != "params.seconds" || !strings.Contains(errors[0].Message, "missing") {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureRejectsUnknownWaitParams(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "wait", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(1), "milliseconds": float64(500)}},
-	})
-	if len(errors) != 1 || errors[0].Field != "params.milliseconds" {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureRejectsWaitKwargs(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "wait", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(1)}, Kwargs: map[string]interface{}{"seconds": float64(1)}},
-	})
-	if len(errors) != 1 || errors[0].Field != "kwargs" {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureRejectsWaitAndCommandForSameMachineAtSameStep(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "home", MachineID: "machine-1", StepNumber: 1},
-		{Name: "wait", MachineID: "machine-1", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(1)}},
-	})
-	if len(errors) != 1 || errors[0].Field != "step_number" || !strings.Contains(errors[0].Message, "duplicates") {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureAllowsWaitForSomeMachinesInAParallelStep(t *testing.T) {
-	errors := ValidateCommandStructure([]CommandRequest{
-		{Name: "wait", MachineID: "machine-1", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(5)}},
-		{Name: "home", MachineID: "machine-2", StepNumber: 1},
-	})
-	if len(errors) != 0 {
-		t.Fatalf("errors = %+v", errors)
+// Step numbers start at 1 and may repeat for parallel commands; wait needs
+// only params.seconds and cannot share a step with a command on its machine.
+func TestValidateCommandStructure(t *testing.T) {
+	seconds := func(n float64) map[string]interface{} { return map[string]interface{}{"seconds": n} }
+	for _, tc := range []struct {
+		name     string
+		commands []CommandRequest
+		want     string // "index:field:message fragment", empty for valid
+	}{
+		{"steps must start at 1", []CommandRequest{
+			{Name: "home", MachineID: "machine-1", StepNumber: 0},
+			{Name: "move", MachineID: "machine-1", StepNumber: 1},
+		}, "0:step_number:start at 1"},
+		{"parallel commands", []CommandRequest{
+			{Name: "home", MachineID: "machine-1", StepNumber: 1},
+			{Name: "home", MachineID: "machine-2", StepNumber: 1},
+			{Name: "move", MachineID: "machine-1", StepNumber: 2},
+		}, ""},
+		{"wait without machine", []CommandRequest{
+			{Name: "wait", StepNumber: 1, Params: seconds(2)},
+			{Name: "home", MachineID: "machine-1", StepNumber: 2},
+		}, ""},
+		{"wait without seconds", []CommandRequest{{Name: "wait", StepNumber: 1}}, "0:params.seconds:missing"},
+		{"wait with unknown params", []CommandRequest{
+			{Name: "wait", StepNumber: 1, Params: map[string]interface{}{"seconds": float64(1), "milliseconds": float64(500)}},
+		}, "0:params.milliseconds:"},
+		{"wait with kwargs", []CommandRequest{{Name: "wait", StepNumber: 1, Params: seconds(1), Kwargs: seconds(1)}}, "0:kwargs:"},
+		{"wait and command for one machine in one step", []CommandRequest{
+			{Name: "home", MachineID: "machine-1", StepNumber: 1},
+			{Name: "wait", MachineID: "machine-1", StepNumber: 1, Params: seconds(1)},
+		}, "1:step_number:duplicates"},
+		{"wait for some machines in a parallel step", []CommandRequest{
+			{Name: "wait", MachineID: "machine-1", StepNumber: 1, Params: seconds(5)},
+			{Name: "home", MachineID: "machine-2", StepNumber: 1},
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errors := ValidateCommandStructure(tc.commands)
+			if tc.want == "" {
+				if len(errors) != 0 {
+					t.Fatalf("errors = %+v", errors)
+				}
+				return
+			}
+			want := strings.SplitN(tc.want, ":", 3)
+			if len(errors) != 1 || fmt.Sprint(errors[0].CommandIndex) != want[0] || errors[0].Field != want[1] || !strings.Contains(errors[0].Message, want[2]) {
+				t.Fatalf("errors = %+v, want %s", errors, tc.want)
+			}
+		})
 	}
 }

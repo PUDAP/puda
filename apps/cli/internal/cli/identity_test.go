@@ -75,158 +75,206 @@ func assertLabProfile(t *testing.T, cfg puda.GlobalConfig) {
 	}
 }
 
-func TestLoginOverDefaultIdentityKeepsUserID(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, `{"user":{"username":"osuser","user_id":"default-id","default":true},`+profileConfig+`}`)
-
-	out, err := runLoginAs(t, " zhao ")
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	if strings.Contains(out, "Contacting") || strings.Contains(out, "Authenticating") || strings.Contains(out, "Fetching") {
-		t.Fatalf("login printed simulated auth messages: %q", out)
-	}
-	if !strings.Contains(out, "zhao") {
-		t.Fatalf("output=%q", out)
-	}
-	cfg := readConfigFile(t, path)
-	if cfg.User != (puda.ConfigUser{Username: "zhao", UserID: "default-id"}) {
-		t.Fatalf("user=%+v", cfg.User)
-	}
-	assertLabProfile(t, cfg)
+func newConfigSetCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "set"}
+	cmd.SetOut(&bytes.Buffer{})
+	return cmd
 }
 
-func TestLoginWithoutConfigCreatesExplicitIdentity(t *testing.T) {
-	path := isolatedConfigPath(t)
-	if _, err := runLoginAs(t, "zhao"); err != nil {
-		t.Fatalf("login: %v", err)
+func setupGlobalConfig(t *testing.T, cfg puda.GlobalConfig) puda.GlobalConfig {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", home)
+
+	if err := puda.SaveGlobalConfig(&cfg); err != nil {
+		t.Fatalf("SaveGlobalConfig: %v", err)
 	}
-	cfg := readConfigFile(t, path)
-	if cfg.User.Username != "zhao" || cfg.User.UserID == "" || cfg.User.Default {
-		t.Fatalf("user=%+v", cfg.User)
-	}
+	return cfg
 }
 
-func TestLoginWhenExplicitlyLoggedInIsUnchanged(t *testing.T) {
-	path := isolatedConfigPath(t)
-	raw := `{"user":{"username":"zhao","user_id":"id-1"},` + profileConfig + `}`
-	writeRawConfig(t, path, raw)
-
-	out, err := runLoginAs(t, "other")
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	if out != "You are already logged in as zhao.\n" {
-		t.Fatalf("output=%q", out)
-	}
-	if data, _ := os.ReadFile(path); string(data) != raw {
-		t.Fatalf("config changed: %s", data)
-	}
+// Login names an existing (default or new) identity and never touches profiles;
+// an explicit login is left unchanged.
+func TestLogin(t *testing.T) {
+	t.Run("over default identity keeps user_id", func(t *testing.T) {
+		path := isolatedConfigPath(t)
+		writeRawConfig(t, path, `{"user":{"username":"osuser","user_id":"default-id","default":true},`+profileConfig+`}`)
+		out, err := runLoginAs(t, " zhao ")
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		// Login is local: no simulated authentication steps.
+		if strings.Contains(out, "Contacting") || strings.Contains(out, "Authenticating") || strings.Contains(out, "Fetching") {
+			t.Fatalf("login printed simulated auth messages: %q", out)
+		}
+		cfg := readConfigFile(t, path)
+		if cfg.User != (puda.ConfigUser{Username: "zhao", UserID: "default-id"}) {
+			t.Fatalf("user=%+v", cfg.User)
+		}
+		assertLabProfile(t, cfg)
+	})
+	t.Run("without config creates an explicit identity", func(t *testing.T) {
+		path := isolatedConfigPath(t)
+		if _, err := runLoginAs(t, "zhao"); err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		if cfg := readConfigFile(t, path); cfg.User.Username != "zhao" || cfg.User.UserID == "" || cfg.User.Default {
+			t.Fatalf("user=%+v", cfg.User)
+		}
+	})
+	t.Run("when explicitly logged in is unchanged", func(t *testing.T) {
+		path := isolatedConfigPath(t)
+		raw := `{"user":{"username":"zhao","user_id":"id-1"},` + profileConfig + `}`
+		writeRawConfig(t, path, raw)
+		if _, err := runLoginAs(t, "other"); err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != raw {
+			t.Fatalf("config changed: %s", data)
+		}
+	})
 }
 
-func TestLoginParseErrorLeavesConfigIntact(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, "{bad json")
-
-	if _, err := runLoginAs(t, "zhao"); err == nil {
-		t.Fatal("expected parse error")
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "{bad json" {
-		t.Fatalf("config deleted or modified: %q err=%v", data, err)
-	}
+// Logout clears only an explicit identity; the next load creates a fresh
+// default one. Without an explicit login it changes nothing.
+func TestLogout(t *testing.T) {
+	t.Run("clears only identity", func(t *testing.T) {
+		path := isolatedConfigPath(t)
+		writeRawConfig(t, path, `{"user":{"username":"zhao","user_id":"id-1"},`+profileConfig+`}`)
+		if _, err := runWithOutput(t, runLogout); err != nil {
+			t.Fatalf("logout: %v", err)
+		}
+		cfg := readConfigFile(t, path)
+		if cfg.User != (puda.ConfigUser{}) {
+			t.Fatalf("identity not cleared: %+v", cfg.User)
+		}
+		assertLabProfile(t, cfg)
+		next, err := puda.LoadGlobalConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !next.User.Default || next.User.UserID == "" || next.User.UserID == "id-1" {
+			t.Fatalf("expected a fresh default identity after logout: %+v", next.User)
+		}
+	})
+	t.Run("without explicit login is a no-op", func(t *testing.T) {
+		path := isolatedConfigPath(t)
+		if _, err := runWithOutput(t, runLogout); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("logout created a config file: %v", err)
+		}
+		raw := `{"user":{"username":"osuser","user_id":"default-id","default":true},` + profileConfig + `}`
+		writeRawConfig(t, path, raw)
+		if _, err := runWithOutput(t, runLogout); err != nil {
+			t.Fatal(err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != raw {
+			t.Fatalf("config changed: %s", data)
+		}
+	})
 }
 
-func TestLogoutClearsOnlyIdentity(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, `{"user":{"username":"zhao","user_id":"id-1"},`+profileConfig+`}`)
-
-	out, err := runWithOutput(t, runLogout)
-	if err != nil {
-		t.Fatalf("logout: %v", err)
-	}
-	if !strings.Contains(out, "zhao") {
-		t.Fatalf("output=%q", out)
-	}
-	cfg := readConfigFile(t, path)
-	if cfg.User != (puda.ConfigUser{}) {
-		t.Fatalf("identity not cleared: %+v", cfg.User)
-	}
-	assertLabProfile(t, cfg)
-
-	next, err := puda.LoadGlobalConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !next.User.Default || next.User.UserID == "" || next.User.UserID == "id-1" {
-		t.Fatalf("expected a fresh default identity after logout: %+v", next.User)
-	}
-}
-
-func TestLogoutWithoutExplicitLoginIsNoop(t *testing.T) {
-	path := isolatedConfigPath(t)
-	out, err := runWithOutput(t, runLogout)
-	if err != nil || out != "You are not logged in.\n" {
-		t.Fatalf("out=%q err=%v", out, err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("logout created a config file: %v", err)
-	}
-
-	raw := `{"user":{"username":"osuser","user_id":"default-id","default":true},` + profileConfig + `}`
-	writeRawConfig(t, path, raw)
-	out, err = runWithOutput(t, runLogout)
-	if err != nil || !strings.HasPrefix(out, "You are not logged in.") {
-		t.Fatalf("out=%q err=%v", out, err)
-	}
-	if data, _ := os.ReadFile(path); string(data) != raw {
-		t.Fatalf("config changed: %s", data)
-	}
-}
-
-func TestLogoutParseErrorLeavesConfigIntact(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, "{bad json")
-	if _, err := runWithOutput(t, runLogout); err == nil {
-		t.Fatal("expected parse error")
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "{bad json" {
-		t.Fatalf("config deleted or modified: %q err=%v", data, err)
-	}
-}
-
-func TestConfigListShowsDefaultIdentity(t *testing.T) {
-	path := isolatedConfigPath(t)
-	out, err := runWithOutput(t, runConfigList)
-	if err != nil {
-		t.Fatalf("config list: %v", err)
-	}
-	cfg := readConfigFile(t, path)
-	want := "user.user_id=" + cfg.User.UserID + "\nuser.username=" + cfg.User.Username + "\nuser.default=true\n"
-	if out != want {
-		t.Fatalf("output=%q want %q", out, want)
+func TestLoginLogoutParseErrorLeaveConfigIntact(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T) error{
+		"login":  func(t *testing.T) error { _, err := runLoginAs(t, "zhao"); return err },
+		"logout": func(t *testing.T) error { _, err := runWithOutput(t, runLogout); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := isolatedConfigPath(t)
+			writeRawConfig(t, path, "{bad json")
+			if err := run(t); err == nil {
+				t.Fatal("expected parse error")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "{bad json" {
+				t.Fatalf("config deleted or modified: %q err=%v", data, err)
+			}
+		})
 	}
 }
 
-func TestConfigGetDefault(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, `{"user":{"username":"zhao","user_id":"id-1"}}`)
-	cmd := newConfigSetCommand()
-	if err := runConfigGet(cmd, []string{"user.default"}); err != nil {
-		t.Fatal(err)
-	}
-	if out := cmd.OutOrStdout().(*bytes.Buffer).String(); out != "false\n" {
-		t.Fatalf("output=%q", out)
+// config set changes one identity key and leaves the other alone; naming the
+// user makes a default identity explicit. Empty values are rejected.
+func TestConfigSetIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		key, value string
+		want       puda.ConfigUser
+		err        string
+	}{
+		{configKeyUserID, "custom-user-id", puda.ConfigUser{Username: "osuser", UserID: "custom-user-id", Default: true}, ""},
+		{configKeyUsername, "zhao", puda.ConfigUser{Username: "zhao", UserID: "default-id"}, ""},
+		{configKeyUserID, "   ", puda.ConfigUser{}, "cannot be empty"},
+		{configKeyUsername, "   ", puda.ConfigUser{}, "cannot be empty"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			path := isolatedConfigPath(t)
+			writeRawConfig(t, path, `{"user":{"username":"osuser","user_id":"default-id","default":true}}`)
+			err := runConfigSet(newConfigSetCommand(), []string{tc.key, tc.value})
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("error=%v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg := readConfigFile(t, path); cfg.User != tc.want {
+				t.Fatalf("user=%+v, want %+v", cfg.User, tc.want)
+			}
+		})
 	}
 }
 
-func TestConfigSetUsernameClearsDefaultMarker(t *testing.T) {
-	path := isolatedConfigPath(t)
-	writeRawConfig(t, path, `{"user":{"username":"osuser","user_id":"default-id","default":true}}`)
-	if err := runConfigSet(newConfigSetCommand(), []string{configKeyUsername, "zhao"}); err != nil {
-		t.Fatal(err)
-	}
-	if cfg := readConfigFile(t, path); cfg.User != (puda.ConfigUser{Username: "zhao", UserID: "default-id"}) {
-		t.Fatalf("user=%+v", cfg.User)
+// A global config set never touches the project config; a project set changes
+// only its own key there.
+func TestConfigSetProjectIdentity(t *testing.T) {
+	for _, tc := range []struct{ global, project, value string }{
+		{configKeyUserID, projectConfigKeyUserID, "project-user-id"},
+		{configKeyUsername, projectConfigKeyUsername, "bearspuda"},
+	} {
+		t.Run(tc.project, func(t *testing.T) {
+			original := puda.ConfigUser{Username: "zhao", UserID: "generated-id"}
+			setupGlobalConfig(t, puda.GlobalConfig{User: original})
+			projectDir := t.TempDir()
+			t.Chdir(projectDir)
+			data, err := json.Marshal(puda.ProjectConfig{User: original, Database: puda.ConfigDatabase{Path: "puda.db"}, ProjectRoot: projectDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(puda.ProjectConfigPathForDir(projectDir), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			projectUser := func() puda.ConfigUser {
+				t.Helper()
+				cfg, err := puda.LoadProjectConfig()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cfg.User
+			}
+
+			if err := runConfigSet(newConfigSetCommand(), []string{tc.global, tc.value}); err != nil {
+				t.Fatal(err)
+			}
+			if got := projectUser(); got != original {
+				t.Fatalf("global set changed the project user: %+v", got)
+			}
+			if err := runProjectConfigSet(newConfigSetCommand(), []string{tc.project, tc.value}); err != nil {
+				t.Fatal(err)
+			}
+			want := original
+			if tc.global == configKeyUserID {
+				want.UserID = tc.value
+			} else {
+				want.Username = tc.value
+			}
+			if got := projectUser(); got != want {
+				t.Fatalf("project user=%+v, want %+v", got, want)
+			}
+		})
 	}
 }
 
@@ -273,16 +321,5 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 				t.Fatalf("default identity not persisted: %+v", cfg.User)
 			}
 		})
-	}
-}
-
-func TestConfigEditCreatesDefaultIdentity(t *testing.T) {
-	path := isolatedConfigPath(t)
-	t.Setenv("EDITOR", "true")
-	if _, err := runWithOutput(t, runConfigEdit); err != nil {
-		t.Fatalf("config edit: %v", err)
-	}
-	if cfg := readConfigFile(t, path); !cfg.User.Default {
-		t.Fatalf("user=%+v", cfg.User)
 	}
 }

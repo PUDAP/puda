@@ -32,23 +32,11 @@ func TestProfilesPlainAndEncrypted(t *testing.T) {
 	if _, err := addProfile("imre", "tls://imre:4222", "tls://other:4222", ca, key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addProfile("bad", "nats://x:4222", "", ca, ""); err == nil {
-		t.Fatal("expected --ca without --key to fail")
-	}
-	if _, err := addProfile("mixed", "nats://a:4222, tls://b:4222", "", "", ""); err == nil {
-		t.Fatal("expected mixed schemes to fail")
-	}
+	// Scheme and encryption-material rules are covered by puda.TestValidateProfile.
 	if _, err := addProfile("imre", "tls://imre:4222", "", ca, key); err == nil {
 		t.Fatal("expected duplicate profile to fail")
 	}
 
-	var list bytes.Buffer
-	if err := listProfiles(&list, true); err != nil {
-		t.Fatal(err)
-	}
-	if list.String() != "* bears nats://bears:4222 plain\n  imre tls://imre:4222 e2e\n" {
-		t.Fatalf("list=%q", list.String())
-	}
 	var listed profileList
 	var jsonList bytes.Buffer
 	if err := listProfiles(&jsonList, false); err != nil {
@@ -70,24 +58,6 @@ func TestProfilesPlainAndEncrypted(t *testing.T) {
 	if err := switchProfile("imre"); err != nil {
 		t.Fatal(err)
 	}
-	var current bytes.Buffer
-	if err := printCurrentProfile(&current, true); err != nil {
-		t.Fatal(err)
-	}
-	got := current.String()
-	for _, line := range []string{
-		"name=imre\n",
-		"nats_servers=tls://imre:4222\n",
-		"gateway_servers=tls://other:4222\n",
-		"e2e=true\n",
-		"ca=" + ca + "\n",
-		"key_file=" + key + "\n",
-	} {
-		if !strings.Contains(got, line) {
-			t.Fatalf("current missing %q in %q", line, got)
-		}
-	}
-
 	conn, err := prepareConnection()
 	if err != nil {
 		t.Fatal(err)

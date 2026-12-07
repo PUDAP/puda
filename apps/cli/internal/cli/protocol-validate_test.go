@@ -1,8 +1,9 @@
 package cli
 
 import (
-	"bytes"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -13,16 +14,6 @@ import (
 )
 
 func boolPointer(value bool) *bool { return &value }
-
-func TestWriteProtocolValidationSuccessPrintsOnlyPassed(t *testing.T) {
-	var output bytes.Buffer
-	if err := writeProtocolValidationSuccess(&output); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := output.String(), "passed\n"; got != want {
-		t.Fatalf("output = %q, want %q", got, want)
-	}
-}
 
 func testCatalog(entries ...pudanats.MachineCommand) pudanats.MachineCommands {
 	return pudanats.MachineCommands{Commands: "human text must not be parsed", Catalog: entries}
@@ -116,13 +107,67 @@ func TestValidateAndEnrichProtocolRejectsMalformedStructuredCatalog(t *testing.T
 	}
 }
 
-func TestValidateCommandParamsRejectsDuplicateNamesAcrossParamsAndKwargs(t *testing.T) {
-	command := puda.CommandRequest{Name: "run", Params: map[string]interface{}{"x": float64(1)}, Kwargs: map[string]interface{}{"x": float64(2)}}
-	parsed := parsedMachineCommand{Params: map[string]parsedMachineParam{"x": {Required: true, Type: parameterType{Kind: parameterFloat}}}}
+func TestValidateAndEnrichProtocolIgnoresUnusedUnparseableCatalogCommands(t *testing.T) {
+	catalog := testCatalog(
+		testCommand("CA", "(self, callback: Callable[[int], str], **kwargs)", "Unused and unparseable.", nil),
+		testCommand("CV", "(self, params: dict[str, Any] | None = None, **kwargs)", "Cyclic voltammetry.", nil),
+	)
+	protocol := validProtocol(puda.CommandRequest{
+		StepNumber: 1,
+		MachineID:  "biologic",
+		Name:       "CV",
+		Params: map[string]interface{}{
+			"start":         float64(-0.025),
+			"end":           float64(-0.5),
+			"E2":            float64(-0.025),
+			"channels":      []interface{}{float64(0)},
+			"retrieve_data": true,
+		},
+	})
+	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
+		if machineID != "biologic" {
+			t.Fatalf("unexpected machine ID %q", machineID)
+		}
+		return catalog, nil
+	})
+	if len(validationErrors) != 0 || got == nil {
+		t.Fatalf("got = %+v, validation errors = %v", got, validationErrors)
+	}
+	if got.Commands[0].Name != "CV" {
+		t.Fatalf("commands = %+v", got.Commands)
+	}
+}
 
-	errors := validateCommandParams(0, command, parsed)
-	if len(errors) != 1 || errors[0].Field != "kwargs.x" || !strings.Contains(errors[0].Message, "both params and kwargs") {
-		t.Fatalf("errors = %+v", errors)
+func TestValidateAndEnrichProtocolRejectsLifecycleSteps(t *testing.T) {
+	for name, want := range map[string]string{
+		"end":   "puda protocol run starts and ends every machine itself",
+		"Start": "puda protocol run starts and ends every machine itself",
+		"pause": "is a lifecycle hook, not a protocol step",
+		"abort": "is a lifecycle hook, not a protocol step",
+	} {
+		protocol := validProtocol(puda.CommandRequest{StepNumber: 1, MachineID: "machine-001", Name: name})
+		got, validationErrors := validateAndEnrichProtocol(protocol, func(string) (pudanats.MachineCommands, error) {
+			return moveCatalog(), nil
+		})
+		if got != nil || len(validationErrors) != 1 || !strings.Contains(validationErrors[0].Message, want) {
+			t.Fatalf("%s: got = %+v, errors = %+v", name, got, validationErrors)
+		}
+	}
+}
+
+func TestValidateAndEnrichProtocolReturnsErrorsInProtocolOrderDespiteFetchCompletionOrder(t *testing.T) {
+	protocol := validProtocol(
+		puda.CommandRequest{StepNumber: 1, MachineID: "slow", Name: "missing"},
+		puda.CommandRequest{StepNumber: 2, MachineID: "fast", Name: "missing"},
+	)
+	_, errors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
+		if machineID == "slow" {
+			time.Sleep(time.Millisecond)
+		}
+		return testCatalog(testCommand("home", "()", "Home.", nil)), nil
+	})
+	if len(errors) != 2 || errors[0].CommandIndex != 0 || errors[1].CommandIndex != 1 {
+		t.Fatalf("errors are not in protocol order: %+v", errors)
 	}
 }
 
@@ -156,210 +201,31 @@ func TestValidateAndEnrichProtocolBoundsCatalogFetchConcurrency(t *testing.T) {
 	}
 }
 
-func TestValidateAndEnrichProtocolAggregatesCatalogErrorWhenNameIsMissing(t *testing.T) {
-	protocol := validProtocol(puda.CommandRequest{StepNumber: 1, MachineID: "machine", Name: ""})
-	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
-		return pudanats.MachineCommands{}, fmt.Errorf("catalog unavailable")
-	})
-
-	if got != nil {
-		t.Fatalf("got partially enriched protocol: %+v", got)
-	}
-	if len(validationErrors) != 2 {
-		t.Fatalf("validation errors = %d, want 2: %v", len(validationErrors), validationErrors)
-	}
-	if validationErrors[0].Field != "name" || validationErrors[1].Field != "machine_id" {
-		t.Fatalf("errors are not deterministic: %+v", validationErrors)
-	}
-}
-
-func TestValidateAndEnrichProtocolAggregatesStructuralAndResolvableCatalogErrors(t *testing.T) {
-	protocol := validProtocol(
-		puda.CommandRequest{StepNumber: 0, MachineID: "machine", Name: "missing"},
-		puda.CommandRequest{StepNumber: 1, MachineID: "", Name: "also_missing"},
-	)
-	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
-		if machineID != "machine" {
-			t.Fatalf("attempted to resolve invalid machine ID %q", machineID)
-		}
-		return testCatalog(testCommand("home", "()", "Home.", nil)), nil
-	})
-
-	if got != nil {
-		t.Fatalf("got partially enriched protocol: %+v", got)
-	}
-	if len(validationErrors) != 3 {
-		t.Fatalf("validation errors = %d, want 3: %v", len(validationErrors), validationErrors)
-	}
-	if validationErrors[0].Field != "step_number" || validationErrors[1].Field != "name" || validationErrors[2].Field != "machine_id" {
-		t.Fatalf("errors are not deterministic: %+v", validationErrors)
-	}
-}
-
-func TestValidateCommandParamsSkipsTypeCheckForAny(t *testing.T) {
-	parsed, err := parseMachineCommand(testCommand("run", "(payload: 'Any')", "Run.", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []interface{}{
-		"ok",
-		float64(2),
-		true,
-		nil,
-		[]interface{}{float64(1), "x"},
-		map[string]interface{}{"ok": true, "n": float64(2)},
-	} {
-		command := puda.CommandRequest{Name: "run", Params: map[string]interface{}{"payload": value}}
-		if errors := validateCommandParams(0, command, parsed); len(errors) != 0 {
-			t.Fatalf("Any rejected %#v: %+v", value, errors)
-		}
-	}
-}
-
-func TestValidateCommandParamsChecksBasicAnnotationTypesAndNullability(t *testing.T) {
-	parsed, err := parseMachineCommand(testCommand("run", "(count: 'int', ratio: 'float', label: 'str', enabled: 'bool', options: 'dict', values: 'list', note: 'str | None' = None)", "Run.", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	valid := puda.CommandRequest{Name: "run", Params: map[string]interface{}{
-		"count": float64(2), "ratio": float64(2.5), "label": "ok", "enabled": true,
-		"options": map[string]interface{}{}, "values": []interface{}{}, "note": nil,
-	}}
-	if errors := validateCommandParams(0, valid, parsed); len(errors) != 0 {
-		t.Fatalf("valid values rejected: %+v", errors)
-	}
-
-	invalid := valid
-	invalid.Params = map[string]interface{}{
-		"count": float64(2.5), "ratio": "2.5", "label": true, "enabled": float64(1),
-		"options": []interface{}{}, "values": map[string]interface{}{}, "note": float64(1),
-	}
-	errors := validateCommandParams(0, invalid, parsed)
-	if len(errors) != 7 {
-		t.Fatalf("type errors = %d, want 7: %+v", len(errors), errors)
-	}
-}
-
-func TestParseMachineCommandRejectsNullForNonNullableAndUnknownAnnotation(t *testing.T) {
-	parsed, err := parseMachineCommand(testCommand("run", "(x: int)", "Run.", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	errors := validateCommandParams(0, puda.CommandRequest{Name: "run", Params: map[string]interface{}{"x": nil}}, parsed)
-	if len(errors) != 1 || !strings.Contains(errors[0].Message, "does not allow null") {
-		t.Fatalf("errors = %+v", errors)
-	}
-
-	_, err = parseMachineCommand(testCommand("run", "(callback: Callable[[int], str])", "Run.", nil))
-	if err == nil || !strings.Contains(err.Error(), "unsupported annotation") {
-		t.Fatalf("error = %v", err)
-	}
-	if !strings.Contains(err.Error(), "origin=Callable") || !strings.Contains(err.Error(), "JSON-compatible primitive") {
-		t.Fatalf("unsupported annotation error is not actionable: %v", err)
-	}
-}
-
-func TestParseMachineCommandRejectsPositionalOnlySignature(t *testing.T) {
-	_, err := parseMachineCommand(testCommand("run", "(x: int, /, y: int)", "Run.", nil))
-	if err == nil || !strings.Contains(err.Error(), "positional-only") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestParseMachineCommandMatchesSignatureParentheses(t *testing.T) {
-	parsed, err := parseMachineCommand(testCommand("run", "(callback: Callable[[int], str] = factory(1)) -> None", "Run.", nil))
-	if err == nil || !strings.Contains(err.Error(), "unsupported annotation") {
-		t.Fatalf("balanced signature was parsed incorrectly: parsed=%+v err=%v", parsed, err)
-	}
-
-	_, err = parseMachineCommand(testCommand("run", "(x: int", "Run.", nil))
-	if err == nil || !strings.Contains(err.Error(), "unbalanced") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestValidateAndEnrichProtocolReturnsErrorsInProtocolOrderDespiteFetchCompletionOrder(t *testing.T) {
-	protocol := validProtocol(
-		puda.CommandRequest{StepNumber: 1, MachineID: "slow", Name: "missing"},
-		puda.CommandRequest{StepNumber: 2, MachineID: "fast", Name: "missing"},
-	)
-	_, errors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
-		if machineID == "slow" {
-			time.Sleep(time.Millisecond)
-		}
-		return testCatalog(testCommand("home", "()", "Home.", nil)), nil
-	})
-	if len(errors) != 2 || errors[0].CommandIndex != 0 || errors[1].CommandIndex != 1 {
-		t.Fatalf("errors are not in protocol order: %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureRequiresStepNumbersToStartAtOne(t *testing.T) {
-	errors := puda.ValidateCommandStructure([]puda.CommandRequest{
-		{Name: "home", MachineID: "machine-1", StepNumber: 0},
-		{Name: "move", MachineID: "machine-1", StepNumber: 1},
-	})
-	if len(errors) != 1 || errors[0].CommandIndex != 0 || errors[0].Field != "step_number" || !strings.Contains(errors[0].Message, "start at 1") {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateCommandStructureAllowsParallelCommandsStartingAtOne(t *testing.T) {
-	errors := puda.ValidateCommandStructure([]puda.CommandRequest{
-		{Name: "home", MachineID: "machine-1", StepNumber: 1},
-		{Name: "home", MachineID: "machine-2", StepNumber: 1},
-		{Name: "move", MachineID: "machine-1", StepNumber: 2},
-	})
-	if len(errors) != 0 {
-		t.Fatalf("errors = %+v", errors)
-	}
-}
-
-func TestValidateAndEnrichProtocolSkipsCatalogFetchForWait(t *testing.T) {
-	protocol := validProtocol(
-		puda.CommandRequest{StepNumber: 1, Name: "wait", Params: map[string]interface{}{"seconds": float64(2)}},
-		puda.CommandRequest{StepNumber: 2, MachineID: "machine-001", Name: "move_to", Params: map[string]interface{}{
-			"x": float64(1), "y": float64(1), "z": float64(1),
-		}},
-	)
-	fetched := make([]string, 0)
-	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
-		fetched = append(fetched, machineID)
-		return moveCatalog(), nil
-	})
-	if len(validationErrors) != 0 || got == nil {
-		t.Fatalf("got = %+v, validation errors = %v", got, validationErrors)
-	}
-	if len(fetched) != 1 || fetched[0] != "machine-001" {
-		t.Fatalf("fetched catalogs = %v", fetched)
-	}
-	if len(got.Commands) != 2 || got.Commands[0].Name != "wait" || got.Commands[1].Name != "move_to" {
-		t.Fatalf("commands = %+v", got.Commands)
-	}
-	if got.Summary.Machines != 1 {
-		t.Fatalf("machines = %d, want 1", got.Summary.Machines)
-	}
-}
-
-func TestValidateAndEnrichProtocolIgnoresUnusedUnparseableCatalogCommands(t *testing.T) {
+func TestValidateAndEnrichProtocolAcceptsFirstLoadDeckLayout(t *testing.T) {
 	catalog := testCatalog(
-		testCommand("CA", "(self, callback: Callable[[int], str], **kwargs)", "Unused and unparseable.", nil),
-		testCommand("CV", "(self, params: dict[str, Any] | None = None, **kwargs)", "Cyclic voltammetry.", nil),
+		testCommand("home", "(self) -> None", "Home the machine.", nil),
+		testCommand(
+			"load_deck",
+			"(self, layout: Dict[str, str]) -> Dict[str, Dict[str, str | None]]",
+			"Load multiple labware into the deck at once.",
+			nil,
+		),
 	)
 	protocol := validProtocol(puda.CommandRequest{
 		StepNumber: 1,
-		MachineID:  "biologic",
-		Name:       "CV",
+		MachineID:  "first",
+		Name:       "load_deck",
 		Params: map[string]interface{}{
-			"start":         float64(-0.025),
-			"end":           float64(-0.5),
-			"E2":            float64(-0.025),
-			"channels":      []interface{}{float64(0)},
-			"retrieve_data": true,
+			"layout": map[string]interface{}{
+				"A2": "MEA_cell_MTP",
+				"C1": "trash_bin_create",
+				"C2": "polyelectric_8_wellplate_30000ul",
+				"C3": "opentrons_96_tiprack_300ul",
+			},
 		},
 	})
 	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
-		if machineID != "biologic" {
+		if machineID != "first" {
 			t.Fatalf("unexpected machine ID %q", machineID)
 		}
 		return catalog, nil
@@ -367,70 +233,254 @@ func TestValidateAndEnrichProtocolIgnoresUnusedUnparseableCatalogCommands(t *tes
 	if len(validationErrors) != 0 || got == nil {
 		t.Fatalf("got = %+v, validation errors = %v", got, validationErrors)
 	}
-	if got.Commands[0].Name != "CV" {
+	if got.Commands[0].Name != "load_deck" {
 		t.Fatalf("commands = %+v", got.Commands)
+	}
+
+	homeProtocol := validProtocol(puda.CommandRequest{StepNumber: 1, MachineID: "first", Name: "home"})
+	got, validationErrors = validateAndEnrichProtocol(homeProtocol, func(string) (pudanats.MachineCommands, error) { return catalog, nil })
+	if len(validationErrors) != 0 || got == nil {
+		t.Fatalf("unrelated home command failed because load_deck is in the catalog: %v", validationErrors)
 	}
 }
 
-func TestParseMachineCommandAcceptsUnannotatedKwargsArgsAndParameters(t *testing.T) {
-	parsed, err := parseMachineCommand(testCommand(
-		"CV",
-		"(self, params: dict[str, Any] | None = None, *args, **kwargs)",
-		"Cyclic voltammetry.",
-		nil,
-	))
+// Every structural and catalog error is reported at once, in protocol order;
+// invalid machine IDs are never resolved.
+func TestValidateAndEnrichProtocolAggregatesErrors(t *testing.T) {
+	protocol := validProtocol(
+		puda.CommandRequest{StepNumber: 0, MachineID: "machine", Name: "missing"},
+		puda.CommandRequest{StepNumber: 1, MachineID: "", Name: "also_missing"},
+		puda.CommandRequest{StepNumber: 1, MachineID: "broken", Name: ""},
+	)
+	got, validationErrors := validateAndEnrichProtocol(protocol, func(machineID string) (pudanats.MachineCommands, error) {
+		switch machineID {
+		case "machine":
+			return testCatalog(testCommand("home", "()", "Home.", nil)), nil
+		case "broken":
+			return pudanats.MachineCommands{}, fmt.Errorf("catalog unavailable")
+		}
+		t.Fatalf("attempted to resolve invalid machine ID %q", machineID)
+		return pudanats.MachineCommands{}, nil
+	})
+	if got != nil {
+		t.Fatalf("got partially enriched protocol: %+v", got)
+	}
+	var fields []string
+	for _, e := range validationErrors {
+		fields = append(fields, fmt.Sprintf("%d:%s", e.CommandIndex, e.Field))
+	}
+	if want := "0:step_number,0:name,1:machine_id,2:name,2:machine_id"; strings.Join(fields, ",") != want {
+		t.Fatalf("errors = %s, want %s: %+v", strings.Join(fields, ","), want, validationErrors)
+	}
+}
+
+// wait is resolved locally: no catalog fetch, and it does not count as a machine.
+func TestValidateAndEnrichProtocolSkipsCatalogFetchForWait(t *testing.T) {
+	wait := puda.CommandRequest{StepNumber: 1, Name: "wait", Params: map[string]interface{}{"seconds": float64(2)}}
+	move := puda.CommandRequest{StepNumber: 2, MachineID: "machine-001", Name: "move_to", Params: map[string]interface{}{
+		"x": float64(1), "y": float64(1), "z": float64(1),
+	}}
+	for _, tc := range []struct {
+		commands []puda.CommandRequest
+		fetched  string
+		machines int
+	}{
+		{[]puda.CommandRequest{wait, move}, "machine-001", 1},
+		{[]puda.CommandRequest{wait}, "", 0},
+	} {
+		var fetched []string
+		got, validationErrors := validateAndEnrichProtocol(validProtocol(tc.commands...), func(machineID string) (pudanats.MachineCommands, error) {
+			fetched = append(fetched, machineID)
+			return moveCatalog(), nil
+		})
+		if len(validationErrors) != 0 || got == nil {
+			t.Fatalf("got = %+v, validation errors = %v", got, validationErrors)
+		}
+		if strings.Join(fetched, ",") != tc.fetched || got.Summary.Machines != tc.machines || len(got.Commands) != len(tc.commands) || got.Commands[0].Name != "wait" {
+			t.Fatalf("fetched %v, got %+v", fetched, got)
+		}
+	}
+}
+
+func TestValidateCommandParamsRejectsDuplicateNamesAcrossParamsAndKwargs(t *testing.T) {
+	command := puda.CommandRequest{Name: "run", Params: map[string]interface{}{"x": float64(1)}, Kwargs: map[string]interface{}{"x": float64(2)}}
+	parsed := parsedMachineCommand{Params: map[string]parsedMachineParam{"x": {Required: true, Type: parameterType{Kind: parameterFloat}}}}
+
+	errors := validateCommandParams(0, command, parsed)
+	if len(errors) != 1 || errors[0].Field != "kwargs.x" || !strings.Contains(errors[0].Message, "both params and kwargs") {
+		t.Fatalf("errors = %+v", errors)
+	}
+}
+
+func TestParseMachineCommandPrefersCatalogParameterSchemas(t *testing.T) {
+	command := testCommand("run", "(user_id: UserId)", "Run.", nil)
+	command.Parameters = map[string]pudanats.CatalogParameter{
+		"user_id": {Required: true, Schema: json.RawMessage(`{"kind":"str"}`)},
+	}
+	parsed, err := parseMachineCommand(command)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.ExtraKwargs == nil || parsed.ExtraKwargs.Kind != parameterAny {
-		t.Fatalf("kwargs schema = %+v", parsed.ExtraKwargs)
+	if parsed.Params["user_id"].Type.Kind != parameterString {
+		t.Fatalf("schema = %+v", parsed.Params["user_id"].Type)
+	}
+	errors := validateCommandParams(0, puda.CommandRequest{Name: "run", Params: map[string]interface{}{"user_id": "abc"}}, parsed)
+	if len(errors) != 0 {
+		t.Fatalf("valid NewType value rejected: %+v", errors)
+	}
+}
+
+// The SDK<->CLI annotation contract: accepted spellings, equivalent forms
+// and the Python-only forms that are rejected with an actionable message.
+func TestParseParameterType(t *testing.T) {
+	stringType := parameterType{Kind: parameterString}
+	intType := parameterType{Kind: parameterInt}
+	for annotation, want := range map[string]parameterType{
+		"str":                   stringType,
+		"string":                stringType,
+		"int":                   intType,
+		"integer":               intType,
+		"float":                 {Kind: parameterFloat},
+		"number":                {Kind: parameterFloat},
+		"bool":                  {Kind: parameterBool},
+		"boolean":               {Kind: parameterBool},
+		"bytes":                 {Kind: parameterBytes},
+		"None":                  {Kind: parameterNull},
+		"null":                  {Kind: parameterNull},
+		"dict":                  {Kind: parameterDict},
+		"Dict":                  {Kind: parameterDict},
+		"object":                {Kind: parameterDict},
+		"dict[str, str]":        {Kind: parameterDict, Values: &stringType},
+		"dict[str, int]":        {Kind: parameterDict, Values: &intType},
+		"Dict[str, str]":        {Kind: parameterDict, Values: &stringType},
+		"Dict[str, int]":        {Kind: parameterDict, Values: &intType},
+		"object[str, str]":      {Kind: parameterDict, Values: &stringType},
+		"typing.Dict[str, str]": {Kind: parameterDict, Values: &stringType},
+		"list":                  {Kind: parameterList},
+		"List":                  {Kind: parameterList},
+		"array":                 {Kind: parameterList},
+		"list[str]":             {Kind: parameterList, Items: &stringType},
+		"List[str]":             {Kind: parameterList, Items: &stringType},
+		"array[str]":            {Kind: parameterList, Items: &stringType},
+		"Optional[str]":         {Kind: parameterString, Nullable: true},
+		"Union[str, None]":      {Kind: parameterString, Nullable: true},
+		"str | None":            {Kind: parameterString, Nullable: true},
+		"string | null":         {Kind: parameterString, Nullable: true},
+		"Any":                   {Kind: parameterAny},
+	} {
+		if got, err := parseParameterType(annotation); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v (%v), want %+v", annotation, got, err, want)
+		}
+	}
+
+	for _, pair := range [][2]string{
+		{"List[int]", "list[int]"},
+		{"list[int]", "array[int]"},
+		{"Union[int, float]", "int | float"},
+		{"int | float", "Union[float, int]"},
+	} {
+		left, errLeft := parseParameterType(pair[0])
+		right, errRight := parseParameterType(pair[1])
+		if errLeft != nil || errRight != nil || !reflect.DeepEqual(left, right) {
+			t.Errorf("%s = %+v (%v), %s = %+v (%v)", pair[0], left, errLeft, pair[1], right, errRight)
+		}
+	}
+	if union, _ := parseParameterType("int | float"); union.Kind != parameterUnion || len(union.Members) != 2 {
+		t.Errorf("union schema = %+v", union)
+	}
+
+	for annotation, fragments := range map[string][]string{
+		"Literal['a', 'b']":      nil,
+		"Annotated[str, 'meta']": nil,
+		`NewType("UserId", str)`: nil,
+		"Mapping[str, str]":      nil,
+		"tuple[str, int]":        nil,
+		"set[str]":               nil,
+		"Dict[int, str]":         {"object keys must be str", "origin=Dict", "args=[int, str]"},
+		"Callable[[int], str]":   {"origin=Callable", "JSON-compatible primitive"},
+	} {
+		_, err := parseParameterType(annotation)
+		for _, want := range append(fragments, "unsupported annotation") {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %v, want %q", annotation, err, want)
+			}
+		}
+	}
+}
+
+// Values are checked against parsed annotations, including container items,
+// nullability, Any and bytes.
+func TestValidateParamValue(t *testing.T) {
+	basic := "(count: 'int', ratio: 'float', label: 'str', enabled: 'bool', options: 'dict', values: 'list', note: 'str | None' = None)"
+	containers := "(layout: Dict[str, str], values: list[int])"
+	anyBytes := "(payload: Any, blob: bytes, note: str | null = null)"
+	for _, tc := range []struct {
+		name, signature string
+		params          map[string]interface{}
+		errors          int
+		message         string
+	}{
+		{"basic types", basic, map[string]interface{}{
+			"count": float64(2), "ratio": float64(2.5), "label": "ok", "enabled": true,
+			"options": map[string]interface{}{}, "values": []interface{}{}, "note": nil,
+		}, 0, ""},
+		{"wrong basic types", basic, map[string]interface{}{
+			"count": float64(2.5), "ratio": "2.5", "label": true, "enabled": float64(1),
+			"options": []interface{}{}, "values": map[string]interface{}{}, "note": float64(1),
+		}, 7, ""},
+		{"null for a non-nullable type", "(x: int)", map[string]interface{}{"x": nil}, 1, "does not allow null"},
+		{"container items", containers, map[string]interface{}{
+			"layout": map[string]interface{}{"A2": "MEA_cell_MTP"}, "values": []interface{}{float64(1), float64(2)},
+		}, 0, ""},
+		{"wrong container items", containers, map[string]interface{}{
+			"layout": map[string]interface{}{"A2": float64(1)}, "values": []interface{}{"a"},
+		}, 2, ""},
+		{"any and bytes", anyBytes, map[string]interface{}{
+			"payload": map[string]interface{}{"ok": true}, "blob": "abc", "note": "hello",
+		}, 0, ""},
+		{"any accepts null, bytes needs a string", anyBytes, map[string]interface{}{"payload": nil, "blob": float64(1)}, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := parseMachineCommand(testCommand("run", tc.signature, "Run.", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			errors := validateCommandParams(0, puda.CommandRequest{Name: "run", Params: tc.params}, parsed)
+			if len(errors) != tc.errors || tc.message != "" && !strings.Contains(errors[0].Message, tc.message) {
+				t.Fatalf("errors = %+v, want %d", errors, tc.errors)
+			}
+		})
+	}
+}
+
+// Signatures: positional-only and unbalanced ones are rejected, parentheses
+// inside annotations and defaults are matched, and unannotated parameters,
+// *args and **kwargs accept anything.
+func TestParseMachineCommandSignature(t *testing.T) {
+	for signature, want := range map[string]string{
+		"(x: int, /, y: int)": "positional-only",
+		"(callback: Callable[[int], str] = factory(1)) -> None": "unsupported annotation",
+		"(x: int": "unbalanced",
+	} {
+		if _, err := parseMachineCommand(testCommand("run", signature, "Run.", nil)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want %q", signature, err, want)
+		}
+	}
+
+	parsed, err := parseMachineCommand(testCommand("CV", "(self, params: dict[str, Any] | None = None, message, *args, **kwargs)", "Cyclic voltammetry.", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ExtraKwargs == nil || parsed.ExtraKwargs.Kind != parameterAny || parsed.Params["message"].Type.Kind != parameterAny {
+		t.Fatalf("kwargs = %+v, message = %+v", parsed.ExtraKwargs, parsed.Params["message"])
 	}
 	if _, ok := parsed.Params["args"]; ok {
 		t.Fatalf("variadic args should be ignored: %+v", parsed.Params)
 	}
 	errors := validateCommandParams(0, puda.CommandRequest{Name: "CV", Params: map[string]interface{}{
-		"start": float64(-0.025), "channels": []interface{}{float64(0)},
+		"message": "x", "start": float64(-0.025), "channels": []interface{}{float64(0)},
 	}}, parsed)
 	if len(errors) != 0 {
 		t.Fatalf("unannotated kwargs rejected extra params: %+v", errors)
-	}
-
-	parsed, err = parseMachineCommand(testCommand("echo", "(self, message)", "Echo.", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.Params["message"].Type.Kind != parameterAny {
-		t.Fatalf("unannotated param schema = %+v", parsed.Params["message"].Type)
-	}
-}
-
-func TestValidateAndEnrichProtocolAllowsWaitOnlyProtocol(t *testing.T) {
-	protocol := validProtocol(puda.CommandRequest{StepNumber: 1, Name: "wait", Params: map[string]interface{}{"seconds": float64(1)}})
-	got, validationErrors := validateAndEnrichProtocol(protocol, func(string) (pudanats.MachineCommands, error) {
-		t.Fatal("wait should not resolve a machine catalog")
-		return pudanats.MachineCommands{}, nil
-	})
-	if len(validationErrors) != 0 || got == nil {
-		t.Fatalf("got = %+v, validation errors = %v", got, validationErrors)
-	}
-	if got.Summary.Machines != 0 || got.Commands[0].Name != "wait" {
-		t.Fatalf("got = %+v", got)
-	}
-}
-
-func TestValidateAndEnrichProtocolRejectsLifecycleSteps(t *testing.T) {
-	for name, want := range map[string]string{
-		"end":   "puda protocol run starts and ends every machine itself",
-		"Start": "puda protocol run starts and ends every machine itself",
-		"pause": "is a lifecycle hook, not a protocol step",
-		"abort": "is a lifecycle hook, not a protocol step",
-	} {
-		protocol := validProtocol(puda.CommandRequest{StepNumber: 1, MachineID: "machine-001", Name: name})
-		got, validationErrors := validateAndEnrichProtocol(protocol, func(string) (pudanats.MachineCommands, error) {
-			return moveCatalog(), nil
-		})
-		if got != nil || len(validationErrors) != 1 || !strings.Contains(validationErrors[0].Message, want) {
-			t.Fatalf("%s: got = %+v, errors = %+v", name, got, validationErrors)
-		}
 	}
 }

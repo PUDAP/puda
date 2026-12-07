@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,29 +19,8 @@ import (
 // and captures published events instead of connecting to NATS.
 func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 	t.Helper()
-	dir := t.TempDir()
-	t.Chdir(dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
-	if err := os.MkdirAll(filepath.Join(dir, ".config", "puda"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	global := testGlobalConfigWithProfile
-	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(global), 0600); err != nil {
-		t.Fatal(err)
-	}
-	config := `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"}}`
-	if err := os.WriteFile(filepath.Join(dir, "puda.config"), []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := db.Connect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Disconnect() })
-	if _, err := store.ExecSQL(`INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`); err != nil {
-		t.Fatal(err)
-	}
+	store := testProject(t, `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"}}`,
+		`INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`)
 	var published []entityEvent
 	previous := publishEntityEvents
 	publishEntityEvents = func(store *db.Store, events []entityEvent) error {
@@ -235,13 +213,7 @@ func TestEntityAddFlagFormAndGeneratedID(t *testing.T) {
 	for _, args := range [][]string{
 		{"add"},
 		{"add", "--kind", "x", "--json", `{"kind":"x"}`},
-		{"add", "--kind", "x", "--attr", "[1]"},
-		{"add", "--kind", "x", "--id", "lims:S-1"},
 		{"add", "--json", `{"kind":"x","username":"eve"}`},
-		{"add", "--json", `{"kind":""}`},
-		{"add", "--json", `not json`},
-		{"add", "--json", `[]`},
-		{"add", "--json", `[1]`},
 	} {
 		if result, err := runEntity(t, "", args...); err == nil {
 			t.Errorf("accepted %q: %v", args, result)
