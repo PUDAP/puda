@@ -13,7 +13,7 @@ Before operating machines, follow the execution policy in **puda-protocol** (pro
 
 1. Check `puda --version` and relevant command `--help`; use the installed interface rather than assuming support.
 2. Confirm the intended lab and active connection profile. Obtain broker settings and credentials from the user or deployment configuration; never assume them. User identity belongs to `puda config`, broker settings to `puda profile`, and project settings to `puda project config`.
-3. For execution, locate the intended initialized project and work from its root. Initialize only when a project is genuinely missing; do not reinitialize an existing project to upgrade it. Read-only profile/machine inspection needs no project. `puda protocol run`, `machine start` and `machine home` refuse to run outside a project (`run this inside a PUDA project: ...`; nothing is sent): the project's SQLite database mirrors every run event the CLI sends. `machine end` works anywhere, to free a machine, but outside a project it publishes no `run.end`. Do not repeat login or setup when the environment already works.
+3. For execution, locate the intended initialized project and work from its root. Initialize only when a project is genuinely missing; do not reinitialize an existing project to upgrade it. Read-only profile/machine inspection needs no project. `protocol run`, `machine start` and `machine home` refuse to run outside a project, whose database records every run; `machine end` works anywhere, so a machine can always be freed. Do not repeat login or setup when the environment already works.
 4. Read `project.md` for goals, durable decisions, and legacy history. Retrieve relevant prior run notes, requested steps, and command evidence through **puda-data** before continuing an experiment. Historical equipment observations are not current state.
 5. Discover the required machines, inspect fresh state, and fetch advertised commands. Resolve missing machines, stale state, or ambiguous targets before operation. Use protocol execution unless the task specifically needs manual control.
 
@@ -25,7 +25,7 @@ Use `puda machine --help` and `puda healthcheck --help` for commands and flags.
 - Run only the inspections the task needs, typically `machine info <id>` and `machine commands <id>` before authoring or running a protocol. Use `machine data <id>` to learn what data each command produces, what it means and what it can be used for.
 - Listed machines and stored state can be stale: check timestamps and responsiveness before assuming a machine is ready.
 - Always give `machine watch` a bounded `--timeout`, and quote wildcard subjects.
-- To follow a run started elsewhere (another shell, agent or host), use `puda run watch --id <run_id> --timeout <seconds>`, always with `--timeout`. It prints the machines in the run, then its commands, responses, notes and end as NDJSON, and exits 0 only when the run completed, otherwise 1. Read the last line (`"type": "exit"`): its `reason` is `run.end failed`/`aborted`, `timeout` (the run may still be going), `run ended without run.end` or `interrupted`, with a `message` and the `run_end` event. It is read-only and shows nothing from before it joined beyond the machine snapshot; see `puda run watch --help`.
+- Follow a run started elsewhere with `puda run watch --id <run_id> --timeout <seconds>`, always with `--timeout`, and read its last line (`"type": "exit"`): exit 0 means the run completed; `reason: timeout` means it may still be going.
 
 ## Emergency stop
 
