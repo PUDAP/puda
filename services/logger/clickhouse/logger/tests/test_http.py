@@ -77,3 +77,23 @@ def test_http_redirect_is_not_followed(http_server):
             Config([], f"http://127.0.0.1:{server.server_port}", "test", "secret")
         ).write([{"msg_type": "command"}])
     assert len(records) == 1
+
+
+def test_check_requires_all_tables(http_server):
+    server, records = http_server
+    server.body = b"0\n"
+    from storage import ClickHouse, Config
+
+    client = ClickHouse(Config([], f"http://127.0.0.1:{server.server_port}", "test", "fake"))
+    client.check()
+    queries = [parse_qs(urlsplit(path).query)["query"][0] for path, _, _ in records]
+    assert len(queries) == 9
+    assert "`command_logs`" in queries[0] and "`command_logs`" in queries[1]
+    assert "`telemetry`" in queries[2]
+    assert "`entity_links`" in queries[3] and "`entities`" in queries[4]
+    assert ["`runs`" in queries[5], "`protocols`" in queries[6],
+            "`run_notes`" in queries[7], "`run_ends`" in queries[8]] == [True] * 4
+    # A pre-1.0 command table without protocol_version fails the check, as does
+    # one missing the additive command_id migration.
+    assert "count(protocol_version)" in queries[0]
+    assert "count(command_id)" in queries[1]

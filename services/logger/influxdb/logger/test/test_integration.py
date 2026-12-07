@@ -223,6 +223,21 @@ async def test_container_pipeline(tmp_path, encrypted):
                     max_ack_pending=20000,
                 ),
             )
+        # The logger refuses to start while any observed stream is missing.
+        for stream, subjects in (
+            ("ENTITY_EVENTS", ["puda.entity.link", "puda.entity.add"]),
+            ("RUN_EVENTS", ["puda.run.start", "puda.run.note", "puda.run.end"]),
+        ):
+            await js.add_stream(
+                config=StreamConfig(
+                    name=stream,
+                    subjects=subjects,
+                    retention=RetentionPolicy.INTEREST,
+                    storage=StorageType.FILE,
+                    max_age=2592000,
+                    duplicate_window=120,
+                )
+            )
         # Shorter aggregation windows keep this test fast; other production settings remain.
         template = (
             Path(__file__).resolve().parents[1] / "telegraf.conf.template"

@@ -36,5 +36,5 @@ Breaking release, no backward compatibility:
 - Immediate commands are recorded only from `RESPONSE_IMMEDIATE`; the logger never
   subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
 - Response streams, `ENTITY_EVENTS` and `RUN_EVENTS` belong to the provisioner (`setup_streams.sh`).
-  The logger never updates or deletes them; a missing one is created with the
-  spec settings and a warning.
+  The logger never creates, updates or deletes them; if one is missing it refuses
+  to start and says which stream to provision.

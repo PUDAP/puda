@@ -1,10 +1,11 @@
 """
-Logger service that logs queued commands, command responses, entity events and run
-events to PostgreSQL.
+Logger service that logs queued commands, command responses, telemetry, entity
+events and run events to PostgreSQL.
 
 PUDA Edge Protocol 1.0 observer: it reads RESPONSE_QUEUE, RESPONSE_IMMEDIATE,
-ENTITY_EVENTS and RUN_EVENTS through its own durable consumers and taps queued commands on the core subject
-puda.*.cmd.queue (a queue group, so replicas store each once). It never
+ENTITY_EVENTS and RUN_EVENTS through its own durable consumers and taps queued
+commands (puda.*.cmd.queue) and telemetry (puda.*.tlm.health,
+puda.*.tlm.stream.>) on core NATS in queue groups, so replicas store each once. It never
 consumes COMMAND_QUEUE, never subscribes to puda.*.cmd.immediate, cmd.ping or
 update subjects, and never creates, updates or deletes streams (they belong
 to the provisioner).
@@ -20,13 +21,13 @@ from dotenv import load_dotenv
 from nats.aio.msg import Msg
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy, RetentionPolicy
 from nats.js.errors import NotFoundError
-from pydantic import ValidationError
 from puda import StreamSubscriber, e2e
-from puda.models import NATSMessage
 from db_client import (
     DatabaseClient,
     ProtocolHashMismatch,
+    parse_command,
     parse_entity,
+    parse_telemetry,
     parse_entity_link,
     parse_run_end,
     parse_run_note,
@@ -98,6 +99,24 @@ class NatsConfig:
         return cls(servers)
 
 
+def is_e2e_frame(data: bytes) -> bool:
+    """True if data has the §13.1 E2E frame header (format 0x01)."""
+    return len(data) >= 34 and data[0] == 0xE2 and data[1] == 0x01
+
+
+class MissingStream(RuntimeError):
+    """A required stream is absent: the logger refuses to start."""
+
+
+def missing_stream_error(stream: str) -> MissingStream:
+    return MissingStream(
+        f"Stream {stream} does not exist. The logger never creates or updates streams; "
+        "provision them with infra/nats/jetstream/setup_streams.sh (run it against this "
+        "broker, for example by restarting the NATS deployment that runs it), then "
+        "restart the logger."
+    )
+
+
 # NATS stream names
 STREAM_RESPONSE_QUEUE = "RESPONSE_QUEUE"
 STREAM_RESPONSE_IMMEDIATE = "RESPONSE_IMMEDIATE"
@@ -112,6 +131,11 @@ RESPONSE_IMMEDIATE_PATTERN = f"{NAMESPACE}.*.cmd.response.immediate"
 # it would take commands away from the edges.
 COMMAND_QUEUE_PATTERN = f"{NAMESPACE}.*.cmd.queue"
 COMMAND_QUEUE_GROUP = "puda_logger_postgres_commands"
+# Telemetry (§12), tapped on core NATS like the other loggers: best effort, no replay.
+TELEMETRY_SUBSCRIPTIONS = (
+    (f"{NAMESPACE}.*.tlm.health", "puda_logger_postgres_telemetry"),
+    (f"{NAMESPACE}.*.tlm.stream.>", "puda_logger_postgres_telemetry_stream"),
+)
 # Entity events (§12.1): one durable consumer for both subjects of ENTITY_EVENTS.
 ENTITY_LINK_SUBJECT = f"{NAMESPACE}.entity.link"
 ENTITY_ADD_SUBJECT = f"{NAMESPACE}.entity.add"
@@ -171,6 +195,8 @@ class LoggerService(StreamSubscriber):
         )
         self._key_lock = asyncio.Lock()
         self._key_task: Optional[asyncio.Task] = None
+        # Set when on_start fails (e.g. a missing stream): the process exits non-zero.
+        self.startup_error: Optional[Exception] = None
 
     async def connect_db(self):
         """Connect to PostgreSQL and apply idempotent schema migrations."""
@@ -195,8 +221,9 @@ class LoggerService(StreamSubscriber):
     async def check_streams(self):
         """Check the provisioned response, entity and run streams with STREAM.INFO only.
 
-        Never creates, updates or deletes a stream. A missing stream is a startup
-        error; a mismatched stream is left unchanged and logged.
+        Never creates, updates or deletes a stream. A missing stream, a missing
+        subject or WorkQueue retention is a startup error; any other mismatch is
+        left unchanged and logged.
         """
         streams = [(stream, [subject], RetentionPolicy.INTEREST) for stream, (subject, _, _) in SUBSCRIPTIONS.items()]
         for stream, (_, _, handlers) in EVENT_STREAMS.items():
@@ -205,12 +232,15 @@ class LoggerService(StreamSubscriber):
             try:
                 info = await self.js.stream_info(stream)
             except NotFoundError:
-                raise RuntimeError(
-                    f"Stream {stream} not found; provision it with infra/nats/jetstream/setup_streams.sh"
-                ) from None
+                error = missing_stream_error(stream)
+                logger.error("%s", error)
+                raise error from None
             for subject in subjects:
                 if subject not in (info.config.subjects or []):
                     raise RuntimeError(f"Stream {stream} does not include subject {subject}")
+            if info.config.retention == RetentionPolicy.WORK_QUEUE:
+                # Acking from a WorkQueue stream would delete messages other readers need.
+                raise RuntimeError(f"Stream {stream} uses workqueue retention; refusing to consume it")
             if info.config.retention != retention:
                 logger.warning(
                     "Stream %s retention is %s, expected %s; leaving it unchanged",
@@ -296,6 +326,14 @@ class LoggerService(StreamSubscriber):
             except Exception as exc:
                 logger.error("Keyring refresh failed (%s); retaining current keys", type(exc).__name__)
 
+    def plaintext_when_keyed(self, msg: Msg) -> bool:
+        """§13.4: a plaintext payload while keyed is rejected and never retried."""
+        if self.encryption.enabled() and not is_e2e_frame(msg.data):
+            logger.error("Dropping plaintext payload on %s: E2EE is enabled (Edge Protocol §13.4)",
+                         msg.subject)
+            return True
+        return False
+
     async def open_payload(self, msg: Msg) -> bytes:
         """Open a payload; plaintext is refused when keyed and frames when unkeyed."""
         try:
@@ -313,13 +351,15 @@ class LoggerService(StreamSubscriber):
         """
         Handle an incoming message from any subscribed stream.
 
-        Determines command_type from stream name and stores the response.
-        Ack on success, nak (redeliver) on decrypt/database failure,
-        term on an invalid envelope.
+        Ack on success, nak (redeliver) on decrypt/database failure, term on
+        plaintext while keyed or an invalid envelope (including a missing
+        header.protocol_version).
         """
-        command_type = SUBSCRIPTIONS.get(stream, (None, None, None))[2]
-        if command_type is None:
+        if stream not in SUBSCRIPTIONS:
             logger.error("Unknown stream: %s", stream)
+            await msg.term()
+            return
+        if self.plaintext_when_keyed(msg):
             await msg.term()
             return
         try:
@@ -328,15 +368,14 @@ class LoggerService(StreamSubscriber):
             logger.error("Cannot decrypt message on %s (%s)", msg.subject, type(exc).__name__)
             await msg.nak(delay=NAK_DELAY_SECONDS)
             return
-        # Parse bytes to NATSMessage object (rejects missing/unsupported header.protocol_version)
         try:
-            nats_message = NATSMessage.model_validate_json(payload)
-        except (ValidationError, ValueError) as e:
+            row = parse_command(msg.subject, payload)
+        except (ValueError, UnicodeDecodeError) as e:
             logger.error("Invalid message on %s: %s", msg.subject, e)
             await msg.term()
             return
         try:
-            self.db_client.insert_command_log(message=nats_message, command_type=command_type)
+            self.db_client.insert_command_log(row)
         except Exception:
             logger.exception("Database insert failed; message will be redelivered")
             await msg.nak(delay=NAK_DELAY_SECONDS)
@@ -366,6 +405,9 @@ class LoggerService(StreamSubscriber):
             await msg.term()
             return
         parse, insert = handler
+        if self.plaintext_when_keyed(msg):
+            await msg.term()
+            return
         try:
             payload = await self.open_payload(msg)
         except Exception as exc:
@@ -397,25 +439,55 @@ class LoggerService(StreamSubscriber):
         stored is logged and skipped. Its response is still recorded from
         RESPONSE_QUEUE (malformed commands are answered there when correlatable).
         """
+        if self.plaintext_when_keyed(msg):
+            return
         try:
             payload = await self.open_payload(msg)
-            nats_message = NATSMessage.model_validate_json(payload)
+            row = parse_command(msg.subject, payload)
         except Exception as exc:
             logger.error("Skipping unreadable command on %s (%s)", msg.subject, type(exc).__name__)
             return
         try:
-            self.db_client.insert_command_log(message=nats_message, command_type="queue")
+            self.db_client.insert_command_log(row)
         except Exception:
             logger.exception("Database insert failed; command on %s not stored", msg.subject)
 
+    async def handle_telemetry(self, msg: Msg):
+        """Store a health or stream sample (core NATS: no redelivery, so a sample
+        that cannot be opened, parsed or stored is logged and skipped)."""
+        if self.plaintext_when_keyed(msg):
+            return
+        try:
+            payload = await self.open_payload(msg)
+            row = parse_telemetry(msg.subject, payload)
+        except Exception as exc:
+            logger.error("Skipping invalid telemetry on %s (%s: %s)", msg.subject, type(exc).__name__, exc)
+            return
+        try:
+            self.db_client.insert_telemetry(row)
+        except Exception:
+            logger.exception("Database insert failed; telemetry on %s not stored", msg.subject)
+
     async def subscribe_commands(self):
-        """Tap queued commands (core subscription, restored by nats-py on reconnect)."""
+        """Tap queued commands and telemetry (core subscriptions, restored by nats-py on reconnect)."""
         sub = await self.nc.subscribe(COMMAND_QUEUE_PATTERN, queue=COMMAND_QUEUE_GROUP, cb=self.handle_command)
         self._subscriptions.append(sub)
         logger.info("Subscribed to %s (queue group %s)", COMMAND_QUEUE_PATTERN, COMMAND_QUEUE_GROUP)
+        for subject, group in TELEMETRY_SUBSCRIPTIONS:
+            sub = await self.nc.subscribe(subject, queue=group, cb=self.handle_telemetry)
+            self._subscriptions.append(sub)
+            logger.info("Subscribed to %s (queue group %s)", subject, group)
 
     async def on_start(self):
         """Check streams, load keys and set up subscriptions."""
+        try:
+            await self._start()
+        except Exception as exc:
+            # StreamSubscriber.run logs and returns; remember the failure for main().
+            self.startup_error = exc
+            raise
+
+    async def _start(self):
         await self.check_streams()
         await self.sync_keyring()
         if self.encryption.enabled():
@@ -463,6 +535,8 @@ async def main():
     """Main entry point."""
     service = LoggerService()
     await service.run()
+    if service.startup_error is not None:
+        raise SystemExit(f"Logger did not start: {service.startup_error}")
 
 
 if __name__ == "__main__":

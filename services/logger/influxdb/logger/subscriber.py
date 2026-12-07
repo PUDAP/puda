@@ -29,7 +29,7 @@ from puda import e2e
 
 log = logging.getLogger("subscriber")
 # Provisioned by the operator (Edge Protocol 1.0 §5, infra/nats/jetstream/streams);
-# the logger only checks them and creates a missing one with these settings.
+# the logger only checks them (STREAM.INFO) and refuses to start if one is missing.
 STREAMS = {
     name: StreamConfig(
         name=name,
@@ -97,6 +97,24 @@ RUN_KEYS = {
 PROJECT_KEYS = {"project_id", "name", "description"}
 PROTOCOL_KEYS = {"protocol_id", "description", "sha256", "commands_json"}
 RUN_STATUSES = ("completed", "failed", "aborted")
+
+
+class MissingStream(RuntimeError):
+    """A required stream is absent: the logger refuses to start."""
+
+
+def missing_stream_error(stream):
+    return MissingStream(
+        f"Stream {stream} does not exist. The logger never creates or updates streams; "
+        "provision them with infra/nats/jetstream/setup_streams.sh (run it against this "
+        "broker, for example by restarting the NATS deployment that runs it), then "
+        "restart the logger."
+    )
+
+
+def is_e2e_frame(data):
+    """True if data has the §13.1 E2E frame header (format 0x01)."""
+    return len(data) >= 34 and data[0] == 0xE2 and data[1] == 0x01
 
 
 @dataclass
@@ -465,13 +483,13 @@ def to_line(subject: str, payload: bytes) -> str:
         header, command = data["header"], data["command"]
         if not isinstance(header, dict) or not isinstance(command, dict):
             raise ValueError("header and command must be objects")
-        # Required in 1.0, but an edge's EXECUTION_ERROR reply to a malformed command
-        # echoes it without one (spec 8.4); record that reply with no tag.
+        # Required on every command and response (§2): a message without a
+        # MAJOR.MINOR header.protocol_version is invalid and dropped. Any major is
+        # stored, so an edge's refusal of another major's command is recorded.
         version = header.get("protocol_version")
-        if version is not None:
-            if not isinstance(version, str) or not PROTOCOL_VERSION.fullmatch(version):
-                raise ValueError("header.protocol_version must be MAJOR.MINOR")
-            tags["protocol_version"] = version
+        if not isinstance(version, str) or not PROTOCOL_VERSION.fullmatch(version):
+            raise ValueError("header.protocol_version must be MAJOR.MINOR")
+        tags["protocol_version"] = version
         # Optional client-set ID echoed by the edge (spec 8.1, 8.4, E-11): a tag, so it
         # joins a command to its response and keeps same-timestamp rows distinct.
         command_id = valid_command_id(header.get("command_id"))
@@ -569,17 +587,14 @@ class Subscriber:
                 await asyncio.sleep(8)
 
     async def ensure_streams(self):
-        """Check the provisioned streams; never update or delete them."""
+        """Check the provisioned streams; never create, update or delete them."""
         for name, spec in STREAMS.items():
             try:
                 info = await self.js.stream_info(name)
             except NotFoundError:
-                log.warning(
-                    "Stream %s missing: broker is unprovisioned; creating it with "
-                    "the protocol settings",
-                    name,
-                )
-                await self.js.add_stream(config=replace(spec))
+                error = missing_stream_error(name)
+                log.error("%s", error)
+                raise error from None
             else:
                 if not set(spec.subjects) <= set(info.config.subjects or []):
                     raise ValueError(f"{name} does not include the expected subjects")
@@ -658,6 +673,15 @@ class Subscriber:
         await self.queue.put((msg, True))
 
     async def process(self, msg, jetstream=False):
+        if self.config.encrypted and not is_e2e_frame(msg.data):
+            # §13.4: plaintext is rejected while keyed; it never becomes readable.
+            log.error(
+                "Dropping plaintext payload on %s: E2EE is enabled (Edge Protocol §13.4)",
+                msg.subject,
+            )
+            if jetstream:
+                await msg.term()
+            return
         try:
             try:
                 plain = self.config.context.open_payload(msg.subject, msg.data)
@@ -804,6 +828,9 @@ def main():
                 asyncio.run(subscriber.maintenance())
             else:
                 asyncio.run(subscriber.run())
+        except MissingStream as exc:
+            log.error("Subscriber stopped: %s", exc)
+            return 1
         except Exception as exc:
             log.error("Subscriber stopped (%s)", type(exc).__name__)
             return 1

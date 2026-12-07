@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from reduct import Client, ReductError
@@ -30,11 +29,13 @@ def string_labels(labels: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def to_microseconds(timestamp: datetime) -> int:
-    """Convert a timezone-aware datetime to Unix microseconds."""
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return int(timestamp.timestamp() * 1_000_000)
+def record_labels(labels: dict[str, Any], timestamp_ns: int) -> dict[str, str]:
+    """String labels plus `event_ns`: the exact event time in nanoseconds.
+
+    ReductStore record timestamps are microseconds (and may be bumped by 1 µs
+    on a collision), so the exact time is kept as a label.
+    """
+    return string_labels({**labels, "event_ns": timestamp_ns})
 
 
 class ReductClient:
@@ -83,15 +84,15 @@ class ReductClient:
         self,
         entry: str,
         data: bytes,
-        timestamp: datetime,
+        timestamp_ns: int,
         labels: dict[str, Any],
     ) -> None:
         """Write a JSON record, bumping the timestamp on uniqueness conflicts."""
         if self._bucket is None:
             raise RuntimeError("ReductStore client is not connected")
 
-        record_labels = string_labels(labels)
-        ts = to_microseconds(timestamp)
+        labels = record_labels(labels, timestamp_ns)
+        ts = timestamp_ns // 1000
         lock = self._locks.setdefault(entry, asyncio.Lock())
 
         async with lock:
@@ -105,7 +106,7 @@ class ReductClient:
                         entry,
                         data,
                         timestamp=ts,
-                        labels=record_labels,
+                        labels=labels,
                         content_type="application/json",
                     )
                     self._last_ts[entry] = ts
@@ -124,7 +125,7 @@ class ReductClient:
         self,
         entry: str,
         data: bytes,
-        timestamp: datetime,
+        timestamp_ns: int,
         labels: dict[str, Any],
         key: tuple[str, ...],
     ) -> bool:
@@ -138,17 +139,17 @@ class ReductClient:
         if self._bucket is None:
             raise RuntimeError("ReductStore client is not connected")
 
-        record_labels = string_labels(labels)
+        labels = record_labels(labels, timestamp_ns)
         lock = self._locks.setdefault(entry, asyncio.Lock())
 
         async with lock:
-            return await self._write_once(entry, data, timestamp, record_labels, key)
+            return await self._write_once(entry, data, timestamp_ns, labels, key)
 
     async def write_first(
         self,
         entry: str,
         data: bytes,
-        timestamp: datetime,
+        timestamp_ns: int,
         labels: dict[str, Any],
         key: tuple[str, ...],
     ) -> bool:
@@ -162,13 +163,13 @@ class ReductClient:
         if self._bucket is None:
             raise RuntimeError("ReductStore client is not connected")
 
-        record_labels = string_labels(labels)
+        labels = record_labels(labels, timestamp_ns)
         lock = self._locks.setdefault(entry, asyncio.Lock())
 
         async with lock:
-            if await self.exists(entry, {k: record_labels[k] for k in key}):
+            if await self.exists(entry, {k: labels[k] for k in key}):
                 return False
-            return await self._write_once(entry, data, timestamp, record_labels, key)
+            return await self._write_once(entry, data, timestamp_ns, labels, key)
 
     async def exists(self, entry: str, labels: dict[str, str]) -> bool:
         """True if `entry` has a record with all these label values."""
@@ -185,11 +186,11 @@ class ReductClient:
         self,
         entry: str,
         data: bytes,
-        timestamp: datetime,
+        timestamp_ns: int,
         record_labels: dict[str, str],
         key: tuple[str, ...],
     ) -> bool:
-        ts = to_microseconds(timestamp)
+        ts = timestamp_ns // 1000
         for _ in range(100):
             try:
                 await self._bucket.write(
