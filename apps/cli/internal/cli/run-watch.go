@@ -51,7 +51,10 @@ Output: one JSON object per line (NDJSON) on stdout:
   {"type": "...", "received_at": "...", "subject": "...", "machine_id": "...", "data": {...}}
   type is snapshot, state, command, response, run.start, run.note or run.end;
   data is the decrypted payload (machine state, command/response message, or
-  run event). The last line is {"type": "exit", "exit_code": N, "reason": "..."}.
+  run event). The last line is {"type": "exit", "exit_code": N, "reason": "...",
+  "run_id": "...", "message": "...", "run_end": {...}}: run_end is the run.end
+  event (status, error, last_step, ended_at) when one arrived, and message
+  explains any non-zero exit.
   --human prints one text line per record instead.
 
 Exit codes:
@@ -177,11 +180,17 @@ func finishRunWatch(out io.Writer, result pudanats.RunWatchResult) error {
 	if runWatchHuman {
 		fmt.Fprintf(out, "exit %d: %s\n", code, reason)
 	} else {
-		_ = json.NewEncoder(out).Encode(struct {
-			Type     string `json:"type"`
-			ExitCode int    `json:"exit_code"`
-			Reason   string `json:"reason"`
-		}{"exit", code, reason})
+		// The exit record repeats the outcome so an agent reading only the
+		// last line knows how the run ended, not just the exit code.
+		record := struct {
+			Type     string           `json:"type"`
+			ExitCode int              `json:"exit_code"`
+			Reason   string           `json:"reason"`
+			RunID    string           `json:"run_id"`
+			Message  string           `json:"message,omitempty"`
+			End      *pudanats.RunEnd `json:"run_end,omitempty"`
+		}{Type: "exit", ExitCode: code, Reason: reason, RunID: runWatchID, Message: message, End: result.End}
+		_ = json.NewEncoder(out).Encode(record)
 	}
 	if code == runWatchExitCompleted {
 		return nil

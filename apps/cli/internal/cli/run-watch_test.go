@@ -35,12 +35,18 @@ func TestRunWatchExitCodes(t *testing.T) {
 			t.Errorf("%+v: message %q, want %q", tc.result, err, tc.message)
 		}
 		var exit struct {
-			Type     string `json:"type"`
-			ExitCode int    `json:"exit_code"`
-			Reason   string `json:"reason"`
+			Type     string           `json:"type"`
+			ExitCode int              `json:"exit_code"`
+			Reason   string           `json:"reason"`
+			RunID    string           `json:"run_id"`
+			Message  string           `json:"message"`
+			End      *pudanats.RunEnd `json:"run_end"`
 		}
-		if json.Unmarshal(out.Bytes(), &exit) != nil || exit.Type != "exit" || exit.ExitCode != tc.code || exit.Reason != tc.reason {
+		if json.Unmarshal(out.Bytes(), &exit) != nil || exit.Type != "exit" || exit.ExitCode != tc.code || exit.Reason != tc.reason || exit.RunID != "r1" || !strings.HasPrefix(exit.Message, tc.message) || (exit.End == nil) != (tc.result.End == nil) {
 			t.Errorf("%+v: exit line %s", tc.result, out.String())
+		}
+		if tc.result.End != nil && tc.result.End.Error != nil && (exit.End.Error == nil || *exit.End.Error != failure) {
+			t.Errorf("%+v: exit line must carry the run.end error: %s", tc.result, out.String())
 		}
 	}
 	if ExitCode(errors.New("other")) != 1 {
