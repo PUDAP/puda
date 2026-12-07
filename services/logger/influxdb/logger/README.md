@@ -375,10 +375,22 @@ docker build -t puda-influxdb-e2ee-test:local .
 RUN_DOCKER_TESTS=1 uv run pytest -q test/test_integration.py
 ```
 
-Docker tests create isolated NATS and logger containers, disposable TLS/key files,
-and a local Influx-compatible HTTP test endpoint. They cover plaintext and E2EE,
-field mappings, rotation, NATS reconnection, subscriber restarts, and output outage
-recovery. They remove their containers afterwards. Requires Docker and OpenSSL.
+Unit tests cover what is specific to this logger: the line protocol it writes
+(golden lines, escaping, point identity for de-duplication and "first start
+wins"), acknowledging only after the stdout handoff, and configuration.
+`test_telegraf_output.py` runs only when a `telegraf` binary is on `PATH`.
+Storage, validation, delivery, E2EE and stream behaviour shared by all loggers
+is tested by [the contract suite](../../contract/README.md), which parses this
+subscriber's real output.
+
+Docker tests (opt-in, `RUN_DOCKER_TESTS=1`) create isolated NATS and logger
+containers, disposable TLS/key files, and a local Influx-compatible HTTP test
+endpoint. They cover the Compose/Telegraf deployment: Telegraf buffering during an
+output outage, NATS reconnection and subscriber restarts. They remove their
+containers afterwards. Requires Docker and OpenSSL.
+
+`scripts/publish-samples.sh` publishes sample commands and telemetry to a test
+broker by hand.
 
 Docker and local development both install from `pyproject.toml` and `uv.lock`.
 The Docker build uses `uv sync --frozen --no-dev`. After changing dependencies,
