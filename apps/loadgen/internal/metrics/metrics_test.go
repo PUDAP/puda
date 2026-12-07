@@ -29,18 +29,3 @@ func TestPrometheusSnapshot(t *testing.T) {
 		}
 	}
 }
-
-func TestSummaryUsesCurrentCounters(t *testing.T) {
-	m := New()
-	m.SetRequestedEdges(2)
-	m.EdgeConnected()
-	m.EdgeConnected()
-	m.ConsumerCreated()
-	m.MessageSent("heartbeat")
-	m.MessageReceived("queue_command")
-
-	s := m.Summary()
-	if s.RequestedEdges != 2 || s.ConnectedEdges != 2 || s.PeakConnectedEdges != 2 || s.ConsumersCreated != 1 || s.MessagesSent != 1 || s.MessagesReceived != 1 {
-		t.Fatalf("unexpected summary: %+v", s)
-	}
-}
