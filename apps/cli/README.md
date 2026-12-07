@@ -223,9 +223,8 @@ Follow a run from another shell or host, read-only, until it ends:
 puda run watch --id <run-id> --timeout 3600
 ```
 
-It prints the machines in the run (from `MACHINE_STATE`), then the run's
-commands, responses, notes and end as NDJSON, using core NATS subscriptions
-only. It exits 0 only when the run completed and 1 otherwise; the last line
+It prints the machines' current state, then the run's live commands,
+responses, notes and end as NDJSON. It exits 0 only when the run completed and 1 otherwise; the last line
 (`"type": "exit"`) says why, with the run's `run.end` when one arrived. See
 `puda run watch --help` for limits.
 

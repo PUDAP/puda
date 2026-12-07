@@ -42,7 +42,7 @@ What it does:
      streams keep for loggers.
   3. Exits when run.end arrives, on --timeout, or when every machine that was
      in the run has left it (MACHINE_STATE run_id changed) and no run.end came
-     within 15 s.
+     within 15 s, or when no machine is in the run for 15 s.
 
 Output: one JSON object per line (NDJSON) on stdout:
   {"type": "...", "received_at": "...", "subject": "...", "machine_id": "...", "data": {...}}
@@ -64,14 +64,15 @@ Exit codes:
        arrived (the runner was killed with kill -9, lost its host, or could not
        publish to RUN_EVENTS); check the runner's output and the run's commands
        with puda db exec on the host that ran it
+     - "not running": no machine joined the run within 15 s: it already
+       ended or never started; check the run's notes and status with puda-data
      - "interrupted": the watcher was stopped with SIGINT/SIGTERM
      Could not watch at all (missing --id, NATS not configured or unreachable):
      exit 1 with the error on stderr and no exit line.
 
 Limits:
   - No replay: commands, responses and events sent before the watcher joined
-    are not shown, beyond the MACHINE_STATE snapshot. A run that already ended
-    shows nothing and waits for --timeout.
+    are not shown, beyond the MACHINE_STATE snapshot.
   - wait steps run inside "puda protocol run" and produce no messages.
   - For a manual run ID such as "manual", it follows the current session and
     exits at that session's "puda machine end".
@@ -173,6 +174,8 @@ func finishRunWatch(out io.Writer, result pudanats.RunWatchResult) error {
 		code, message = runWatchExitNotCompleted, fmt.Sprintf("timed out after %ds before run %s ended", runWatchTimeout, runWatchID)
 	case pudanats.RunWatchEndedWithoutEnd:
 		code, message = runWatchExitNotCompleted, fmt.Sprintf("run ended without run.end: every machine left run %s and no run.end arrived", runWatchID)
+	case pudanats.RunWatchNotRunning:
+		code, message = runWatchExitNotCompleted, fmt.Sprintf("no machine is in run %s: it already ended or has not started", runWatchID)
 	default:
 		code, message = runWatchExitNotCompleted, "interrupted"
 	}
