@@ -1,99 +1,49 @@
-"""Edge process used by the integration tests.
+"""Edge process used by the SDK integration tests and the e2e suite.
 
-    python edge_driver.py <nats_url> <machine_id> <full|minimal>
+    python edge_driver.py <nats_url> <machine_id> [full|minimal]
+                          [--key-file e2e.key] [--ca ca.pem]
 
-``full`` implements every lifecycle method; ``minimal`` has a single command so
-tests can check behaviour when the driver lacks pause/resume/reset/estop.
+The drivers live in ``tests/edge/driver.py`` (the test-edge simulator):
+``full`` runs ``Driver``, which implements every lifecycle hook and the
+controllable ``hold``/``stuck``/``fail`` commands; ``minimal`` runs
+``MinimalDriver``, which has no hooks, so tests can check behaviour without
+pause/resume/reset/estop/abort. Driver calls are logged as ``EXEC <command>``.
+
+``--key-file`` turns on payload encryption with that lab key file and ``--ca``
+is the CA for ``tls://`` URLs. Neither is read from the environment.
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import sys
-import threading
-import time
+from pathlib import Path
 
-from puda import EdgeNatsClient, EdgeRunner, command
+REPO = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO / "tests" / "edge"))
+
+from puda import EdgeNatsClient, EdgeRunner  # noqa: E402
+
+from driver import Driver, MinimalDriver  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 
-class FullDriver:
-    """Integration-test machine with every lifecycle method."""
-
-    def __init__(self) -> None:
-        self._stop = threading.Event()
-
-    @command
-    def echo(self, message: str = "") -> dict:
-        """Return the message."""
-        print(f"EXEC echo {message}", flush=True)
-        return {"message": message}
-
-    @command
-    def hold(self, seconds: float = 1.0) -> dict:
-        """Block for ``seconds`` unless stopped."""
-        print(f"EXEC hold {seconds}", flush=True)
-        self._stop.clear()
-        stopped = self._stop.wait(seconds)
-        print(f"DONE hold stopped={stopped}", flush=True)
-        return {"waited": seconds, "stopped": stopped}
-
-    @command
-    def stuck(self, seconds: float = 1.0) -> dict:
-        """Block for ``seconds``; ignores abort and estop (a hung hardware call)."""
-        print(f"EXEC stuck {seconds}", flush=True)
-        time.sleep(seconds)
-        print("DONE stuck", flush=True)
-        return {"waited": seconds}
-
-    @command
-    def fail(self, message: str = "boom") -> None:
-        """Always raise."""
-        raise RuntimeError(message)
-
-    def pause(self) -> dict:
-        """Driver pause hook."""
-        return {"paused": True}
-
-    def resume(self) -> dict:
-        """Driver resume hook."""
-        return {"paused": False}
-
-    def reset(self) -> dict:
-        """Driver reset hook."""
-        return {"reset": True}
-
-    def estop(self) -> dict:
-        """Hardware stop."""
-        self._stop.set()
-        return {"stopped": True}
-
-    def abort(self) -> dict:
-        """Soft stop of the running command."""
-        print("EXEC abort", flush=True)
-        self._stop.set()
-        return {"aborted": True}
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run a test-edge driver as a PUDA edge.")
+    parser.add_argument("url")
+    parser.add_argument("machine_id")
+    parser.add_argument("kind", nargs="?", choices=("full", "minimal"), default="full")
+    parser.add_argument("--key-file", default=None, help="lab key file (payload encryption)")
+    parser.add_argument("--ca", default=None, help="CA file for tls:// URLs")
+    return parser.parse_args(argv)
 
 
-class MinimalDriver:
-    """Integration-test machine with no lifecycle hooks (echo and an unstoppable hold)."""
-
-    @command
-    def echo(self, message: str = "") -> dict:
-        """Return the message."""
-        return {"message": message}
-
-    @command
-    def hold(self, seconds: float = 1.0) -> dict:
-        """Block for ``seconds``; cannot be stopped."""
-        time.sleep(seconds)
-        return {"waited": seconds}
-
-
-async def main(url: str, machine_id: str, kind: str) -> None:
-    driver = FullDriver() if kind == "full" else MinimalDriver()
-    client = EdgeNatsClient(servers=[url], machine_id=machine_id)
+async def main(args: argparse.Namespace) -> None:
+    driver = Driver() if args.kind == "full" else MinimalDriver()
+    client = EdgeNatsClient(servers=[args.url], machine_id=args.machine_id,
+                            ca_file=args.ca, e2e_key_file=args.key_file)
     runner = EdgeRunner(nats_client=client, machine_driver=driver, host_health=False)
     await runner.connect()
     await runner.run()
@@ -101,6 +51,6 @@ async def main(url: str, machine_id: str, kind: str) -> None:
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main(*sys.argv[1:4]))
+        asyncio.run(main(parse_args(sys.argv[1:])))
     except KeyboardInterrupt:
         pass

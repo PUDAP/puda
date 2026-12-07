@@ -43,6 +43,10 @@ class Config(BaseSettings):
     machine_id: str = "test-1"
     nats_servers: str = "nats://localhost:4222"
     fake_command_delay: float = 0.0
+    # Encrypted broker (infra/nats/single-node-e2e): CA for tls:// servers and
+    # the lab key file for payload encryption. Empty means plaintext.
+    puda_nats_ca: str = ""
+    puda_e2e_key_file: str = ""
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parent / ".env",
@@ -88,6 +92,8 @@ async def run_edge(machine_id: str, config: Config) -> None:
     edge_nats_client = EdgeNatsClient(
         servers=config.nats_server_list,
         machine_id=machine_id,
+        ca_file=config.puda_nats_ca or None,
+        e2e_key_file=config.puda_e2e_key_file or None,
     )
 
     runner = EdgeRunner(nats_client=edge_nats_client, machine_driver=driver)

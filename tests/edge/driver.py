@@ -1,22 +1,35 @@
 """
-In-memory test machine driver.
+In-memory test machine drivers.
 
 No hardware is required. Public methods decorated with ``@command`` are advertised
 on NATS and can be invoked through the PUDA CLI or a protocol file.
 
-Command coverage:
-- lifecycle: ``shutdown``, ``home``, ``reset``, ``pause``, ``resume``, ``cancel``
+``Driver`` is the simulator behind ``main.py`` and the edge used by the SDK
+integration tests and the e2e suite (``tests/e2e``, launched through
+``libs/python-sdk/tests/integration/edge_driver.py``). ``MinimalDriver`` has no
+lifecycle hooks, for checking how an edge behaves without them.
+
+Command coverage of ``Driver``:
+- lifecycle hooks (plain methods, not commands): ``pause``, ``resume``,
+  ``reset``, ``estop``, ``abort``, ``shutdown``
 - no safety: readbacks and primitive round-trips
 - safety, ``confirm=False``: ``set_heater``
 - safety, ``confirm=True``: ``move_to``
-- data: ``get_position``
+- data: ``get_position`` (also a telemetry stream)
+- slow: ``hold`` (stopped by estop and abort), ``stuck`` (ignores both, like
+  a hung hardware call), ``wait`` (plain sleep)
+- errors: ``fail``
 - JSON primitives on input and output: str, int, float, bool, bytes, dict, list,
   any, null/optional, unions, nested objects/arrays, and ``Dict[str, str]``
+
+Driver calls that tests wait for are logged as ``EXEC <command> ...`` and
+``DONE <command> ...`` lines on the ``driver`` logger.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Dict
 
@@ -34,6 +47,7 @@ class Driver:
         self._homed = False
         self._heater_celsius = 0.0
         self._last_error: str | None = None
+        self._stop = threading.Event()
 
     def _simulate_work(self) -> None:
         if self._command_delay:
@@ -170,10 +184,17 @@ class Driver:
         """Acknowledge queue resume. Queue gating is handled by the edge client."""
         return {"paused": False}
 
-    @command
-    def cancel(self) -> dict:
-        """Acknowledge cancel. Run teardown is handled by the edge client."""
-        return {"cancelled": True}
+    def estop(self) -> dict:
+        """Hardware stop: interrupt ``hold``. Used by ``puda machine estop <machine-id>``."""
+        logger.info("EXEC estop")
+        self._stop.set()
+        return {"stopped": True}
+
+    def abort(self) -> dict:
+        """Soft stop of the running command. Used by ``puda machine end --abort``."""
+        logger.info("EXEC abort")
+        self._stop.set()
+        return {"aborted": True}
 
     @command
     def echo(self, message: str = "") -> dict:
@@ -186,6 +207,7 @@ class Driver:
         Returns:
             dict: The same message
         """
+        logger.info("EXEC echo %s", message)
         self._simulate_work()
         return {"message": message}
 
@@ -399,9 +421,42 @@ class Driver:
         return loaded
 
     @command
+    def hold(self, seconds: float = 1.0) -> dict:
+        """
+        Block for ``seconds`` unless estop or abort stops it first.
+
+        Args:
+            seconds: How long to block
+
+        Returns:
+            dict: Requested duration and whether it was stopped early
+        """
+        logger.info("EXEC hold %s", seconds)
+        self._stop.clear()
+        stopped = self._stop.wait(float(seconds))
+        logger.info("DONE hold stopped=%s", stopped)
+        return {"waited": seconds, "stopped": stopped}
+
+    @command
+    def stuck(self, seconds: float = 1.0) -> dict:
+        """
+        Block for ``seconds``, ignoring estop and abort, like a hung hardware call.
+
+        Args:
+            seconds: How long to block
+
+        Returns:
+            dict: Duration waited
+        """
+        logger.info("EXEC stuck %s", seconds)
+        time.sleep(float(seconds))
+        logger.info("DONE stuck")
+        return {"waited": seconds}
+
+    @command
     def wait(self, seconds: float = 1.0) -> dict:
         """
-        Block for ``seconds``. Use this to test BUSY state, locks, and cancel.
+        Block for ``seconds``. Use this to test BUSY state and locks; ``hold`` can be stopped.
 
         Protocols should use the CLI ``wait`` builtin instead of this machine command.
 
@@ -423,6 +478,40 @@ class Driver:
         Args:
             message: Error text returned to the caller
         """
+        logger.info("EXEC fail %s", message)
         self._simulate_work()
         self._last_error = message
         raise RuntimeError(message)
+
+
+class MinimalDriver:
+    """Test machine with no lifecycle hooks: echo and an unstoppable hold."""
+
+    @command
+    def echo(self, message: str = "") -> dict:
+        """
+        Return the message.
+
+        Args:
+            message: Payload to return
+
+        Returns:
+            dict: The same message
+        """
+        logger.info("EXEC echo %s", message)
+        return {"message": message}
+
+    @command
+    def hold(self, seconds: float = 1.0) -> dict:
+        """
+        Block for ``seconds``; nothing can stop it.
+
+        Args:
+            seconds: How long to block
+
+        Returns:
+            dict: Duration waited
+        """
+        logger.info("EXEC hold %s", seconds)
+        time.sleep(float(seconds))
+        return {"waited": seconds}
