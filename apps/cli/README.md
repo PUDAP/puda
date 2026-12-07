@@ -191,8 +191,8 @@ puda run watch --id <run-id> --timeout 3600
 
 It prints the machines in the run (from `MACHINE_STATE`), then the run's
 commands, responses, notes and end as NDJSON, using core NATS subscriptions
-only. Exit codes: 0 completed, 1 failed or aborted, 2 could not watch, 3
-timeout, 4 run ended without `run.end`, 130 interrupted. See
+only. It exits 0 only when the run completed and 1 otherwise; the last line
+(`"type": "exit"`) says why, with the run's `run.end` when one arrived. See
 `puda run watch --help` for limits.
 
 ## Setup

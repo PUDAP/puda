@@ -21,9 +21,9 @@ func TestRunWatchExitCodes(t *testing.T) {
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEnded, Status: "completed"}, 0, "run.end completed", ""},
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEnded, Status: "failed", End: &pudanats.RunEnd{Error: &failure}}, 1, "run.end failed", "run r1 failed: command 2/3 failed"},
 		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEnded, Status: "aborted", End: &pudanats.RunEnd{}}, 1, "run.end aborted", "run r1 aborted"},
-		{pudanats.RunWatchResult{Reason: pudanats.RunWatchTimeout}, 3, "timeout", "timed out after 0s before run r1 ended"},
-		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEndedWithoutEnd}, 4, "run ended without run.end", "run ended without run.end"},
-		{pudanats.RunWatchResult{Reason: pudanats.RunWatchInterrupted}, 130, "interrupted", "interrupted"},
+		{pudanats.RunWatchResult{Reason: pudanats.RunWatchTimeout}, 1, "timeout", "timed out after 0s before run r1 ended"},
+		{pudanats.RunWatchResult{Reason: pudanats.RunWatchEndedWithoutEnd}, 1, "run ended without run.end", "run ended without run.end"},
+		{pudanats.RunWatchResult{Reason: pudanats.RunWatchInterrupted}, 1, "interrupted", "interrupted"},
 	} {
 		runWatchID, runWatchHuman = "r1", false
 		var out bytes.Buffer
@@ -54,17 +54,17 @@ func TestRunWatchExitCodes(t *testing.T) {
 	}
 }
 
-func TestRunWatchUsageErrorsExitTwo(t *testing.T) {
+func TestRunWatchUsageErrorsExitOne(t *testing.T) {
 	runWatchID, runWatchTimeout = "", 0
-	if err := runRunWatch(runWatchCmd, nil); ExitCode(err) != runWatchExitError {
+	if err := runRunWatch(runWatchCmd, nil); ExitCode(err) != runWatchExitNotCompleted {
 		t.Fatalf("missing --id: %v (exit %d)", err, ExitCode(err))
 	}
-	if err := runWatchCmd.Args(runWatchCmd, []string{"r1"}); ExitCode(err) != runWatchExitError {
+	if err := runWatchCmd.Args(runWatchCmd, []string{"r1"}); ExitCode(err) != runWatchExitNotCompleted {
 		t.Fatalf("positional run ID: %v", err)
 	}
 	isolatedConfigPath(t) // no NATS profile
 	runWatchID = "r1"
-	if err := runRunWatch(runWatchCmd, nil); ExitCode(err) != runWatchExitError {
+	if err := runRunWatch(runWatchCmd, nil); ExitCode(err) != runWatchExitNotCompleted {
 		t.Fatalf("no NATS profile: %v (exit %d)", err, ExitCode(err))
 	}
 }

@@ -17,14 +17,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Exit codes of puda run watch.
+// Exit codes of puda run watch: 0 only when the run completed. Everything else
+// is 1; the last line's reason and message say which case it was.
 const (
-	runWatchExitCompleted   = 0
-	runWatchExitFailed      = 1
-	runWatchExitError       = 2
-	runWatchExitTimeout     = 3
-	runWatchExitNoRunEnd    = 4
-	runWatchExitInterrupted = 130
+	runWatchExitCompleted    = 0
+	runWatchExitNotCompleted = 1
 )
 
 var runWatchCmd = &cobra.Command{
@@ -58,16 +55,18 @@ Output: one JSON object per line (NDJSON) on stdout:
   --human prints one text line per record instead.
 
 Exit codes:
-  0    run.end with status completed
-  1    run.end with status failed or aborted (its error is printed to stderr)
-  2    could not watch: missing --id, NATS not configured or unreachable
-  3    --timeout expired before the run ended; the run may still be going:
-       watch again, or check "puda machine state"
-  4    run ended without run.end: every machine left the run but no run.end
+  0  run.end with status completed
+  1  anything else; the last line's reason says which:
+     - "run.end failed" / "run.end aborted": message carries the run's error
+     - "timeout": --timeout expired before the run ended; the run may still be
+       going: watch again, or check "puda machine state"
+     - "run ended without run.end": every machine left the run but no run.end
        arrived (the runner was killed with kill -9, lost its host, or could not
-       publish to RUN_EVENTS); check the runner's output and the run's
-       commands with puda db exec on the host that ran it
-  130  the watcher was stopped with SIGINT/SIGTERM
+       publish to RUN_EVENTS); check the runner's output and the run's commands
+       with puda db exec on the host that ran it
+     - "interrupted": the watcher was stopped with SIGINT/SIGTERM
+     Could not watch at all (missing --id, NATS not configured or unreachable):
+     exit 1 with the error on stderr and no exit line.
 
 Limits:
   - No replay: commands, responses and events sent before the watcher joined
@@ -84,7 +83,7 @@ Example:
   puda run watch --id manual --timeout 600 --human`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
-			return &exitError{code: runWatchExitError, msg: fmt.Sprintf("unexpected argument %q: pass the run ID with --id", args[0])}
+			return &exitError{code: runWatchExitNotCompleted, msg: fmt.Sprintf("unexpected argument %q: pass the run ID with --id", args[0])}
 		}
 		return nil
 	},
@@ -102,23 +101,23 @@ var (
 
 func init() {
 	runWatchCmd.Flags().StringVar(&runWatchID, "id", "", "Run ID to follow (required)")
-	runWatchCmd.Flags().IntVar(&runWatchTimeout, "timeout", 0, "Give up after N seconds with exit code 3 (0 = wait indefinitely)")
+	runWatchCmd.Flags().IntVar(&runWatchTimeout, "timeout", 0, "Give up after N seconds (exit 1, reason timeout; 0 = wait indefinitely)")
 	runWatchCmd.Flags().BoolVar(&runWatchHuman, "human", false, "Print text lines instead of NDJSON")
 	runWatchCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &exitError{code: runWatchExitError, msg: err.Error()}
+		return &exitError{code: runWatchExitNotCompleted, msg: err.Error()}
 	})
 }
 
 func runRunWatch(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(runWatchID) == "" {
-		return &exitError{code: runWatchExitError, msg: "--id is required: the run ID printed as \"Run ID:\" by puda protocol run, or e.g. manual"}
+		return &exitError{code: runWatchExitNotCompleted, msg: "--id is required: the run ID printed as \"Run ID:\" by puda protocol run, or e.g. manual"}
 	}
 	if runWatchTimeout < 0 {
-		return &exitError{code: runWatchExitError, msg: "--timeout must be 0 or more seconds"}
+		return &exitError{code: runWatchExitNotCompleted, msg: "--timeout must be 0 or more seconds"}
 	}
 	nc, err := connectNATS()
 	if err != nil {
-		return &exitError{code: runWatchExitError, msg: err.Error()}
+		return &exitError{code: runWatchExitNotCompleted, msg: err.Error()}
 	}
 	defer nc.Close()
 
@@ -150,7 +149,7 @@ func runRunWatch(cmd *cobra.Command, args []string) error {
 	}
 	result, err := pudanats.WatchRun(ctx, nc, pudanats.RunWatchOptions{RunID: runWatchID, PollInterval: runWatchPoll, EndGrace: runWatchEndGrace}, emit)
 	if err != nil {
-		return &exitError{code: runWatchExitError, msg: err.Error()}
+		return &exitError{code: runWatchExitNotCompleted, msg: err.Error()}
 	}
 	return finishRunWatch(out, result)
 }
@@ -164,18 +163,18 @@ func finishRunWatch(out io.Writer, result pudanats.RunWatchResult) error {
 	case pudanats.RunWatchEnded:
 		reason = "run.end " + result.Status
 		if result.Status != "completed" {
-			code = runWatchExitFailed
+			code = runWatchExitNotCompleted
 			message = fmt.Sprintf("run %s %s", runWatchID, result.Status)
 			if result.End != nil && result.End.Error != nil {
 				message += ": " + *result.End.Error
 			}
 		}
 	case pudanats.RunWatchTimeout:
-		code, message = runWatchExitTimeout, fmt.Sprintf("timed out after %ds before run %s ended", runWatchTimeout, runWatchID)
+		code, message = runWatchExitNotCompleted, fmt.Sprintf("timed out after %ds before run %s ended", runWatchTimeout, runWatchID)
 	case pudanats.RunWatchEndedWithoutEnd:
-		code, message = runWatchExitNoRunEnd, fmt.Sprintf("run ended without run.end: every machine left run %s and no run.end arrived", runWatchID)
+		code, message = runWatchExitNotCompleted, fmt.Sprintf("run ended without run.end: every machine left run %s and no run.end arrived", runWatchID)
 	default:
-		code, message = runWatchExitInterrupted, "interrupted"
+		code, message = runWatchExitNotCompleted, "interrupted"
 	}
 	if runWatchHuman {
 		fmt.Fprintf(out, "exit %d: %s\n", code, reason)
