@@ -77,6 +77,11 @@ def test_protocol_version_advisory(e2e) -> None:
         info = cli("machine", "info", m)
         assert info.json["responded"] == 1
         assert (f"machine {m} {WARNING}" in info.err) == warns, (value, info.err)
+    # machine list warns the same way; the warnings go to stderr, the JSON is unchanged.
+    listed = cli("machine", "list", "--timeout", "500ms")
+    assert {e.machine_id for e in edges.values()} <= {x["machine_id"] for x in listed.json["machines"]}
+    for value, warns in advertised.items():
+        assert (f"machine {edges[value].machine_id} {WARNING}" in listed.err) == warns, (value, listed.err)
     m = edges["2.0"].machine_id
     cli("machine", "start", m, "--run-id", "advisory")
     run = cli("machine", "run", m, "echo", '{"message":"still runs"}', "--run-id", "advisory")

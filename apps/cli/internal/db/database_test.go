@@ -62,6 +62,37 @@ func TestEnsureRunIsIdempotent(t *testing.T) {
 	}
 }
 
+// Re-starting an ended run (e.g. the reused "manual" ID) keeps its row and
+// marks it running again: status running, ended_at and error cleared.
+func TestReopenRunMarksAnEndedRunRunningAgain(t *testing.T) {
+	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	if created, err := store.EnsureRun("manual", "zhao", "u1"); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	failure := "tip not attached"
+	if err := store.EndRun("manual", RunFailed, "2026-12-01T00:00:00Z", &failure); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := store.EnsureRun("manual", "zhao", "u1"); err != nil || created {
+		t.Fatalf("an ended run was recreated: created=%v err=%v", created, err)
+	}
+	if err := store.ReopenRun("manual"); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var endedAt, errText sql.NullString
+	if err := store.db.QueryRow("SELECT status, ended_at, error FROM run WHERE run_id = 'manual'").Scan(&status, &endedAt, &errText); err != nil {
+		t.Fatal(err)
+	}
+	if status != RunRunning || endedAt.Valid || errText.Valid {
+		t.Fatalf("status=%s ended_at=%v error=%v, want running with no end", status, endedAt, errText)
+	}
+}
+
 func TestNextStepNumberFollowsTheRunsLoggedSteps(t *testing.T) {
 	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
 	if err != nil {

@@ -2,27 +2,22 @@ package nats
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/PUDAP/puda/apps/cli/internal/db"
-	"github.com/PUDAP/puda/apps/cli/internal/puda"
 	natsio "github.com/nats-io/nats.go"
 )
 
-// Tests in this file and in outbox_test.go, run_events_test.go and
-// runwatch_test.go need a loopback nats-server.
+// Loopback broker helpers for outbox_test.go and runwatch_test.go. The CLI's
+// run-event contracts against a real edge are covered by tests/e2e.
 
 // testBroker starts a private loopback nats-server with JetStream.
 // Set PUDA_NATS_SERVER (or PUDA_TEST_NATS_SERVER) to the binary to run it.
@@ -126,93 +121,5 @@ func addStream(t *testing.T, js natsio.JetStreamContext, name string) {
 	}
 	if _, err := js.AddStream(&cfg); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestSendImmediateCommandOverRequestReply(t *testing.T) {
-	nc := testBroker(t)
-
-	started := time.Now()
-	if _, err := SendResetCommand(nc, "ghost", "", "u", "user", 5, nil); !errors.Is(err, ErrMachineOffline) {
-		t.Fatalf("offline machine err=%v", err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("no responders took %s, want an instant reply", elapsed)
-	}
-
-	// The edge answers on the inbox, sealed for the inbox subject.
-	sub, err := nc.Subscribe("puda.m1.cmd.immediate", func(msg *natsio.Msg) {
-		plain, err := Open(msg.Subject, msg.Data)
-		if err != nil {
-			return
-		}
-		var request puda.NATSMessage
-		if json.Unmarshal(plain, &request) != nil {
-			return
-		}
-		reply, _ := json.Marshal(puda.NATSMessage{
-			Header:   puda.MessageHeader{MessageType: puda.MessageTypeResponse, MachineID: "m1"},
-			Command:  request.Command,
-			Response: &puda.CommandResponse{Status: puda.StatusSuccess},
-		})
-		sealed, _ := Seal(msg.Reply, reply)
-		_ = msg.Respond([]byte("+ACK")) // unreadable replies are skipped
-		_ = msg.Respond(sealed)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := SendPauseCommand(nc, "m1", "", "u", "user", 5, nil)
-	if err != nil || response.Response.Status != puda.StatusSuccess || response.Command == nil || response.Command.Name != puda.ImmediateCommandPause {
-		t.Fatalf("response=%+v err=%v", response, err)
-	}
-	_ = sub.Unsubscribe()
-}
-
-func TestQueueFullIsRefusedWithoutRetryAndNothingIsDeleted(t *testing.T) {
-	nc := testBroker(t)
-	js, err := nc.JetStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(streamsDir, "COMMAND_QUEUE.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg natsio.StreamConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.AddStream(&cfg); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MaxMsgsPerSubject != 10 || !cfg.DiscardNewPerSubject {
-		t.Fatalf("COMMAND_QUEUE: max_msgs_per_subject=%d discard_new_per_subject=%v, want 10/true", cfg.MaxMsgsPerSubject, cfg.DiscardNewPerSubject)
-	}
-	for i := 1; i <= 10; i++ {
-		if _, err := js.Publish("puda.capped.cmd.queue", []byte(fmt.Sprintf("cmd%d", i))); err != nil {
-			t.Fatalf("publish %d: %v", i, err)
-		}
-	}
-
-	dispatcher := NewResponseDispatcher(js, "test-user")
-	request := puda.CommandRequest{Name: "echo", StepNumber: 11, MachineID: "capped"}
-	started := time.Now()
-	_, err = SendQueueCommandWithContext(context.Background(), &sync.Mutex{}, js, dispatcher, request, "run-1", "test-user", "tester", nil)
-	if !errors.Is(err, ErrQueueFull) {
-		t.Fatalf("err = %v, want ErrQueueFull", err)
-	}
-	if !strings.Contains(err.Error(), "machine capped already has the maximum number of commands waiting") {
-		t.Fatalf("message = %q", err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("took %s; a refused publish must not be retried", elapsed)
-	}
-	info, err := js.StreamInfo("COMMAND_QUEUE")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.State.Msgs != 10 || info.State.FirstSeq != 1 {
-		t.Fatalf("stream has %d messages from seq %d; want the original 10 from seq 1", info.State.Msgs, info.State.FirstSeq)
 	}
 }

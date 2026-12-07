@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -257,65 +256,6 @@ func TestManualRunEvents(t *testing.T) {
 	}
 }
 
-// TestMachineStartPublishesRunStartFirst covers puda machine start: run.start
-// on every start, before the run row and the start command; when it fails,
-// no row and no command.
-func TestMachineStartPublishesRunStartFirst(t *testing.T) {
-	url, _, _ := testBroker(t, false)
-	store, published := runProject(t)
-	useBroker(t, url)
-	var sent []string
-	send := func(_ *natsio.Conn, machineID, runID, _, _ string, _ int, _ *db.Store) (*puda.NATSMessage, error) {
-		var rows int
-		_ = store.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = ? AND status = 'running'", runID).Scan(&rows)
-		sent = append(sent, fmt.Sprintf("%s:%s published=%d row=%d", machineID, runID, len(*published), rows))
-		return nil, nil
-	}
-	start := func(runID string) (*runEventResult, error) {
-		event := &runEventResult{}
-		_, err := sendImmediateCommandToMachinesWithEvent([]string{"m1"}, "Start", runID, send, "start", event)
-		return event, err
-	}
-
-	previous := publishRunEvent
-	publishRunEvent = func(*natsio.Conn, *db.Store, any) error { return errors.New("nats: no response from stream") }
-	event, err := start("s1")
-	publishRunEvent = previous
-	if err == nil || !strings.Contains(err.Error(), "no start command was sent") || !strings.Contains(err.Error(), "RUN_EVENTS") || *event.Published {
-		t.Fatalf("failed run.start: %v %+v", err, event)
-	}
-	var rows int
-	if err := store.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = 's1'").Scan(&rows); err != nil || rows != 0 || len(sent) != 0 {
-		t.Fatalf("failed run.start wrote %d rows, sent %v", rows, sent)
-	}
-
-	if event, err := start("s1"); err != nil || !*event.Published {
-		t.Fatalf("start: %v %+v", err, event)
-	}
-	// The existing, ended "manual" row: run.start again, marked running again.
-	if err := store.EndRun("manual", db.RunCompleted, pudanats.GetCurrentTimestamp(), nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := start("manual"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := start("manual"); err != nil {
-		t.Fatal(err)
-	}
-	want := "m1:s1 published=1 row=1 m1:manual published=2 row=0 m1:manual published=3 row=1"
-	if got := strings.Join(sent, " "); got != want {
-		t.Fatalf("sent %q, want %q", got, want)
-	}
-	for i, event := range *published {
-		if start, ok := event.(pudanats.RunStart); !ok || start.RunID != []string{"s1", "manual", "manual"}[i] || start.Protocol != nil {
-			t.Fatalf("event %d: %+v", i, event)
-		}
-	}
-	if err := store.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = 'manual' AND status = 'running' AND ended_at IS NULL").Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("manual not running again: %d %v", rows, err)
-	}
-}
-
 func TestEndConfirmed(t *testing.T) {
 	for _, tc := range []struct {
 		results []machineCommandResult
@@ -390,37 +330,5 @@ func TestRunStartingCommandsRequireAProject(t *testing.T) {
 	}
 	if len(sent) != 0 || len(*published) != 0 {
 		t.Fatalf("sent %v, published %v", sent, *published)
-	}
-}
-
-// TestMachineEndPublishesRunEndOnlyInAProject covers puda machine end: it
-// sends end anywhere, and publishes run.end only inside a project.
-func TestMachineEndPublishesRunEndOnlyInAProject(t *testing.T) {
-	url, _, _ := testBroker(t, false)
-	_, published := runProject(t)
-	useBroker(t, url)
-	end := func() *runEventResult {
-		t.Helper()
-		var sent []string
-		event := &runEventResult{}
-		if _, err := sendImmediateCommandToMachinesWithEvent([]string{"m1"}, "End", "r", recordingSender(&sent), "end", event); err != nil || len(sent) != 1 {
-			t.Fatalf("end: %v, sent %v", err, sent)
-		}
-		publishManualRunEnd(nil, "r", event)
-		return event
-	}
-
-	if event := end(); len(*published) != 1 || event.Published == nil || !*event.Published {
-		t.Fatalf("in a project: published %v, result %+v", *published, event)
-	}
-	if e, ok := (*published)[0].(pudanats.RunEnd); !ok || e.RunID != "r" || e.Status != db.RunCompleted {
-		t.Fatalf("run.end %+v", (*published)[0])
-	}
-
-	if err := os.Remove("puda.config"); err != nil {
-		t.Fatal(err)
-	}
-	if event := end(); len(*published) != 1 || event.Published != nil {
-		t.Fatalf("outside a project: published %v, result %+v", *published, event)
 	}
 }

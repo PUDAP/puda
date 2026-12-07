@@ -333,17 +333,55 @@ def test_edge_restart_mid_command_reports_outcome_unknown(e2e) -> None:
 
 
 @plain_only
-def test_missing_run_events_refuses_the_run_and_sends_nothing(e2e) -> None:
+def test_missing_run_events_refuses_runs_and_sends_nothing(e2e) -> None:
+    """protocol run, machine start and machine home publish run.start first: without it nothing reaches the edge."""
     cli, stack = e2e.cli, e2e.stack
     edge = e2e.edge()
     m = edge.machine_id
     tap = e2e.tap(m)
-    path, protocol_id = e2e.protocol([_echo(m, 1, "never")])
+    path, _ = e2e.protocol([_echo(m, 1, "never")])
 
     with _without_stream(stack, "RUN_EVENTS"):
-        result = cli("protocol", "run", "--file", str(path), "--yes", ok=False)
-    assert "no machine command was sent" in result.err and "RUN_EVENTS" in result.err, result
-    assert tap.subjects == []
+        run = cli("protocol", "run", "--file", str(path), "--yes", ok=False)
+        start = cli("machine", "start", m, "--run-id", "never-started", ok=False)
+        home = cli("machine", "home", m, ok=False)
+    for result, sent in ((run, "no machine command was sent"), (start, "no start command was sent"),
+                         (home, "no home command was sent")):
+        assert sent in result.out + result.err and "RUN_EVENTS" in result.out + result.err, result
+    # home pings the machine first; no command (start, queue, end) reaches it.
+    assert [s for s in tap.subjects if not s.endswith(".cmd.ping")] == [], tap.subjects
     assert "EXEC" not in edge.output()
     assert cli.state(m)["run_id"] is None
-    assert cli.db(f"SELECT run_id FROM run WHERE protocol_id = '{protocol_id}'") == []
+    # Nothing recorded, and run.start is never queued for later.
+    assert cli.db("SELECT run_id FROM run") == []
+    assert cli.db("SELECT sha256 FROM protocol") == []
+    assert cli.db("SELECT * FROM outbox") == []
+
+
+@plain_only
+def test_machine_end_publishes_run_end_only_in_a_project(e2e) -> None:
+    cli = e2e.cli
+    m = e2e.edge().machine_id
+
+    cli("machine", "start", m, "--run-id", "in-project")
+    ended = cli("machine", "end", m, "--run-id", "in-project").json
+    assert ended["published"] is True and ended["results"][0]["status"] == "ok", ended
+    end = e2e.run_log.wait("run.end", "in-project")
+    assert end.data["status"] == "completed"
+    assert _run_row(cli, "in-project")["status"] == "completed"
+
+    # Re-starting the ended run ID marks its row running again.
+    assert cli("machine", "start", m, "--run-id", "in-project").json["published"] is True
+    rows = cli.db("SELECT status, ended_at FROM run WHERE run_id = 'in-project'")
+    assert rows == [{"status": "running", "ended_at": None}], rows
+    cli("machine", "end", m, "--run-id", "in-project")
+
+    # Outside a project the end still reaches the edge, but no run.end is published.
+    cli("machine", "start", m, "--run-id", "outside")
+    e2e.run_log.wait("run.start", "outside")
+    outsider = e2e.other_cli("outsider")
+    ended = outsider("machine", "end", m, "--run-id", "outside").json
+    assert ended["results"][0]["status"] == "ok" and "published" not in ended, ended
+    assert cli.state(m)["run_id"] is None
+    e2e.run_log.settle()
+    assert e2e.run_log.events("outside", "run.end") == []

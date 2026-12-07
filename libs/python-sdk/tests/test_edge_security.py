@@ -7,7 +7,6 @@ import pytest
 
 from puda import EdgeNatsClient
 from puda import e2e
-from puda.host_addresses import HostAddresses
 
 
 @pytest.fixture(autouse=True)
@@ -164,7 +163,12 @@ def test_response_handler_shares_service_context(tmp_path):
     asyncio.run(exercise())
 
 
-def test_telemetry_and_ping_use_client_context(tmp_path):
+def test_telemetry_and_update_responses_use_client_context(tmp_path):
+    """Telemetry and updater responses are sealed with the client's key.
+
+    Pings, state, the command catalog and command responses are checked
+    sealed end to end by tests/e2e (encrypted stack); these two are not yet.
+    """
     import asyncio
     from types import SimpleNamespace
 
@@ -174,22 +178,6 @@ def test_telemetry_and_ping_use_client_context(tmp_path):
         assert await edge._publish("puda.test.tlm.stream.pos", {"x": 1})
         sent = edge.nc.publish.call_args.kwargs
         assert json.loads(edge.encryption.open_payload(sent["subject"], sent["payload"]))["x"] == 1
-        msg = SimpleNamespace(subject=edge.ping, reply="_INBOX.test", respond=AsyncMock())
-        msg.data = edge.encryption.seal(msg.subject, b"ping")
-        with patch.object(edge, "_host_addresses", AsyncMock(return_value=HostAddresses())):
-            await edge._handle_ping(msg)
-        body = msg.respond.call_args.args[0]
-        assert json.loads(edge.encryption.open_payload(msg.reply, body))["status"] == "pong"
-        edge.kv_state = SimpleNamespace(put=AsyncMock())
-        await edge.publish_state({"state": "idle"})
-        stored = edge.kv_state.put.call_args.args[1]
-        aad = e2e.kv_aad(edge.kv_bucket_state, edge.machine_id)
-        assert json.loads(edge.encryption.open_payload(aad, stored))["state"] == "idle"
-        edge.kv_commands = SimpleNamespace(put=AsyncMock())
-        await edge.publish_commands({"catalog": []})
-        stored = edge.kv_commands.put.call_args.args[1]
-        aad = e2e.kv_aad(edge.kv_bucket_commands, edge.machine_id)
-        assert json.loads(edge.encryption.open_payload(aad, stored)) == {"catalog": []}
 
         from puda.models import (
             CommandResponse, CommandResponseStatus, MessageHeader, MessageType, NATSMessage,
@@ -202,13 +190,6 @@ def test_telemetry_and_ping_use_client_context(tmp_path):
             user_id="test", username="test", run_id="test",
         ))
         response = CommandResponse(status=CommandResponseStatus.SUCCESS)
-        edge.js = SimpleNamespace(publish=AsyncMock())
-        command = SimpleNamespace(subject="puda.test.cmd.immediate")
-        command.data = edge.encryption.seal(command.subject, original.model_dump_json().encode())
-        await edge.commands._publish_command_response(command, response, edge.response_immediate)
-        sent = edge.js.publish.call_args.kwargs
-        decoded = edge.encryption.open_payload(sent["subject"], sent["payload"])
-        assert NATSMessage.model_validate_json(decoded).response.status == CommandResponseStatus.SUCCESS
         await EdgeUpdater(edge)._publish_response(original, response)
         sent = edge.nc.publish.call_args.kwargs
         decoded = edge.encryption.open_payload(sent["subject"], sent["payload"])
