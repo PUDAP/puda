@@ -195,6 +195,8 @@ class LoggerService(StreamSubscriber):
         )
         self._key_lock = asyncio.Lock()
         self._key_task: Optional[asyncio.Task] = None
+        # Set when on_start fails (e.g. a missing stream): the process exits non-zero.
+        self.startup_error: Optional[Exception] = None
 
     async def connect_db(self):
         """Connect to PostgreSQL and apply idempotent schema migrations."""
@@ -474,6 +476,14 @@ class LoggerService(StreamSubscriber):
 
     async def on_start(self):
         """Check streams, load keys and set up subscriptions."""
+        try:
+            await self._start()
+        except Exception as exc:
+            # StreamSubscriber.run logs and returns; remember the failure for main().
+            self.startup_error = exc
+            raise
+
+    async def _start(self):
         await self.check_streams()
         await self.sync_keyring()
         if self.encryption.enabled():
@@ -521,6 +531,8 @@ async def main():
     """Main entry point."""
     service = LoggerService()
     await service.run()
+    if service.startup_error is not None:
+        raise SystemExit(f"Logger did not start: {service.startup_error}")
 
 
 if __name__ == "__main__":
