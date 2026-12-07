@@ -18,7 +18,7 @@ This subtree contains skills for the Puda project, following the [Agent Skills](
 | [puda-database](puda-database/SKILL.md) | Schema inspection and SQL through the PUDA CLI. |
 | [puda-data](puda-data/SKILL.md) | Extraction, analysis, provenance hashes, exports, plots, experiment reports, and device adapters. |
 | [puda-edge](puda-edge/SKILL.md) | Python SDK/API or GUI edge drivers and remote updates. |
-| [puda-manual-ui](puda-manual-ui/SKILL.md) | Manual-control operator UIs (any framework) driving CLI start/run/complete, with livestreams from machine info. |
+| [puda-manual-ui](puda-manual-ui/SKILL.md) | Manual-control operator UIs (any framework) driving CLI start/run/end, with livestreams from machine info. |
 | [puda-deployment](puda-deployment/SKILL.md) | Host-to-labware commissioning, troubleshooting, and deployment records. |
 
 ### Progressive discovery
