@@ -40,12 +40,12 @@ func runHome(t *testing.T) (endErr error, queued bool, err error) {
 		t.Fatal(err)
 	}
 	defer dispatcher.Close()
-	store, err := db.Connect()
+	store, project, err := OpenRunProject()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	return HomeMachines(nc, js, dispatcher, store, []string{"m1"}, "u1", "zhao")
+	return HomeMachines(nc, js, dispatcher, store, project, []string{"m1"}, "u1", "zhao")
 }
 
 func manualRunRow(t *testing.T) (status, errText string) {
@@ -73,7 +73,7 @@ func TestHomePublishesRunStartBeforeHomingAndRunEndAfter(t *testing.T) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 	var start RunStart
-	if err := json.Unmarshal(edge.waitForEvents(t, RunStartSubject, 1)[0], &start); err != nil || start.RunID != HomeRunID || start.Protocol != nil {
+	if err := json.Unmarshal(edge.waitForEvents(t, RunStartSubject, 1)[0], &start); err != nil || start.RunID != HomeRunID || start.Protocol != nil || start.Project.ProjectID != "proj-1" || start.Project.Name != "Screening" {
 		t.Fatalf("start %+v %v", start, err)
 	}
 

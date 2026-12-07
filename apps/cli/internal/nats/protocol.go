@@ -438,14 +438,12 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 		return err
 	}
 
-	// Initialize database connection (optional - if it fails, database operations will be skipped gracefully)
-	store, err := db.Connect()
+	// A run requires a PUDA project (see OpenRunProject).
+	store, project, err := OpenRunProject()
 	if err != nil {
-		log.Printf("Warning: failed to connect to database for command logging: %v", err)
-		store = nil
-	} else {
-		defer store.Disconnect()
+		return err
 	}
+	defer store.Disconnect()
 
 	// Load global config for NATS servers and user identity
 	globalCfg, err := puda.LoadGlobalConfig()
@@ -591,24 +589,21 @@ func RunProtocol(protocolFile *puda.ProtocolFile, stepsExpr *string, confirmatio
 	// Publish run.start before recording the run or sending any machine
 	// command. Without it observers would see commands of an unknown run, so a
 	// failed publish stops here with nothing recorded.
-	start := ProtocolRunStart(runID, protocolFile, commandsJSON, protocolSHA256, stepsExpr, ProjectForRun(store), finalUsername, finalUserID)
+	start := ProtocolRunStart(runID, protocolFile, commandsJSON, protocolSHA256, stepsExpr, project, finalUsername, finalUserID)
 	if err := PublishRunStart(js, start); err != nil {
 		return fmt.Errorf("no machine command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", RunEventsStream, err)
 	}
 	startPublished = true
 	log.Printf("Published %s to %s", RunStartSubject, RunEventsStream)
 
-	if store != nil {
-		if err := store.InsertProtocol(protocolSHA256, commandsJSON); err != nil {
-			log.Printf("Warning: failed to insert protocol into database: %v", err)
-			run.ProtocolSHA256 = nil
-		}
-		if err := store.InsertRun(run); err != nil {
-			// Log warning but don't fail - database logging is optional
-			log.Printf("Warning: failed to insert run into database: %v", err)
-		} else {
-			runRecorded = true
-		}
+	if err := store.InsertProtocol(protocolSHA256, commandsJSON); err != nil {
+		log.Printf("Warning: failed to insert protocol into database: %v", err)
+		run.ProtocolSHA256 = nil
+	}
+	if err := store.InsertRun(run); err != nil {
+		log.Printf("Warning: failed to insert run into database: %v", err)
+	} else {
+		runRecorded = true
 	}
 
 	// Send protocol commands

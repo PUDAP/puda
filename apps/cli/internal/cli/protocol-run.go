@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/PUDAP/puda/apps/cli/internal/db"
 	"github.com/PUDAP/puda/apps/cli/internal/nats"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 	"github.com/spf13/cobra"
@@ -30,6 +29,9 @@ command and safety context are displayed and execution blocks until "yes" is ent
 Use --yes/-y to skip confirmation only after the user has confirmed.
 
 Run record and events (Edge Protocol §12.2):
+  Run it inside a PUDA project (a directory with puda.config): SQLite mirrors
+  every run event the CLI sends, so a run needs a local project database and
+  a real project in run.start.
   The run ID is logged as "Run ID: <uuid>" in the first lines of output.
   Before anything is recorded or sent it publishes puda.run.start (project,
   protocol, commands, --steps) to the RUN_EVENTS stream; then it records the
@@ -46,6 +48,10 @@ Stopping:
   and follow it with "puda run watch --id <run_id> --timeout <s>".
 
 Errors:
+  run this inside a PUDA project: no puda.config in the current directory
+                      Nothing was sent or published. cd to the project (or
+                      create one with "puda init"), then rerun. A project
+                      database without a project row fails the same way.
   no machine command was sent: run.start could not be published to the
   RUN_EVENTS stream   The broker is unreachable or the stream is missing;
                       nothing was recorded. Check the broker with "puda healthcheck" and the
@@ -81,6 +87,14 @@ func init() {
 
 // runProtocol executes the run command
 func runProtocol(cmd *cobra.Command, args []string) error {
+	// A run requires a PUDA project (see nats.OpenRunProject): fail before
+	// connecting or sending anything. RunProtocol reopens it.
+	store, _, err := nats.OpenRunProject()
+	if err != nil {
+		return err
+	}
+	store.Disconnect()
+
 	// Load and parse protocol file
 	protocolJSON, err := puda.LoadProtocol(protocolFilePath)
 	if err != nil {
@@ -112,14 +126,6 @@ func runProtocol(cmd *cobra.Command, args []string) error {
 		return formatProtocolValidationErrors(validationErrors)
 	}
 	protocolFile = *resolvedProtocol
-
-	// A protocol run needs a project database; RunProtocol records the
-	// protocol and run in it.
-	store, err := db.Connect()
-	if err != nil {
-		return err
-	}
-	store.Disconnect()
 
 	var stepsExpr *string
 	if cmd.Flags().Changed("steps") {

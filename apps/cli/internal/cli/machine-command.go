@@ -54,13 +54,21 @@ var machineStartCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	sender:    pudanats.SendStartCommand,
 	runIDFlag: &machineStartRunID,
 	runEvent:  "start",
-	long: `In a project, every start first publishes puda.run.start with "protocol": null
+	long: `Run it inside a PUDA project (a directory with puda.config): SQLite mirrors
+every run event the CLI sends, so a run needs a local project database and a
+real project in run.start.
+
+Every start first publishes puda.run.start with "protocol": null
 (Edge Protocol §12.2), also for a run ID used before such as "manual": the
 broker and loggers drop the repeats. Only then is the run recorded in the
 project database (an existing run is marked running again) and start sent.
 The JSON result has "published": true.
 
 Errors (non-zero exit):
+  run this inside a PUDA project: no puda.config in the current directory
+                      Nothing was sent or published. cd to the project (or
+                      create one with "puda init"), then rerun. A project
+                      database without a project row fails the same way.
   no start command was sent: run.start could not be published to the
   RUN_EVENTS stream   The broker is unreachable or the stream is missing;
                       nothing was recorded and no machine got start (the
@@ -90,7 +98,11 @@ it in the project database and publishes puda.run.end (Edge Protocol §12.2)
 with status "aborted" for --abort, else "completed". The JSON result then has
 "published" and "publish_error"; a failed publish is reported, not fatal, and
 the run.end is stored in the project outbox ("queued": true) for a later puda
-command to publish.`,
+command to publish.
+
+end works anywhere, so a machine can always be freed. Outside a PUDA project
+it only sends end: no run.end is published (run events are only sent where the
+project database mirrors them) and the JSON has no "published".`,
 	example: `  puda machine end first --run-id <run_id>
   puda machine end biologic,first --run-id manual
   puda machine end first --run-id <run_id> --abort`,
@@ -355,6 +367,15 @@ func runImmediateCommandForMachines(
 	if len(machineIDs) == 0 {
 		return fmt.Errorf("at least one machine ID is required")
 	}
+	if runEvent == "start" {
+		// A run requires a PUDA project (see pudanats.OpenRunProject): fail
+		// before connecting or sending anything.
+		store, _, err := pudanats.OpenRunProject()
+		if err != nil {
+			return err
+		}
+		store.Disconnect()
+	}
 
 	nc, err := connectMachineNATS()
 	if err != nil {
@@ -437,17 +458,18 @@ func endConfirmed(results []machineCommandResult) bool {
 }
 
 // publishManualRunEnd records and publishes the end of a manual run after
-// puda machine end: aborted with --abort, else completed.
+// puda machine end: aborted with --abort, else completed. Outside a PUDA
+// project it publishes nothing: ending a run is possible anywhere (e.g. to
+// free a machine), but run events are only sent where SQLite mirrors them.
 func publishManualRunEnd(nc *nats.Conn, runID string, event *runEventResult) {
+	store, err := db.Connect()
+	if err != nil {
+		return
+	}
+	defer store.Disconnect()
 	var username, userID string
 	if cfg, err := puda.LoadGlobalConfig(); err == nil {
 		username, userID = cfg.User.Username, cfg.User.UserID
-	}
-	store, err := db.Connect()
-	if err != nil {
-		store = nil
-	} else {
-		defer store.Disconnect()
 	}
 	status := db.RunCompleted
 	if machineEndAbort {
@@ -512,10 +534,18 @@ func sendImmediateCommandToMachinesWithEvent(
 	}
 	defer nc.Close()
 
-	store, err := db.Connect()
-	if err != nil {
+	// A start requires a PUDA project (see pudanats.OpenRunProject); other
+	// commands use the project database when there is one.
+	var store *db.Store
+	var project pudanats.RunProject
+	if runEvent == "start" {
+		if store, project, err = pudanats.OpenRunProject(); err != nil {
+			return nil, err
+		}
+	} else if store, err = db.Connect(); err != nil {
 		store = nil
-	} else {
+	}
+	if store != nil {
 		defer store.Disconnect()
 	}
 
@@ -523,8 +553,8 @@ func sendImmediateCommandToMachinesWithEvent(
 	// once per command (in its first batch) and on every start of a reused run
 	// ID: the broker and observers drop the repeats. When it fails nothing is
 	// recorded and nothing is sent.
-	if store != nil && runID != "" && runEvent == "start" && (event == nil || event.Published == nil) {
-		err := publishManualRunStart(nc, store, runID, username, userID)
+	if runID != "" && runEvent == "start" && (event == nil || event.Published == nil) {
+		err := publishManualRunStart(nc, store, project, runID, username, userID)
 		event.record(err)
 		if err != nil {
 			return nil, fmt.Errorf("no start command was sent: run.start could not be published to the %s stream (check that it is provisioned, e.g. with infra/nats/jetstream/setup_streams.sh, and that the broker is reachable): %w", pudanats.RunEventsStream, err)
@@ -551,7 +581,7 @@ func sendImmediateCommandToMachinesWithEvent(
 		}
 	}
 
-	if runEvent == "start" && !created && store != nil && failedCount < len(machineIDs) {
+	if runEvent == "start" && !created && failedCount < len(machineIDs) {
 		// A new session of a reused run ID (e.g. manual) is running again.
 		_ = store.ReopenRun(runID)
 	}

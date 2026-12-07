@@ -415,3 +415,36 @@ func TestJitteredBackoffStaysWithinItsCap(t *testing.T) {
 		}
 	}
 }
+
+// TestRunRequiresAProject covers a protocol run outside a PUDA project and in
+// a project database without a project row: it fails before publishing or
+// sending anything, so run.start never has an empty project.
+func TestRunRequiresAProject(t *testing.T) {
+	nc := runEventsBroker(t, true)
+	edge := startFakeEdge(t, nc, successResponse)
+	protocol := runEventsProtocol()
+
+	store, err := db.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.ExecSQL("DELETE FROM project")
+	store.Disconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RunProtocol(&protocol, nil, nil); err == nil || !strings.Contains(err.Error(), `has no project row for project_id "proj-1"`) {
+		t.Fatalf("no project row: %v", err)
+	}
+	if err := os.Remove("puda.config"); err != nil {
+		t.Fatal(err)
+	}
+	err = RunProtocol(&protocol, nil, nil)
+	if err == nil || err.Error() != "run this inside a PUDA project: no puda.config in the current directory (create one with puda init)" {
+		t.Fatalf("outside a project: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := edge.log(); len(got) != 0 {
+		t.Fatalf("published or sent %v", got)
+	}
+}

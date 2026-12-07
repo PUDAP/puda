@@ -98,26 +98,25 @@ func (r *runEventResult) record(err error) {
 
 // publishManualRunStart publishes run.start (protocol null) for a manual run.
 // It is never queued.
-func publishManualRunStart(nc *natsio.Conn, store *db.Store, runID, username, userID string) error {
+func publishManualRunStart(nc *natsio.Conn, store *db.Store, project pudanats.RunProject, runID, username, userID string) error {
 	return publishRunEvent(nc, store, pudanats.RunStart{
 		RunID:     runID,
 		StartedAt: pudanats.GetCurrentTimestamp(),
 		Username:  username,
 		UserID:    userID,
-		Project:   pudanats.ProjectForRun(store),
+		Project:   project,
 	})
 }
 
 // endManualRun records the end of a manual run in store (when the run is
 // there) and publishes run.end. last_step is the highest step logged for the
-// run in this project, nil without one.
+// run in this project, nil without one. store is required: outside a project
+// no run.end is published (nothing mirrors it).
 func endManualRun(nc *natsio.Conn, store *db.Store, runID, username, userID, status string, errText *string, result *runEventResult) {
 	end := pudanats.RunEnd{RunID: runID, EndedAt: pudanats.GetCurrentTimestamp(), Username: username, UserID: userID, Status: status, Error: errText}
-	if store != nil {
-		if last, err := store.LastQueuedStep(runID); err == nil {
-			end.LastStep = last
-		}
-		_ = store.EndRun(runID, status, end.EndedAt, errText) // the run may not be in this project
+	if last, err := store.LastQueuedStep(runID); err == nil {
+		end.LastStep = last
 	}
+	_ = store.EndRun(runID, status, end.EndedAt, errText) // the run may not be in this project
 	result.publish(nc, store, end)
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PUDAP/puda/apps/cli/internal/db"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 )
 
@@ -47,11 +48,20 @@ func TestRunProtocolConnectFailureRecordsNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "puda", "config.json"), []byte(global), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("puda.config", []byte(`{"user":{"user_id":"test","username":"test"},"database":{"path":"puda.db"}}`), 0600); err != nil {
+	if err := os.WriteFile("puda.config", []byte(`{"user":{"user_id":"test","username":"test"},"database":{"path":"puda.db"},"project_id":"proj-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.ExecSQL(`INSERT INTO project(project_id,name) VALUES ('proj-1','Screening')`)
+	store.Disconnect()
+	if err != nil {
 		t.Fatal(err)
 	}
 	steps := "2,4-6"
-	err := RunProtocol(&puda.ProtocolFile{ProtocolID: "p"}, &steps, nil)
+	err = RunProtocol(&puda.ProtocolFile{ProtocolID: "p"}, &steps, nil)
 	if err == nil || !strings.Contains(err.Error(), "failed to connect to NATS") {
 		t.Fatalf("expected offline dispatch failure, got %v", err)
 	}

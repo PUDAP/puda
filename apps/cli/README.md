@@ -162,6 +162,16 @@ start, also of a run ID used before such as `manual` (the broker and loggers
 drop the repeats), and `puda machine end` publishes `run.end` after an edge
 confirms the end.
 
+The commands that start a run (`protocol run`, `machine start`, `machine
+home`) must run inside a PUDA project (a directory with `puda.config`): SQLite
+mirrors every run event the CLI sends, so a run needs a local project database
+and a real project in `run.start`. Outside one they fail at once with `run this
+inside a PUDA project: no puda.config in the current directory (create one with
+puda init)`, before connecting, publishing or sending anything; a project
+database without a project row fails the same way. `puda machine end` works
+anywhere, so a machine can always be freed, but outside a project it only
+sends `end` and publishes no `run.end`.
+
 `puda machine home` homes in the run `manual`: it starts the run on each
 machine (joining a manual session that is already open there), queues `home`
 with step numbers after the highest one logged for `manual`, and ends the run,

@@ -215,7 +215,11 @@ func TestManualRunEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := &runEventResult{}
-	result.record(publishManualRunStart(nil, store, "session", "zhao", "u1"))
+	_, project, err := pudanats.OpenRunProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.record(publishManualRunStart(nil, store, project, "session", "zhao", "u1"))
 	endManualRun(nil, store, "session", "zhao", "u1", db.RunAborted, nil, result)
 	if len(*published) != 2 || result.Published == nil || !*result.Published {
 		t.Fatalf("events %v result %+v", *published, result)

@@ -22,7 +22,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 4. Copy every advertised safety object unchanged. Follow its `requires` and `forbidden_when` conditions. Read [safety and execution](references/safety-and-execution.md) when handling safety metadata or running a protocol.
 5. Write `protocols/<protocol_id>.json`. Unexecuted authoring is outside run-note scope; no `project.md` update is required for every file edit. Preserve existing project context and legacy history.
 6. Run `puda protocol validate -f <file_name>`; success must be exactly `passed`. Fix errors and repeat validation.
-7. When executing the protocol, honor confirmation gates (see **Running in the background**). After execution, write a note (see below).
+7. Run `puda protocol run` from the project root: outside a PUDA project it fails at once with `run this inside a PUDA project: ...` and sends nothing, because the project database mirrors every run event. When executing the protocol, honor confirmation gates (see **Running in the background**). After execution, write a note (see below).
 
 ## Running in the background
 

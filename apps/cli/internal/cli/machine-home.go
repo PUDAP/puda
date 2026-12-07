@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/PUDAP/puda/apps/cli/internal/db"
 	pudanats "github.com/PUDAP/puda/apps/cli/internal/nats"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 	"github.com/spf13/cobra"
@@ -21,13 +20,17 @@ machine start <id> --run-id manual"), home joins it (start answers
 already_started) and its end ends that session. SIGINT/SIGTERM aborts and
 ends the run on the started machines.
 
-In a project, the run is recorded and published like a manual start
-(Edge Protocol §12.2): home first publishes puda.run.start ("protocol": null)
+Run it inside a PUDA project (a directory with puda.config): SQLite mirrors
+every run event the CLI sends, so a run needs a local project database and a
+real project in run.start.
+
+The run is recorded and published like a manual start (Edge Protocol
+§12.2): home first publishes puda.run.start ("protocol": null)
 and waits for the broker, every time (the broker and loggers drop repeats of
 "manual"); only then does it record the "manual" run (or mark the existing one
 running again) and send machine commands. After homing (done, failed or
 interrupted) home records the end and publishes puda.run.end (completed,
-failed or aborted). Outside a project nothing is recorded or published.
+failed or aborted).
 
 Prints JSON with command, run_id ("manual"), machines, count and status;
 "published" and "publish_error" describe the run.end only. A run.end that
@@ -35,6 +38,10 @@ cannot be published is not fatal: it is stored in the project outbox
 ("queued": true) and a later puda command publishes it.
 
 Errors (non-zero exit):
+  run this inside a PUDA project: no puda.config in the current directory
+                      Nothing was sent or published. cd to the project (or
+                      create one with "puda init"), then rerun. A project
+                      database without a project row fails the same way.
   no home command was sent: run.start could not be published to the
   RUN_EVENTS stream   The broker is unreachable or the stream is missing;
                       nothing was recorded. Check "puda healthcheck" and
@@ -64,18 +71,19 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 	userID := globalConfig.User.UserID
 	username := globalConfig.User.Username
 
+	// A run requires a PUDA project (see pudanats.OpenRunProject): fail
+	// before connecting or sending anything.
+	store, project, err := pudanats.OpenRunProject()
+	if err != nil {
+		return err
+	}
+	defer store.Disconnect()
+
 	nc, err := connectMachineNATS()
 	if err != nil {
 		return err
 	}
 	defer nc.Close()
-
-	store, err := db.Connect()
-	if err != nil {
-		store = nil
-	} else {
-		defer store.Disconnect()
-	}
 
 	js, err := nc.JetStream()
 	if err != nil {
@@ -88,19 +96,16 @@ func homeMachines(w io.Writer, machineIDs []string) error {
 	}
 	defer dispatcher.Close()
 
-	endErr, queued, err := pudanats.HomeMachines(nc, js, dispatcher, store, machineIDs, userID, username)
+	endErr, queued, err := pudanats.HomeMachines(nc, js, dispatcher, store, project, machineIDs, userID, username)
 	if err != nil {
 		return fmt.Errorf("home command failed: %w", err)
 	}
 
-	var event *runEventResult
-	if store != nil {
-		event = &runEventResult{Queued: queued}
-		event.record(endErr)
-	}
+	event := &runEventResult{Queued: queued}
+	event.record(endErr)
 	if machineHuman {
 		fmt.Fprintf(w, "Home commands sent successfully to %d machine(s)\n", len(machineIDs))
-		if event != nil && !*event.Published {
+		if !*event.Published {
 			fmt.Fprintf(w, "run.end not published: %s\n", event.PublishError)
 			if event.Queued {
 				fmt.Fprintln(w, "run.end queued; a later puda command publishes it")

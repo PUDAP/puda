@@ -2,6 +2,8 @@ package nats
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 
 	"github.com/PUDAP/puda/apps/cli/internal/db"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
@@ -99,29 +101,43 @@ func RunEndMsgID(event RunEnd) string {
 	return event.RunID + ":end:" + event.EndedAt
 }
 
-// ProjectForRun returns the project of the current directory for run.start:
-// its ID from puda.config and its name and description from the project
-// database. Missing values are empty (description nil).
-func ProjectForRun(store *db.Store) RunProject {
+// OpenRunProject opens the project database of the current directory for a
+// command that starts a run (protocol run, machine start, machine home) and
+// returns it with the project for run.start. A run requires a PUDA project:
+// SQLite mirrors every run event the CLI sends, so a run must have a local
+// project database and a real project in run.start. Outside a project, or
+// when the project database has no project row, it fails; callers check it
+// before connecting, publishing or sending anything.
+func OpenRunProject() (*db.Store, RunProject, error) {
+	if path, err := puda.ProjectConfigPath(); err == nil && path == "" {
+		return nil, RunProject{}, fmt.Errorf("run this inside a PUDA project: no puda.config in the current directory (create one with puda init)")
+	}
+	cfg, err := puda.LoadProjectConfig()
+	if err != nil {
+		return nil, RunProject{}, fmt.Errorf("run this inside a PUDA project: %w", err)
+	}
+	store, err := db.Connect()
+	if err != nil {
+		return nil, RunProject{}, fmt.Errorf("run this inside a PUDA project: %w", err)
+	}
 	var project RunProject
-	if cfg, err := puda.LoadProjectConfig(); err == nil {
-		project.ProjectID = cfg.ProjectID
+	var description sql.NullString
+	err = store.QueryRow(`SELECT project_id, name, description FROM project
+		WHERE project_id = ? OR ? = '' ORDER BY created_at LIMIT 1`, cfg.ProjectID, cfg.ProjectID).Scan(&project.ProjectID, &project.Name, &description)
+	if err == nil && (project.ProjectID == "" || project.Name == "") {
+		err = fmt.Errorf("its project_id or name is empty")
 	}
-	if store == nil {
-		return project
+	if err != nil {
+		store.Disconnect()
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, RunProject{}, fmt.Errorf("the project database %s has no project row for project_id %q (create the project with puda init)", cfg.Database.Path, cfg.ProjectID)
+		}
+		return nil, RunProject{}, fmt.Errorf("failed to read the project from the project database %s: %w", cfg.Database.Path, err)
 	}
-	var id, name, description sql.NullString
-	err := store.QueryRow(`SELECT project_id, name, description FROM project
-		WHERE project_id = ? OR ? = '' ORDER BY created_at LIMIT 1`, project.ProjectID, project.ProjectID).Scan(&id, &name, &description)
-	if err != nil { // no project row (sql.ErrNoRows) or an unreadable database
-		return project
-	}
-	project.ProjectID = id.String
-	project.Name = name.String
 	if description.Valid && description.String != "" {
 		project.Description = &description.String
 	}
-	return project
+	return store, project, nil
 }
 
 // ProtocolRunStart builds the run.start of a protocol run.

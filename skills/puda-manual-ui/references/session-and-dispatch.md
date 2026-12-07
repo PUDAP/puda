@@ -23,7 +23,7 @@ Do not send machine action commands until **Start** has succeeded for the curren
 
 `puda machine home <machine_ids>` also runs in `manual`: it sends its own start, `home` and end, so on a machine with an open session it joins that session and its end **ends it**. Offer Home only while idle, or return the UI to idle after Home and require a new **Start**. If Home fails with an error naming `RUN_EVENTS`, nothing was sent to the machine.
 
-Start and End are also recorded centrally: every Start in a project first publishes `puda.run.start` (repeats for `manual` are harmless), and each confirmed End publishes `puda.run.end` (`aborted` with `--abort`). If Start fails with an error naming `RUN_EVENTS`, nothing was sent to the machine and the session did not start: show the error and stay idle. End's JSON may include `"published"` and `"publish_error"`; there `published: false` is a warning to show, not a failed command, and must not change session state. `"queued": true` (End only; a Start is never queued) means the event is stored locally and a later puda command publishes it. Session summaries go to `puda run note --run manual --text '<summary>'`.
+Start and End are also recorded centrally: every Start first publishes `puda.run.start` (repeats for `manual` are harmless), and each confirmed End publishes `puda.run.end` (`aborted` with `--abort`). If Start fails with an error naming `RUN_EVENTS`, nothing was sent to the machine and the session did not start: show the error and stay idle. End's JSON may include `"published"` and `"publish_error"`; there `published: false` is a warning to show, not a failed command, and must not change session state. `"queued": true` (End only; a Start is never queued) means the event is stored locally and a later puda command publishes it. Session summaries go to `puda run note --run manual --text '<summary>'`.
 
 ## CLI backend
 
@@ -39,7 +39,7 @@ If `puda machine start` or `puda machine end` is missing / unknown, check `puda 
 - Always pass `--run-id manual` so actions belong to the open manual session.
 - Actions may overlap: the CLI matches each reply to its command by `command_id` and numbers steps automatically.
 - Serialize parameters as a JSON object with `--params`; use `--kwargs '<json-object>'` only when a command requires keyword arguments. Commands with `safety.confirm=true` prompt unless `--yes` is set; obtain operator confirmation in the UI before passing `--yes`.
-- Use a subprocess call with an argument list (no shell), `cwd=<PUDA project root>`, captured output, and a per-command timeout.
+- Use a subprocess call with an argument list (no shell), `cwd=<PUDA project root>`, captured output, and a per-command timeout. Start and Home require that project: outside one they fail with `run this inside a PUDA project: ...` and send nothing (the project database mirrors every run event); show the error and stay idle.
 - Record the invoked CLI command, exit code, stdout, and stderr in the operator-facing command log. Surface failures without changing session state.
 
 ### Prohibited dispatch paths
