@@ -233,11 +233,10 @@ uv run --group dev pytest -q
 
 ## Dev
 
-Building docker image and pushing to ghcr:
+Build the image locally:
 
 ```bash
 docker compose build
-docker push ghcr.io/pudap/postgres-logger:latest
 ```
 
 ## Features
