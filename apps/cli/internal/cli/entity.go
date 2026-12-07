@@ -38,7 +38,11 @@ were stored in the project outbox and a later puda command that publishes
 events (entity, run note, protocol run, machine start/end/home) sends them
 first. "published": true means the
 broker accepted every new row; ENTITY_EVENTS uses interest retention, so with
-no logger consuming it the broker acks but keeps nothing.`,
+no logger consuming it the broker acks but keeps nothing.
+
+Without an active NATS profile, add, link and unlink fail with
+NATS_NOT_CONFIGURED before writing anything: add one with "puda profile add
+<name> --servers nats://<host>:4222" and retry. --dry-run and show need none.`,
 }
 
 func init() {
@@ -52,6 +56,7 @@ const (
 	entityInvalidInput = "INVALID_INPUT"
 	entityTooLarge     = "BATCH_TOO_LARGE"
 	entityDBError      = "DB_ERROR"
+	entityNoNATS       = "NATS_NOT_CONFIGURED"
 )
 
 const entityBatchLimit = 10000

@@ -74,6 +74,12 @@ func runEntityLink(cmd *cobra.Command, args []string) error {
 	dryRun, _ := flags.GetBool("dry-run")
 	result := newEntityResult(false)
 	result.DryRun = dryRun
+	if !dryRun {
+		if err := requireNATSProfile(); err != nil {
+			result.Error = entityErr(entityNoNATS, "%v", err)
+			return result.write(cmd.OutOrStdout())
+		}
+	}
 
 	if runID == "" || len(runID) > 128 {
 		result.Error = entityErr(entityInvalidInput, "--run is required (1-128 characters)")

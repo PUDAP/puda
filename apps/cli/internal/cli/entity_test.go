@@ -27,7 +27,7 @@ func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 	if err := os.MkdirAll(filepath.Join(dir, ".config", "puda"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	global := `{"user":{"user_id":"u1","username":"zhao"}}`
+	global := testGlobalConfigWithProfile
 	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(global), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -377,6 +377,31 @@ func TestEntityPublishFailureKeepsWrite(t *testing.T) {
 	}
 	if n := count(t, store, "SELECT COUNT(*) FROM outbox o JOIN entity_link l ON o.msg_id = l.link_id WHERE o.subject = 'puda.entity.link'"); n != 1 {
 		t.Fatalf("%d queued links, want 1", n)
+	}
+}
+
+func TestEntityCommandsWithoutNATSProfileFailBeforeWriting(t *testing.T) {
+	store, published := entityProject(t)
+	link, _ := runEntity(t, "", "link", "--run", "r1", "--json", `{"entity_id":"lims:S-1","role":"input"}`)
+	linkID := link["results"].([]any)[0].(map[string]any)["link_id"].(string)
+	*published = nil
+	removeNATSProfile(t)
+	for _, args := range [][]string{
+		{"add", "--kind", "sample", "--id", "puda:S-1"},
+		{"link", "--run", "r1", "--json", `{"entity_id":"lims:S-2","role":"input"}`},
+		{"unlink", "--link", linkID},
+	} {
+		result, err := runEntity(t, "", args...)
+		if err == nil || result["ok"] != false || result["error"].(map[string]any)["code"] != "NATS_NOT_CONFIGURED" ||
+			!strings.Contains(result["error"].(map[string]any)["message"].(string), "puda profile add") {
+			t.Fatalf("%q: %v %v", args, err, result)
+		}
+	}
+	if n := count(t, store, "SELECT COUNT(*) FROM entity") + count(t, store, "SELECT COUNT(*) FROM entity_link") + count(t, store, "SELECT COUNT(*) FROM outbox"); n != 1 || len(*published) != 0 {
+		t.Fatalf("%d rows (want the first link only), published %v", n, *published)
+	}
+	if result, err := runEntity(t, "", "add", "--dry-run", "--kind", "sample"); err != nil || result["ok"] != true {
+		t.Fatalf("--dry-run needs no profile: %v %v", err, result)
 	}
 }
 

@@ -16,6 +16,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// testGlobalConfigWithProfile logs in as zhao with an active NATS profile;
+// publishes are captured by the tests, so nothing connects to it.
+const testGlobalConfigWithProfile = `{"user":{"user_id":"u1","username":"zhao"},"active_profile":"lab","profiles":{"lab":{"nats_servers":"nats://127.0.0.1:4222","e2e":false}}}`
+
+// removeNATSProfile leaves only the identity in the global config.
+func removeNATSProfile(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "puda", "config.json")
+	if err := os.WriteFile(path, []byte(`{"user":{"user_id":"u1","username":"zhao"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // runProject creates a project with protocol run r and manual run "manual",
 // logs in as zhao and captures run events instead of publishing them.
 func runProject(t *testing.T) (*db.Store, *[]any) {
@@ -27,7 +40,7 @@ func runProject(t *testing.T) (*db.Store, *[]any) {
 	if err := os.MkdirAll(filepath.Join(dir, ".config", "puda"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(`{"user":{"user_id":"u1","username":"zhao"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(testGlobalConfigWithProfile), 0600); err != nil {
 		t.Fatal(err)
 	}
 	config := `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"},"project_id":"proj-1"}`
@@ -131,7 +144,9 @@ func TestRunNoteAppendsVerbatimPublishesAndReturnsReadback(t *testing.T) {
 
 func TestRunNoteOnManualRunAndPublishFailure(t *testing.T) {
 	store, _ := runProject(t)
-	publishRunEvent = func(*natsio.Conn, *db.Store, any) error { return errors.New("NATS not configured") }
+	publishRunEvent = func(*natsio.Conn, *db.Store, any) error {
+		return errors.New("nats: no servers available for connection")
+	}
 	out, err := executeRunNote(t, "--run", "manual", "--text", "session summary")
 	if err != nil {
 		t.Fatalf("a failed publish must not fail the command: %v", err)
@@ -140,7 +155,7 @@ func TestRunNoteOnManualRunAndPublishFailure(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Published == nil || *result.Published || result.PublishError != "NATS not configured" || !result.Queued {
+	if result.Published == nil || *result.Published || result.PublishError != "nats: no servers available for connection" || !result.Queued {
 		t.Fatalf("got %s", out)
 	}
 	var subject, msgID, payload string
@@ -151,6 +166,18 @@ func TestRunNoteOnManualRunAndPublishFailure(t *testing.T) {
 	var notes string
 	if err := store.QueryRow("SELECT notes FROM run WHERE run_id='manual'").Scan(&notes); err != nil || !strings.HasSuffix(notes, "] session summary") {
 		t.Fatalf("local note not kept: %q %v", notes, err)
+	}
+}
+
+func TestRunNoteWithoutNATSProfileFailsBeforeWriting(t *testing.T) {
+	store, published := runProject(t)
+	removeNATSProfile(t)
+	out, err := executeRunNote(t, "--run", "manual", "--text", "session summary")
+	if err == nil || !strings.Contains(err.Error(), "puda profile add") {
+		t.Fatalf("want a profile error, got %v: %s", err, out)
+	}
+	if n := count(t, store, "SELECT COUNT(*) FROM run WHERE notes IS NOT NULL") + count(t, store, "SELECT COUNT(*) FROM outbox"); n != 0 || len(*published) != 0 {
+		t.Fatalf("wrote %d rows, published %v", n, *published)
 	}
 }
 

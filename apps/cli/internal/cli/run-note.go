@@ -27,8 +27,8 @@ stored verbatim, without reading or uploading the linked files.
 Prints one JSON object:
   run_id, note_id (UUIDv7), noted_at, notes (all notes of the run, read back)
   published      true when the broker accepted puda.run.note
-  publish_error  why it was not published (NATS not configured or
-                 unreachable, RUN_EVENTS stream missing)
+  publish_error  why it was not published (NATS unreachable, RUN_EVENTS
+                 stream missing)
   queued         true when the unpublished note was stored in the project
                  outbox; a later puda command that publishes events sends it
 A failed publish keeps the local note and still exits 0. RUN_EVENTS uses interest retention, so with no logger consuming it the
@@ -36,6 +36,9 @@ broker acks but keeps nothing.
 
 Errors (non-zero exit, nothing written):
   --text cannot be blank     give the note text
+  ... need a NATS profile    no NATS profile is active: add one with
+                             "puda profile add <name> --servers nats://<host>:4222"
+                             (or "puda profile switch <name>"), then retry
   run "<id>" does not exist  check the run ID ("Run ID:" in the protocol run
                              output, or puda db exec "SELECT run_id FROM run")
                              and run the command in that run's project
@@ -67,6 +70,9 @@ func runRunNote(cmd *cobra.Command, args []string) error {
 	text, _ := cmd.Flags().GetString("text")
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("--text cannot be blank")
+	}
+	if err := requireNATSProfile(); err != nil {
+		return err
 	}
 	store, err := db.Connect()
 	if err != nil {

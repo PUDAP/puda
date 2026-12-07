@@ -99,6 +99,12 @@ func runEntityAdd(cmd *cobra.Command, args []string) error {
 	dryRun, _ := flags.GetBool("dry-run")
 	result := newEntityResult(true)
 	result.DryRun = dryRun
+	if !dryRun {
+		if err := requireNATSProfile(); err != nil {
+			result.Error = entityErr(entityNoNATS, "%v", err)
+			return result.write(cmd.OutOrStdout())
+		}
+	}
 
 	var items []entityAddItem
 	var itemErrors []*entityError
