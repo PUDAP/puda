@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the immediate verb that ends a run is `end` instead of `complete` (Edge Protocol 1.0, changed before 1.0 is stable; no alias). It still takes `params: {"abort": true}`, and repeating it for a run that already ended answers `data: {"already_ended": true}` instead of `already_completed`. An edge on this release answers `complete` with `UNKNOWN_COMMAND`, and an older edge answers `end` the same way, so update edges and the PUDA CLI together. Related renames: `ImmediateCommand.COMPLETE` is `ImmediateCommand.END`, `CommandService.complete_run` is `CommandService.end_run`, `RunManager.complete_run` is `RunManager.end_run`, and messages say `end --abort` (`Stopped by end --abort`, run reason `aborted by end --abort`, the `abort` hook hint `use puda machine end --abort <machine_id>`). The reason of a normally ended run is still `completed`.
+
 ## [0.1.0rc4] - 2026-12-04
 
 ### Added

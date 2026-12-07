@@ -90,22 +90,22 @@ flowchart TD
     CommandResult -->|Success| StoreResponse[Store as<br/>last_response]
     StoreResponse --> MoreCommands{More<br/>Commands?}
     MoreCommands -->|Yes| LoopStart
-    MoreCommands -->|No| SendComplete[Send COMPLETE Command<br/>via send_immediate_command]
+    MoreCommands -->|No| SendEnd[Send END Command<br/>via send_immediate_command]
     
-    SendComplete --> CompleteTimeout{COMPLETE<br/>Timeout?}
-    CompleteTimeout -->|Yes| ReturnNone4[Return None]
+    SendEnd --> EndTimeout{END<br/>Timeout?}
+    EndTimeout -->|Yes| ReturnNone4[Return None]
     ReturnNone4 --> End6([End])
     
-    CompleteTimeout -->|No| CompleteError{COMPLETE<br/>Error?}
-    CompleteError -->|Yes| ReturnCompleteError[Return COMPLETE<br/>Error Response]
-    ReturnCompleteError --> End7([End])
+    EndTimeout -->|No| EndError{END<br/>Error?}
+    EndError -->|Yes| ReturnEndError[Return END<br/>Error Response]
+    ReturnEndError --> End7([End])
     
-    CompleteError -->|No| ReturnLast[Return last_response<br/>from sequence]
+    EndError -->|No| ReturnLast[Return last_response<br/>from sequence]
     ReturnLast --> End8([End])
     
     SendCommand --> Exception{Exception<br/>during sequence?}
-    Exception -->|Yes| TryComplete[Try to send COMPLETE<br/>for cleanup]
-    TryComplete --> Reraise[Re-raise Exception]
+    Exception -->|Yes| TryEnd[Try to send END<br/>for cleanup]
+    TryEnd --> Reraise[Re-raise Exception]
     Reraise --> End9([End])
     
     style Start fill:#e1f5ff,color:#000000
@@ -120,7 +120,7 @@ flowchart TD
     style End9 fill:#ffe1e1,color:#000000
     style SendStart fill:#d1ecf1,color:#000000
     style SendCommand fill:#d1ecf1,color:#000000
-    style SendComplete fill:#d1ecf1,color:#000000
+    style SendEnd fill:#d1ecf1,color:#000000
     style LoopStart fill:#fff3cd,color:#000000
 ```
 
@@ -190,9 +190,9 @@ flowchart TB
         subgraph Methods["Public Methods"]
             SendQueue[send_queue_command]
             SendImmediate[send_immediate_command]
-            SendSequential[send_queue_commands<br/>START → commands → COMPLETE]
+            SendSequential[send_queue_commands<br/>START → commands → END]
             StartRun[start_run]
-            CompleteRun[complete_run]
+            EndRun[end_run]
         end
         
         Service --> Methods
@@ -249,11 +249,11 @@ flowchart TB
 - **Response Handler Management**: Creates and manages one ResponseHandler per machine_id
 - **Command Sending**:
   - `send_queue_command`: Sends single queue command, waits for response
-  - `send_immediate_command`: Sends immediate command (PAUSE, RESUME, CANCEL, START, COMPLETE)
-  - `send_queue_commands`: Sends sequence with automatic START/COMPLETE wrapper
+  - `send_immediate_command`: Sends immediate command (PAUSE, RESUME, CANCEL, START, END)
+  - `send_queue_commands`: Sends sequence with automatic START/END wrapper
 - **Helper Methods**:
   - `start_run`: Convenience method to send START command
-  - `complete_run`: Convenience method to send COMPLETE command
+  - `end_run`: Convenience method to send END command
 - **Error Handling**: Handles timeouts, connection errors, and response errors gracefully
 - **Signal Handlers**: Registers SIGTERM/SIGINT for graceful shutdown
 
@@ -270,10 +270,10 @@ flowchart TB
   - ACKs parse errors (removes malformed messages)
 
 ### Sequential Command Flow
-- **Automatic Lifecycle**: Automatically sends START before sequence, COMPLETE after success
+- **Automatic Lifecycle**: Automatically sends START before sequence, END after success
 - **Sequential Execution**: Sends commands one-by-one, waiting for each response
 - **Early Termination**: Stops immediately on any command failure or timeout
-- **Error Cleanup**: Attempts to send COMPLETE on exception (for state cleanup)
+- **Error Cleanup**: Attempts to send END on exception (for state cleanup)
 - **Return Value**: Returns failed command response, or last successful command response
 
 ### Response Flow

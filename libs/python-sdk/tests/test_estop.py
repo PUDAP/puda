@@ -149,7 +149,7 @@ class RunnerEstopTests(unittest.IsolatedAsyncioTestCase):
 
         async def put(payload: dict) -> None:
             if payload["state"] == MachineState.BUSY and processor._running["stopped_by"] is None:
-                verb = ImmediateCommand.ESTOP if stop == "estop" else ImmediateCommand.COMPLETE
+                verb = ImmediateCommand.ESTOP if stop == "estop" else ImmediateCommand.END
                 params = {"abort": True} if stop == "abort" else None
                 await processor._dispatch_immediate(
                     verb, "run-1", _message(verb.value, params=params), runner._handle_immediate

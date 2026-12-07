@@ -46,7 +46,7 @@ class MessageType(str, Enum):
 class ImmediateCommand(str, Enum):
     """Command names for immediate commands."""
     START = 'start'
-    COMPLETE = 'complete'
+    END = 'end'
     PAUSE = 'pause'
     RESUME = 'resume'
     RESET = 'reset'

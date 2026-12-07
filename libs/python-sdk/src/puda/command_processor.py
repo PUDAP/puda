@@ -88,7 +88,7 @@ class CommandProcessor:
         self._runnable = asyncio.Event()
         self._runnable.set()
         # The queued command currently executing (name, step_number, run_id,
-        # seq, started, stopped_by), for COMPLETE refusals and COMPLETE --abort.
+        # seq, started, stopped_by), for END refusals and END --abort.
         self._running: dict | None = None
         # A command whose shutdown result was not stored; its marker stays in state.
         self._unsettled: dict | None = None
@@ -328,7 +328,7 @@ class CommandProcessor:
         *,
         ack: bool = False,
         term: bool = False,
-        complete_run_id: str | None = None,
+        end_run_id: str | None = None,
         end_reason: str = "completed",
     ) -> None:
         """Answer a queued command: store the result first, then ack or term.
@@ -336,8 +336,8 @@ class CommandProcessor:
         If the edge dies in between, the message is redelivered; the result
         record, or the redelivery rule in process_queue, stops it running again.
         """
-        if complete_run_id is not None:
-            await self.run_manager.complete_run(complete_run_id, end_reason)
+        if end_run_id is not None:
+            await self.run_manager.end_run(end_run_id, end_reason)
         text = self._response_text(msg, response)
         if text is not None:
             await self._publish_queue_result(msg, text)
@@ -438,7 +438,7 @@ class CommandProcessor:
                         "command. Outcome unknown; it was not run again",
                     ),
                     term=True,
-                    complete_run_id=run_id if self.run_manager.get_active_run_id() == run_id else None,
+                    end_run_id=run_id if self.run_manager.get_active_run_id() == run_id else None,
                     end_reason=f"step {step_number} ({command}) was redelivered with its outcome unknown",
                 )
                 return
@@ -498,7 +498,7 @@ class CommandProcessor:
             failed = response.status == CommandResponseStatus.ERROR
             code = getattr(response.code, "value", response.code)
             await self._respond_queue(
-                msg, response, ack=not failed, term=failed, complete_run_id=run_id if failed else None,
+                msg, response, ack=not failed, term=failed, end_run_id=run_id if failed else None,
                 end_reason=f"step {step_number} ({command}) failed with {code}",
             )
 
@@ -514,7 +514,7 @@ class CommandProcessor:
                         msg,
                         _error(CommandResponseCode.COMMAND_CANCELLED, "Command cancelled"),
                         ack=True,
-                        complete_run_id=run_id,
+                        end_run_id=run_id,
                         end_reason=f"the edge shut down during step {step_number} ({command})",
                     ),
                     timeout=5,
@@ -531,12 +531,12 @@ class CommandProcessor:
                 msg,
                 _error(CommandResponseCode.EXECUTION_ERROR, str(e)),
                 term=True,
-                complete_run_id=run_id,
+                end_run_id=run_id,
                 end_reason=f"step {step_number} ({command}) failed with EXECUTION_ERROR",
             )
 
     async def process_immediate(self, msg: Msg, handler: CommandHandler) -> None:
-        """Answer an immediate request (start, complete, pause, resume, reset, estop).
+        """Answer an immediate request (start, end, pause, resume, reset, estop).
 
         Immediate commands are core NATS request/reply: nothing is stored, so a
         command sent while the edge is offline never arrives (the client sees
@@ -585,8 +585,8 @@ class CommandProcessor:
         match command_name:
             case ImmediateCommand.START:
                 return await self._immediate_start(run_id)
-            case ImmediateCommand.COMPLETE:
-                return await self._immediate_complete(run_id, message, handler)
+            case ImmediateCommand.END:
+                return await self._immediate_end(run_id, message, handler)
             case ImmediateCommand.PAUSE:
                 return await self._immediate_pause(message, handler)
             case ImmediateCommand.RESUME:
@@ -668,7 +668,7 @@ class CommandProcessor:
             return None
         return max(0, count - (1 if self._running is not None else 0))
 
-    async def _immediate_complete(
+    async def _immediate_end(
         self, run_id: str | None, message: NATSMessage, handler: CommandHandler
     ) -> CommandResponse:
         """End the run. Refused while one of its commands runs unless params.abort.
@@ -676,17 +676,17 @@ class CommandProcessor:
         With ``abort`` the run ends at once: the running command is marked
         stopped, *handler* starts the driver ``abort`` without waiting for it, and
         the command is answered ``COMMAND_CANCELLED`` when its driver call
-        returns. Repeating COMPLETE for a run that already ended succeeds with
-        ``already_completed``.
+        returns. Repeating END for a run that already ended succeeds with
+        ``already_ended``.
         """
         if not run_id:
-            return _error(CommandResponseCode.MISSING_RUN_ID, "COMPLETE command requires RUN_ID")
+            return _error(CommandResponseCode.MISSING_RUN_ID, "END command requires RUN_ID")
         params = (message.command.params if message.command else None) or {}
         abort = params.get("abort") is True
         if self.run_manager.get_active_run_id() != run_id:
             if self.run_manager.was_ended(run_id):
                 return CommandResponse(
-                    status=CommandResponseStatus.SUCCESS, data={"already_completed": True}
+                    status=CommandResponseStatus.SUCCESS, data={"already_ended": True}
                 )
             return _error(CommandResponseCode.RUN_ID_MISMATCH, f"Run {run_id} not active")
 
@@ -697,7 +697,7 @@ class CommandProcessor:
             return _error(
                 CommandResponseCode.EXECUTION_LOCKED,
                 f"Command {running['name']} (step {running['step_number']}) is running; "
-                "wait for it to finish, or complete with abort to stop it",
+                "wait for it to finish, or end with abort to stop it",
                 {"running": self._describe_running(running), "queued": await self._queued_count()},
             )
 
@@ -705,14 +705,14 @@ class CommandProcessor:
         if abort:
             data = {"aborted": None, "driver_abort": False, "queued": await self._queued_count()}
             if running is not None:
-                running["stopped_by"] = "complete --abort"
+                running["stopped_by"] = "end --abort"
                 data["aborted"] = self._describe_running(running)
                 stop = await handler(message)
                 data["driver_abort"] = bool((stop.data or {}).get("driver_abort"))
 
         # An estop handled meanwhile may already have ended the run.
         if self.run_manager.get_active_run_id() == run_id:
-            await self.run_manager.complete_run(run_id, "aborted by complete --abort" if abort else "completed")
+            await self.run_manager.end_run(run_id, "aborted by end --abort" if abort else "completed")
         # busy until an aborted driver call actually returns
         state = MachineState.BUSY if self._running is not None else MachineState.IDLE
         await self._publish_state({"state": state, "run_id": None})

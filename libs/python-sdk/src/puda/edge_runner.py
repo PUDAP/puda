@@ -48,11 +48,11 @@ _HOOK_QUEUE_ERRORS = {
         verb: f"{verb} is an immediate command; use puda machine {verb} <machine_id>"
         for verb in ("pause", "resume", "reset", "estop")
     },
-    "abort": "abort is a lifecycle hook; use puda machine complete --abort <machine_id>",
+    "abort": "abort is a lifecycle hook; use puda machine end --abort <machine_id>",
     "shutdown": "shutdown is a lifecycle hook and is not remotely callable",
 }
 
-# Seconds complete --abort waits for the running command after driver abort.
+# Seconds end --abort waits for the running command after driver abort.
 
 TLM_STREAM_ERROR_LOG_INTERVAL = 30.0  # seconds
 HOST_HEALTH_INTERVAL = 5.0  # seconds
@@ -477,7 +477,7 @@ class EdgeRunner:
 
         if command_name.lower() == ImmediateCommand.ESTOP:
             return await self._handle_estop(message)
-        if command_name.lower() == ImmediateCommand.COMPLETE:
+        if command_name.lower() == ImmediateCommand.END:
             return await self._handle_abort()
 
         try:
@@ -520,7 +520,7 @@ class EdgeRunner:
         )
 
     async def _handle_abort(self) -> CommandResponse:
-        """Start the driver ``abort`` hook for ``complete --abort`` and return.
+        """Start the driver ``abort`` hook for ``end --abort`` and return.
 
         Nothing waits for the running command: it keeps its driver thread and is
         answered ``COMMAND_CANCELLED`` when that call returns, and the queue does
@@ -533,7 +533,7 @@ class EdgeRunner:
             future = loop.run_in_executor(self._abort_executor, getattr(self.machine_driver, "abort"))
             future.add_done_callback(self._report_abort_failure)
             data["driver_abort"] = True
-        await self.nats_client.publish_log("WARNING", "Run aborted by complete --abort")
+        await self.nats_client.publish_log("WARNING", "Run aborted by end --abort")
         return CommandResponse(status=CommandResponseStatus.SUCCESS, data=data)
 
     def _report_abort_failure(self, future: asyncio.Future) -> None:

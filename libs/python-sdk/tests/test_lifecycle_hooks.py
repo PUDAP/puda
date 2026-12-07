@@ -84,7 +84,7 @@ class HookDispatchTests(unittest.IsolatedAsyncioTestCase):
         for name, expected in [
             ("pause", "use puda machine pause"),
             ("ESTOP", "use puda machine estop"),
-            ("abort", "use puda machine complete --abort"),
+            ("abort", "use puda machine end --abort"),
             ("shutdown", "not remotely callable"),
         ]:
             response = await runner._handle_execute(message(name))

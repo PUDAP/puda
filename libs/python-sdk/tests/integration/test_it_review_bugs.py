@@ -37,12 +37,12 @@ class ReconnectSerialTests(EdgeTestCase):
 
 
 class AbortTests(EdgeTestCase):
-    async def test_estop_is_not_delayed_by_complete_abort(self) -> None:
+    async def test_estop_is_not_delayed_by_end_abort(self) -> None:
         run = new_run()
         await self.wire.call("start", run)
         await self.wire.queue("stuck", run, 1, params={"seconds": 8})
         await self.wait_for_log("EXEC stuck")
-        abort = asyncio.create_task(self.wire.call("complete", run, params={"abort": True}, timeout=20))
+        abort = asyncio.create_task(self.wire.call("end", run, params={"abort": True}, timeout=20))
         await asyncio.sleep(0.3)
         started = time.monotonic()
         estop = await self.wire.call("estop", timeout=20)
@@ -57,7 +57,7 @@ class AbortTests(EdgeTestCase):
         await self.wire.call("start", run)
         await self.wire.queue("stuck", run, 1, params={"seconds": 6})
         await self.wait_for_log("EXEC stuck")
-        await self.wire.call("complete", run, params={"abort": True}, timeout=20)
+        await self.wire.call("end", run, params={"abort": True}, timeout=20)
         run2 = new_run()
         await self.wire.call("start", run2)
         await self.wire.queue("echo", run2, 1, params={"message": "next"})

@@ -423,7 +423,7 @@ class CommandService:
             timeout=timeout
         )
     
-    async def complete_run(
+    async def end_run(
         self,
         machine_id: str,
         run_id: str,
@@ -432,7 +432,7 @@ class CommandService:
         timeout: int = IMMEDIATE_COMMAND_TIMEOUT
     ) -> Optional[NATSMessage]:
         """
-        Send COMPLETE immediate command to end a run.
+        Send the END immediate command to end a run.
         
         Args:
             machine_id: Machine ID to send the command to
@@ -445,7 +445,7 @@ class CommandService:
             NATSMessage if successful, None if failed or timeout
         """
         request = CommandRequest(
-            name="complete",
+            name="end",
             machine_id=machine_id,
             params={},
             step_number=0
@@ -471,14 +471,14 @@ class CommandService:
         Send multiple queue commands sequentially and wait for responses.
         
         Automatically sends START commands to all unique machine_ids before the sequence
-        and COMPLETE commands to all unique machine_ids after successful completion.
+        and END commands to all unique machine_ids after successful completion.
         Sends commands one by one, waiting for each response before sending the next.
-        If any command fails or times out, stops immediately, completes all started runs,
+        If any command fails or times out, stops immediately, ends all started runs,
         and returns the error response. If all commands succeed, returns the last command's response.
         
         Each command must specify its own machine_id. Commands with different machine_ids
         will be sent to their respective machines. All machines involved will receive
-        START commands at the beginning and COMPLETE commands at the end.
+        START commands at the beginning and END commands at the end.
         
         Args:
             requests: List of CommandRequest models to send sequentially (each must include machine_id)
@@ -585,19 +585,19 @@ class CommandService:
                             response.response.code.name,
                             response.response.message
                         )
-                        # Complete the run on all machines that were started
-                        logger.info("Completing runs on all machines due to error")
-                        for machine_id_to_complete in started_machines:
+                        # End the run on all machines that were started
+                        logger.info("Ending runs on all machines due to error")
+                        for machine_id_to_end in started_machines:
                             try:
-                                await self.complete_run(
-                                    machine_id=machine_id_to_complete,
+                                await self.end_run(
+                                    machine_id=machine_id_to_end,
                                     run_id=run_id,
                                     user_id=user_id,
                                     username=username,
                                     timeout=IMMEDIATE_COMMAND_TIMEOUT
                                 )
                             except Exception as e:
-                                logger.error("Failed to complete run for machine %s during error cleanup: %s", machine_id_to_complete, e)
+                                logger.error("Failed to end run for machine %s during error cleanup: %s", machine_id_to_end, e)
                         return response
                     
                     # Command succeeded, store as last response
@@ -618,19 +618,19 @@ class CommandService:
                         request.name,
                         request.step_number
                     )
-                    # Complete the run on all machines that were started
-                    logger.info("Completing runs on all machines due to error")
-                    for machine_id_to_complete in started_machines:
+                    # End the run on all machines that were started
+                    logger.info("Ending runs on all machines due to error")
+                    for machine_id_to_end in started_machines:
                         try:
-                            await self.complete_run(
-                                machine_id=machine_id_to_complete,
+                            await self.end_run(
+                                machine_id=machine_id_to_end,
                                 run_id=run_id,
                                 user_id=user_id,
                                 username=username,
                                 timeout=IMMEDIATE_COMMAND_TIMEOUT
                             )
                         except Exception as e:
-                            logger.error("Failed to complete run for machine %s during error cleanup: %s", machine_id_to_complete, e)
+                            logger.error("Failed to end run for machine %s during error cleanup: %s", machine_id_to_end, e)
                     return response
             
             logger.info(
@@ -638,40 +638,40 @@ class CommandService:
                 len(requests)
             )
             
-            # Always send COMPLETE commands to all machines after successful sequence
-            logger.info("Sending COMPLETE commands to all machines: %s", machine_ids_list)
-            for machine_id_to_complete in machine_ids_list:
-                complete_response = await self.complete_run(
-                    machine_id=machine_id_to_complete,
+            # Always send END commands to all machines after successful sequence
+            logger.info("Sending END commands to all machines: %s", machine_ids_list)
+            for machine_id_to_end in machine_ids_list:
+                end_response = await self.end_run(
+                    machine_id=machine_id_to_end,
                     run_id=run_id,
                     user_id=user_id,
                     username=username,
                     timeout=IMMEDIATE_COMMAND_TIMEOUT
                 )
-                if complete_response is None:
-                    logger.error("COMPLETE command timed out for machine: %s, aborting", machine_id_to_complete)
+                if end_response is None:
+                    logger.error("END command timed out for machine: %s, aborting", machine_id_to_end)
                     return None
-                if complete_response.response and complete_response.response.status == CommandResponseStatus.ERROR:
-                    logger.error("COMPLETE command failed for machine %s: %s, aborting", machine_id_to_complete, complete_response.response.message)
-                    return complete_response
+                if end_response.response and end_response.response.status == CommandResponseStatus.ERROR:
+                    logger.error("END command failed for machine %s: %s, aborting", machine_id_to_end, end_response.response.message)
+                    return end_response
             
-            # Return the last command response, not the COMPLETE response
+            # Return the last command response, not the END response
             return last_response
         except Exception as e:
-            # If any error occurs during command execution, try to complete the run
+            # If any error occurs during command execution, try to end the run
             # on all machines that were started to clean up state
-            logger.warning("Error during command sequence, attempting to complete runs on all machines: %s", e)
-            for machine_id_to_complete in started_machines:
+            logger.warning("Error during command sequence, attempting to end runs on all machines: %s", e)
+            for machine_id_to_end in started_machines:
                 try:
-                    await self.complete_run(
-                        machine_id=machine_id_to_complete,
+                    await self.end_run(
+                        machine_id=machine_id_to_end,
                         run_id=run_id,
                         user_id=user_id,
                         username=username,
                         timeout=IMMEDIATE_COMMAND_TIMEOUT
                     )
                 except Exception as cleanup_error:
-                    logger.error("Failed to complete run for machine %s during error cleanup: %s", machine_id_to_complete, cleanup_error)
+                    logger.error("Failed to end run for machine %s during error cleanup: %s", machine_id_to_end, cleanup_error)
             raise
     
     async def send_immediate_command(
@@ -684,7 +684,7 @@ class CommandService:
         timeout: int = IMMEDIATE_COMMAND_TIMEOUT
     ) -> Optional[NATSMessage]:
         """
-        Send an immediate command (start, complete, pause, resume, reset, estop).
+        Send an immediate command (start, end, pause, resume, reset, estop).
 
         Immediate commands are core NATS request/reply: the edge answers on the
         reply inbox. Nothing is stored, so an offline edge means no responders.
