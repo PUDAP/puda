@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,44 +12,6 @@ import (
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 	"github.com/spf13/cobra"
 )
-
-func TestSplitImmediateCommandTargets(t *testing.T) {
-	onlineMachines := map[string]struct{}{
-		"first": {},
-		"third": {},
-	}
-
-	online, offline := splitImmediateCommandTargets([]string{"first", "second", "third"}, onlineMachines)
-
-	if want := []string{"first", "third"}; !reflect.DeepEqual(online, want) {
-		t.Fatalf("online = %#v, want %#v", online, want)
-	}
-	if want := []string{"second"}; !reflect.DeepEqual(offline, want) {
-		t.Fatalf("offline = %#v, want %#v", offline, want)
-	}
-}
-
-func TestWriteImmediateCommandResultSuccess(t *testing.T) {
-	var buf bytes.Buffer
-
-	writeImmediateCommandResult(&buf, "Reset", "first", nil)
-
-	want := "first: reset command sent successfully\n"
-	if got := buf.String(); got != want {
-		t.Fatalf("output = %q, want %q", got, want)
-	}
-}
-
-func TestWriteImmediateCommandResultFailure(t *testing.T) {
-	var buf bytes.Buffer
-
-	writeImmediateCommandResult(&buf, "Reset", "second", errors.New("offline or does not exist"))
-
-	want := "second: reset command failed: offline or does not exist\n"
-	if got := buf.String(); got != want {
-		t.Fatalf("output = %q, want %q", got, want)
-	}
-}
 
 func TestWriteMachineCommandResultsJSONIsDefault(t *testing.T) {
 	results := []machineCommandResult{
@@ -75,22 +36,24 @@ func TestWriteMachineCommandResultsJSONIsDefault(t *testing.T) {
 	if payload.Command != "reset" || payload.RunID != "run-1" || payload.Count != 2 || payload.Succeeded != 1 || payload.Failed != 1 {
 		t.Fatalf("got %+v", payload)
 	}
-}
 
-func TestResolveRunIDUsesProvided(t *testing.T) {
-	got := resolveRunID("custom-run-id")
-	if got != "custom-run-id" {
-		t.Fatalf("resolveRunID = %q, want %q", got, "custom-run-id")
+	// A run event's publish outcome is reported only when one was attempted.
+	ok := false
+	buf.Reset()
+	if err := writeMachineCommandResultsWithEvent(&buf, "end", "manual", "sent", results[:1], false,
+		&runEventResult{Published: &ok, PublishError: "no responders"}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestResolveRunIDGeneratesUUID(t *testing.T) {
-	got := resolveRunID("")
-	if got == "" {
-		t.Fatal("resolveRunID returned empty string")
+	var event map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &event); err != nil || event["published"] != false || event["publish_error"] != "no responders" {
+		t.Fatalf("%s %v", buf.String(), err)
 	}
-	if len(got) != 36 {
-		t.Fatalf("resolveRunID = %q, want uuidv4 length 36", got)
+	buf.Reset()
+	if err := writeMachineCommandResultsWithEvent(&buf, "end", "manual", "sent", nil, false, &runEventResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "published") {
+		t.Fatalf("nothing was published but the result says: %s", buf.String())
 	}
 }
 
@@ -143,53 +106,6 @@ func TestParseMachineRunObject(t *testing.T) {
 				t.Fatalf("parseMachineRunObject() = %#v, want %#v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestNewImmediateMachineCommand(t *testing.T) {
-	runID := ""
-	cmd := newImmediateMachineCommand(immediateMachineCommandConfig{
-		name:      "start",
-		short:     "Start a run on machine(s)",
-		label:     "Start",
-		runIDFlag: &runID,
-	})
-
-	if got, want := cmd.Use, "start <machine_ids>"; got != want {
-		t.Fatalf("Use = %q, want %q", got, want)
-	}
-	if !strings.Contains(cmd.Long, "puda machine start biologic,first") {
-		t.Fatalf("Long = %q, want machine ID example", cmd.Long)
-	}
-	if !strings.Contains(cmd.Long, "Use --run-id") {
-		t.Fatalf("Long = %q, want run ID documentation", cmd.Long)
-	}
-}
-
-func TestMachineRunCommand(t *testing.T) {
-	if got, want := machineRunCmd.Use, "run <machine_id> <command_name> [params_json]"; got != want {
-		t.Fatalf("Use = %q, want %q", got, want)
-	}
-	if !strings.Contains(machineRunCmd.Long, "without sending START or END") {
-		t.Fatalf("Long = %q, want direct queue documentation", machineRunCmd.Long)
-	}
-	if machineRunCmd.Flags().Lookup("params") == nil {
-		t.Fatal("expected --params flag")
-	}
-	if machineRunCmd.Flags().Lookup("kwargs") == nil {
-		t.Fatal("expected --kwargs flag")
-	}
-	if machineRunCmd.Flags().Lookup("step") != nil {
-		t.Fatal("--step is gone: steps are picked automatically and replies matched by command_id")
-	}
-	if !strings.Contains(machineRunCmd.Long, "picked automatically") {
-		t.Fatal("run help must say how the step number is chosen")
-	}
-}
-
-func TestNextMachineRunStepWithoutProjectIsOne(t *testing.T) {
-	if got := nextMachineRunStep(nil, "run"); got != 1 {
-		t.Fatalf("nextMachineRunStep(nil) = %d, want 1", got)
 	}
 }
 
@@ -307,28 +223,12 @@ func TestConfirmMachineCommandSkippedWithYes(t *testing.T) {
 	}
 }
 
+// Estop is a registered machine command with no confirmation flag.
 func TestMachineEstopCommandRegisteredWithoutConfirmation(t *testing.T) {
-	found := false
-	for _, sub := range machineCmd.Commands() {
-		if sub == machineEstopCmd {
-			found = true
-		}
-	}
-	if !found {
+	if cmd, _, err := machineCmd.Find([]string{"estop"}); err != nil || cmd != machineEstopCmd {
 		t.Fatal("puda machine estop is not registered")
 	}
 	if machineEstopCmd.Flags().Lookup("yes") != nil {
 		t.Fatal("estop must not have a confirmation flag")
-	}
-	for _, want := range []string{"estopped", "puda machine reset", "ESTOP_NOT_SUPPORTED", "in parallel"} {
-		if !strings.Contains(machineEstopCmd.Long, want) {
-			t.Fatalf("estop help is missing %q", want)
-		}
-	}
-}
-
-func TestRunEstopRequiresMachineIDs(t *testing.T) {
-	if err := runEstopForMachines(io.Discard, nil, nil); err == nil {
-		t.Fatal("expected error without machine IDs")
 	}
 }

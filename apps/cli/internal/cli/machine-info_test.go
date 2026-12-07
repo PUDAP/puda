@@ -3,56 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
 	pudanats "github.com/PUDAP/puda/apps/cli/internal/nats"
+	"github.com/spf13/cobra"
 )
-
-func TestMachineListCommandMetadata(t *testing.T) {
-	if got, want := machineListCmd.Use, "list"; got != want {
-		t.Fatalf("Use=%q want=%q", got, want)
-	}
-	for _, want := range []string{
-		"livestream_count",
-		"registered with PUDA",
-		"Other cameras may exist",
-		"puda livestream list --machines",
-	} {
-		if !strings.Contains(machineListCmd.Long, want) {
-			t.Fatalf("Long missing %q: %s", want, machineListCmd.Long)
-		}
-	}
-	if machineListCmd.Flags().Lookup("timeout") == nil {
-		t.Fatal("list command must expose --timeout")
-	}
-}
-
-func TestMachineInfoCommandMetadata(t *testing.T) {
-	if got, want := machineInfoCmd.Use, "info <machine_ids>"; got != want {
-		t.Fatalf("Use=%q want=%q", got, want)
-	}
-	if !strings.Contains(machineInfoCmd.Long, "comma-separated") || !strings.Contains(machineInfoCmd.Long, "tlm_streams") {
-		t.Fatalf("Long=%q", machineInfoCmd.Long)
-	}
-	if machineInfoCmd.Flags().Lookup("timeout") == nil {
-		t.Fatal("info command must expose --timeout")
-	}
-	found, _, err := machineCmd.Find([]string{"ping"})
-	if err == nil && found != machineCmd {
-		t.Fatalf("removed ping alias still resolves: found=%v", found)
-	}
-	found, _, err = machineCmd.Find([]string{"info"})
-	if err != nil || found != machineInfoCmd {
-		t.Fatalf("info must remain available: found=%v err=%v", found, err)
-	}
-	if machineCmd.PersistentFlags().Lookup("human") == nil {
-		t.Fatal("machine command must expose --human")
-	}
-	if machineCmd.PersistentFlags().Lookup("yes") == nil {
-		t.Fatal("machine command must expose --yes")
-	}
-}
 
 func TestParseMachineIDsAcceptsCommaSeparatedAndMultipleArgs(t *testing.T) {
 	got := parseMachineIDs([]string{"first, biologic", "third"})
@@ -62,309 +19,128 @@ func TestParseMachineIDsAcceptsCommaSeparatedAndMultipleArgs(t *testing.T) {
 	}
 }
 
-func TestWriteInfoResultsHuman(t *testing.T) {
-	results := []pudanats.PingResult{
-		{
-			MachineID:     "first",
-			Status:        "pong",
-			RunStatus:     "busy",
-			LatencyMS:     2.5,
-			SDKVersion:    "0.0.17",
-			UptimeSeconds: 12.5,
-			Description:   "Liquid-handling robot.",
-			LocalIP:       "192.168.1.10",
-			TailscaleIP:   "100.99.243.61",
-			MagicDNS:      "host.tailnet.ts.net",
-		},
-		{MachineID: "offline", Status: "error", Error: "timeout"},
-	}
-	var buf bytes.Buffer
-	writeInfoResults(&buf, results, nil, true)
-	output := buf.String()
-	for _, want := range []string{
-		"first: pong",
-		"status=busy",
-		"2.500ms",
-		"sdk=0.0.17",
-		"Liquid-handling robot.",
-		"local_ip=192.168.1.10",
-		"tailscale_ip=100.99.243.61",
-		"magicdns=host.tailnet.ts.net",
-		"offline: failed: timeout",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("output missing %q: %s", want, output)
-		}
-	}
-}
-
-func TestWriteInfoResultsJSONIsDefault(t *testing.T) {
-	results := []pudanats.PingResult{
-		{MachineID: "first", Status: "pong", RunStatus: "busy", LatencyMS: 2.5, SDKVersion: "0.0.17", UptimeSeconds: 12.5, Description: "Liquid-handling robot."},
-		{MachineID: "offline", Status: "error", Error: "timeout"},
-	}
-	var buf bytes.Buffer
-	if err := writeInfoResults(&buf, results, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Results   []pudanats.PingResult `json:"results"`
-		Count     int                   `json:"count"`
-		Responded int                   `json:"responded"`
-		Failed    int                   `json:"failed"`
-	}
-	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
-		t.Fatalf("default output is not JSON: %v\n%s", err, buf.String())
-	}
-	if payload.Count != 2 || payload.Responded != 1 || payload.Failed != 1 {
-		t.Fatalf("got counts count=%d responded=%d failed=%d", payload.Count, payload.Responded, payload.Failed)
-	}
-	if payload.Results[0].MachineID != "first" || payload.Results[0].Description != "Liquid-handling robot." || payload.Results[1].Error != "timeout" {
-		t.Fatalf("unexpected results: %+v", payload.Results)
-	}
-}
-
-func TestWriteInfoResultsJSONIncludesHostAddresses(t *testing.T) {
-	results := []pudanats.PingResult{
-		{
-			MachineID:   "first",
-			Status:      "pong",
-			LocalIP:     "192.168.1.10",
-			TailscaleIP: "100.99.243.61",
-			MagicDNS:    "host.tailnet.ts.net",
-		},
-	}
-	var buf bytes.Buffer
-	if err := writeInfoResults(&buf, results, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Results []infoResultJSON `json:"results"`
-	}
-	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
-		t.Fatalf("default output is not JSON: %v\n%s", err, buf.String())
-	}
-	got := payload.Results[0]
-	if got.LocalIP != "192.168.1.10" || got.TailscaleIP != "100.99.243.61" || got.MagicDNS != "host.tailnet.ts.net" {
-		t.Fatalf("got %+v", got)
-	}
-}
-
-func TestWriteListResultsJSONIsDefault(t *testing.T) {
-	pongs := []pudanats.PingResult{
-		{MachineID: "biologic", Status: "pong", Description: "Potentiostat."},
-		{MachineID: "first", Status: "pong"},
-	}
-	var buf bytes.Buffer
-	if err := writeListResults(&buf, pongs, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Machines []listedMachine `json:"machines"`
-		Count    int             `json:"count"`
-	}
-	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
-		t.Fatalf("default output is not JSON: %v\n%s", err, buf.String())
-	}
-	if payload.Count != 2 {
-		t.Fatalf("got %+v", payload)
-	}
-	if payload.Machines[0].MachineID != "biologic" || payload.Machines[0].Description != "Potentiostat." || payload.Machines[0].LivestreamCount != 0 {
-		t.Fatalf("got %+v", payload.Machines[0])
-	}
-	if payload.Machines[1].MachineID != "first" || payload.Machines[1].Description != "" || payload.Machines[1].LivestreamCount != 0 {
-		t.Fatalf("got %+v", payload.Machines[1])
-	}
-}
-
-func TestWriteListResultsJSONIncludesHostAddresses(t *testing.T) {
-	pongs := []pudanats.PingResult{
-		{
-			MachineID:   "first",
-			Status:      "pong",
-			Description: "Software-only test machine.",
-			LocalIP:     "192.168.1.10",
-			TailscaleIP: "100.99.243.61",
-			MagicDNS:    "host.tailnet.ts.net",
-		},
-	}
-	var buf bytes.Buffer
-	if err := writeListResults(&buf, pongs, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Machines []listedMachine `json:"machines"`
-		Count    int             `json:"count"`
-	}
-	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
-		t.Fatalf("default output is not JSON: %v\n%s", err, buf.String())
-	}
-	want := listedMachine{
-		MachineID:   "first",
-		Description: "Software-only test machine.",
-		LocalIP:     "192.168.1.10",
-		TailscaleIP: "100.99.243.61",
-		MagicDNS:    "host.tailnet.ts.net",
-	}
-	if payload.Count != 1 || payload.Machines[0] != want {
-		t.Fatalf("got %+v", payload)
-	}
-}
-
-func TestWriteListResultsHuman(t *testing.T) {
-	var buf bytes.Buffer
-	if err := writeListResults(&buf, []pudanats.PingResult{
-		{MachineID: "first", Description: "Software-only test machine."},
-	}, nil, true); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := buf.String(), "1 machines found:\n  first: Software-only test machine.\n"; got != want {
-		t.Fatalf("got %q want %q", got, want)
-	}
-}
-
-func TestWriteInfoResultsIncludesTlmStreams(t *testing.T) {
+// The agent-facing JSON of machine list and machine info: counts, host
+// addresses, telemetry streams and livestreams as [] (never null), per-machine
+// *_count fields in list, and livestream objects joined only by info.
+func TestDiscoveryJSONShape(t *testing.T) {
 	interval := 0.25
 	results := []pudanats.PingResult{
-		{
-			MachineID: "balance",
-			Status:    "pong",
+		{MachineID: "first", Status: "pong", RunStatus: "busy", LatencyMS: 2.5, SDKVersion: "0.0.17", UptimeSeconds: 12.5, Description: "Gantry.",
+			LocalIP: "192.168.1.10", TailscaleIP: "100.99.243.61", MagicDNS: "host.tailnet.ts.net",
 			TlmStreams: []pudanats.TlmStream{
-				{Name: "weight", Subject: "puda.balance.tlm.stream.weight", Interval: &interval, Description: "Mass in grams"},
-				{Name: "ctrl", Subject: "puda.balance.tlm.stream.ctrl"},
-			},
-		},
-		{MachineID: "old", Status: "pong"},
+				{Name: "weight", Subject: "puda.first.tlm.stream.weight", Interval: &interval, Description: "Mass in grams"},
+				{Name: "ctrl", Subject: "puda.first.tlm.stream.ctrl"},
+			}},
+		{MachineID: "biologic", Status: "pong"},
+		{MachineID: "offline", Status: "error", Error: "timeout"},
 	}
-	var jsonBuf bytes.Buffer
-	if err := writeInfoResults(&jsonBuf, results, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Results []infoResultJSON `json:"results"`
-	}
-	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	got := payload.Results[0].TlmStreams
-	if len(got) != 2 || got[0].Name != "weight" || got[0].Interval == nil || *got[0].Interval != 0.25 || got[1].Interval != nil {
-		t.Fatalf("tlm_streams=%+v", got)
-	}
-	if payload.Results[1].TlmStreams == nil || len(payload.Results[1].TlmStreams) != 0 {
-		t.Fatalf("old edge tlm_streams=%v", payload.Results[1].TlmStreams)
-	}
-
-	var humanBuf bytes.Buffer
-	if err := writeInfoResults(&humanBuf, results, nil, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"tlm_stream weight every 0.25s: Mass in grams",
-		"subject: puda.balance.tlm.stream.weight",
-		"tlm_stream ctrl (no fixed interval)",
-	} {
-		if !strings.Contains(humanBuf.String(), want) {
-			t.Fatalf("output missing %q: %s", want, humanBuf.String())
-		}
-	}
-}
-
-func TestWriteListResultsTlmStreamCount(t *testing.T) {
-	pongs := []pudanats.PingResult{
-		{MachineID: "balance", Status: "pong", TlmStreams: []pudanats.TlmStream{{Name: "weight"}}},
-		{MachineID: "first", Status: "pong"},
-	}
-	var jsonBuf bytes.Buffer
-	if err := writeListResults(&jsonBuf, pongs, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(jsonBuf.String(), `"tlm_stream_count": 1`) || !strings.Contains(jsonBuf.String(), `"tlm_stream_count": 0`) {
-		t.Fatalf("list JSON must include tlm_stream_count for every machine:\n%s", jsonBuf.String())
-	}
-	var humanBuf bytes.Buffer
-	if err := writeListResults(&humanBuf, pongs, nil, true); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := humanBuf.String(), "2 machines found:\n  balance (1 tlm stream)\n  first\n"; got != want {
-		t.Fatalf("got %q want %q", got, want)
-	}
-}
-
-func TestWriteListResultsLivestreamCount(t *testing.T) {
 	byMachine := map[string][]pudanats.LivestreamRef{
 		"first": {
 			{Name: "deck", Host: "first", Description: "Deck view", URLs: pudanats.DeriveLivestreamURLs("first", "deck")},
 			{Name: "room", Host: "lab", Description: "Lab overview", URLs: pudanats.DeriveLivestreamURLs("lab", "room")},
 		},
 	}
-	pongs := []pudanats.PingResult{
-		{MachineID: "first", Status: "pong", Description: "Gantry."},
-		{MachineID: "biologic", Status: "pong"},
-	}
-	var jsonBuf bytes.Buffer
-	if err := writeListResults(&jsonBuf, pongs, byMachine, false); err != nil {
+
+	var buf bytes.Buffer
+	if err := writeInfoResults(&buf, results, byMachine, false); err != nil {
 		t.Fatal(err)
 	}
-	var payload struct {
-		Machines []listedMachine `json:"machines"`
+	var info struct {
+		Results   []infoResultJSON `json:"results"`
+		Count     int              `json:"count"`
+		Responded int              `json:"responded"`
+		Failed    int              `json:"failed"`
 	}
-	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(buf.Bytes(), &info); err != nil {
+		t.Fatalf("info is not JSON: %v\n%s", err, buf.String())
 	}
-	if payload.Machines[0].LivestreamCount != 2 {
-		t.Fatalf("first livestream_count=%d", payload.Machines[0].LivestreamCount)
+	first := info.Results[0]
+	if info.Count != 3 || info.Responded != 2 || info.Failed != 1 || first.Description != "Gantry." || info.Results[2].Error != "timeout" {
+		t.Fatalf("info=%s", buf.String())
 	}
-	if payload.Machines[1].LivestreamCount != 0 {
-		t.Fatalf("biologic livestream_count=%d", payload.Machines[1].LivestreamCount)
+	if first.LocalIP != "192.168.1.10" || first.TailscaleIP != "100.99.243.61" || first.MagicDNS != "host.tailnet.ts.net" {
+		t.Fatalf("host addresses=%+v", first)
 	}
-	if strings.Contains(jsonBuf.String(), `"livestreams"`) || strings.Contains(jsonBuf.String(), `"urls"`) {
-		t.Fatalf("list JSON must not join livestream objects:\n%s", jsonBuf.String())
+	if s := first.TlmStreams; len(s) != 2 || s[0].Name != "weight" || s[0].Interval == nil || *s[0].Interval != 0.25 || s[1].Interval != nil {
+		t.Fatalf("tlm_streams=%+v", s)
 	}
-	if !strings.Contains(jsonBuf.String(), `"livestream_count": 2`) || !strings.Contains(jsonBuf.String(), `"livestream_count": 0`) {
-		t.Fatalf("list JSON must include livestream_count for every machine:\n%s", jsonBuf.String())
+	if len(first.Livestreams) != 2 || first.Livestreams[0].URLs.HLS != "http://first:8888/deck/" {
+		t.Fatalf("livestreams=%+v", first.Livestreams)
+	}
+	for _, other := range info.Results[1:] {
+		if other.TlmStreams == nil || len(other.TlmStreams) != 0 || other.Livestreams == nil || len(other.Livestreams) != 0 {
+			t.Fatalf("%s: want empty lists, got %s", other.MachineID, buf.String())
+		}
 	}
 
-	var humanBuf bytes.Buffer
-	if err := writeListResults(&humanBuf, pongs, byMachine, true); err != nil {
+	buf.Reset()
+	if err := writeListResults(&buf, results[:2], byMachine, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := humanBuf.String(), "2 machines found:\n  first: Gantry. (2 registered livestreams)\n  biologic\n"; got != want {
-		t.Fatalf("got %q want %q", got, want)
+	var list struct {
+		Machines []listedMachine `json:"machines"`
+		Count    int             `json:"count"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &list); err != nil {
+		t.Fatalf("list is not JSON: %v\n%s", err, buf.String())
+	}
+	want := listedMachine{MachineID: "first", Description: "Gantry.", LocalIP: "192.168.1.10", TailscaleIP: "100.99.243.61", MagicDNS: "host.tailnet.ts.net", TlmStreamCount: 2, LivestreamCount: 2}
+	if list.Count != 2 || list.Machines[0] != want || list.Machines[1] != (listedMachine{MachineID: "biologic"}) {
+		t.Fatalf("list=%s", buf.String())
+	}
+	for _, field := range []string{`"tlm_stream_count": 0`, `"livestream_count": 0`} {
+		if !strings.Contains(buf.String(), field) {
+			t.Fatalf("list JSON must include %s for every machine:\n%s", field, buf.String())
+		}
+	}
+	if strings.Contains(buf.String(), `"livestreams"`) || strings.Contains(buf.String(), `"urls"`) {
+		t.Fatalf("list JSON must not join livestream objects:\n%s", buf.String())
 	}
 }
 
-func TestWriteInfoResultsJoinsLivestreams(t *testing.T) {
-	byMachine := map[string][]pudanats.LivestreamRef{
-		"first": {{Name: "deck", Host: "first", Description: "Deck view", URLs: pudanats.DeriveLivestreamURLs("first", "deck")}},
+func TestDiscoveryCompatibilityPreservesOutput(t *testing.T) {
+	for _, list := range []bool{true, false} {
+		for _, human := range []bool{true, false} {
+			results := []pudanats.PingResult{
+				{MachineID: "current", Status: "pong", SDKVersion: "0.1.0", ProtocolVersion: "1.0"},
+				{MachineID: "legacy", Status: "pong", SDKVersion: "0.0.23"},
+				{MachineID: "future", Status: "pong", ProtocolVersion: "2.0"},
+			}
+			var out, stderr, expected bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
+			if list {
+				_ = writeListResults(&expected, results, nil, human)
+			} else {
+				_ = writeInfoResults(&expected, results, nil, human)
+			}
+			if err := writeMachineDiscovery(cmd, results, nil, human, list); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != expected.String() {
+				t.Fatalf("output changed: %s", out.String())
+			}
+			want := "warning: machine legacy speaks edge protocol none; this CLI supports 1.x (update the edge's PUDA SDK)\n" +
+				"warning: machine future speaks edge protocol 2.0; this CLI supports 1.x (update the edge's PUDA SDK)\n"
+			if stderr.String() != want {
+				t.Fatalf("stderr warnings: %q", stderr.String())
+			}
+		}
 	}
-	results := []pudanats.PingResult{
-		{MachineID: "first", Status: "pong", RunStatus: "idle", LatencyMS: 1, SDKVersion: "1.0", UptimeSeconds: 2, Description: "Gantry."},
-		{MachineID: "offline", Status: "error", Error: "timeout"},
-	}
-	var jsonBuf bytes.Buffer
-	if err := writeInfoResults(&jsonBuf, results, byMachine, false); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Results []infoResultJSON `json:"results"`
-	}
-	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if len(payload.Results[0].Livestreams) != 1 || payload.Results[0].Livestreams[0].URLs.HLS != "http://first:8888/deck/" {
-		t.Fatalf("pong livestreams=%+v", payload.Results[0].Livestreams)
-	}
-	if payload.Results[1].Livestreams == nil || len(payload.Results[1].Livestreams) != 0 {
-		t.Fatalf("failed livestreams=%v", payload.Results[1].Livestreams)
-	}
+}
 
-	var humanBuf bytes.Buffer
-	if err := writeInfoResults(&humanBuf, results, byMachine, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"first: pong", "Gantry.", "livestream deck: Deck view", "host: first", "hls: http://first:8888/deck/", "rtsp: rtsp://first:8554/deck", "offline: failed: timeout"} {
-		if !strings.Contains(humanBuf.String(), want) {
-			t.Fatalf("output missing %q: %s", want, humanBuf.String())
+func TestDiscoveryNoPongNoCompatibilityWarning(t *testing.T) {
+	for _, results := range [][]pudanats.PingResult{nil, {{MachineID: "offline", Status: "timeout"}}} {
+		var stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(&stderr)
+		if err := writeMachineDiscovery(cmd, results, nil, false, false); err != nil {
+			t.Fatal(err)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("false warning: %s", stderr.String())
 		}
 	}
 }

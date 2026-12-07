@@ -31,9 +31,9 @@ func removeNATSProfile(t *testing.T) {
 	}
 }
 
-// runProject creates a project with protocol run r and manual run "manual",
-// logs in as zhao and captures run events instead of publishing them.
-func runProject(t *testing.T) (*db.Store, *[]any) {
+// testProject creates a temp project (HOME, global config with the lab
+// profile, puda.config and its database) and runs setupSQL in it.
+func testProject(t *testing.T, projectConfig, setupSQL string) *db.Store {
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -45,8 +45,7 @@ func runProject(t *testing.T) (*db.Store, *[]any) {
 	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(testGlobalConfigWithProfile), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config := `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"},"project_id":"proj-1"}`
-	if err := os.WriteFile(filepath.Join(dir, "puda.config"), []byte(config), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "puda.config"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := db.Connect()
@@ -54,10 +53,19 @@ func runProject(t *testing.T) (*db.Store, *[]any) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Disconnect() })
-	if _, err := store.ExecSQL(`INSERT INTO project(project_id,name,description) VALUES ('proj-1','Screening','');
-		INSERT INTO run(run_id,protocol_id) VALUES ('r','p'), ('manual',NULL);`); err != nil {
+	if _, err := store.ExecSQL(setupSQL); err != nil {
 		t.Fatal(err)
 	}
+	return store
+}
+
+// runProject creates a project with protocol run r and manual run "manual",
+// logs in as zhao and captures run events instead of publishing them.
+func runProject(t *testing.T) (*db.Store, *[]any) {
+	t.Helper()
+	store := testProject(t, `{"user":{"user_id":"u1","username":"zhao"},"database":{"path":"puda.db"},"project_id":"proj-1"}`,
+		`INSERT INTO project(project_id,name,description) VALUES ('proj-1','Screening','');
+		INSERT INTO run(run_id,protocol_id) VALUES ('r','p'), ('manual',NULL);`)
 	var published []any
 	previous := publishRunEvent
 	publishRunEvent = func(nc *natsio.Conn, store *db.Store, event any) error {
@@ -199,12 +207,6 @@ func TestRunNoteRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestProtocolNoteIsRemoved(t *testing.T) {
-	if cmd, _, err := protocolCmd.Find([]string{"note"}); err == nil && cmd.Name() == "note" {
-		t.Fatal("puda protocol note still exists; puda run note replaces it")
-	}
-}
-
 func TestManualRunEvents(t *testing.T) {
 	store, published := runProject(t)
 	if _, err := store.EnsureRun("session", "zhao", "u1"); err != nil {
@@ -259,12 +261,9 @@ func TestManualRunEvents(t *testing.T) {
 // on every start, before the run row and the start command; when it fails,
 // no row and no command.
 func TestMachineStartPublishesRunStartFirst(t *testing.T) {
-	url, _, _ := healthcheckTestBroker(t, false)
+	url, _, _ := testBroker(t, false)
 	store, published := runProject(t)
-	config := strings.Replace(testGlobalConfigWithProfile, "nats://127.0.0.1:4222", url, 1)
-	if err := os.WriteFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "puda", "config.json"), []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
+	useBroker(t, url)
 	var sent []string
 	send := func(_ *natsio.Conn, machineID, runID, _, _ string, _ int, _ *db.Store) (*puda.NATSMessage, error) {
 		var rows int
@@ -334,28 +333,94 @@ func TestEndConfirmed(t *testing.T) {
 	}
 }
 
-func TestMachineCommandResultsReportRunEvent(t *testing.T) {
-	ok := false
-	var buf bytes.Buffer
-	if err := writeMachineCommandResultsWithEvent(&buf, "end", "manual", "sent", []machineCommandResult{{MachineID: "first", Status: "ok"}}, false,
-		&runEventResult{Published: &ok, PublishError: "no responders"}); err != nil {
-		t.Fatal(err)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil || payload["published"] != false || payload["publish_error"] != "no responders" {
-		t.Fatalf("%s %v", buf.String(), err)
-	}
-	buf.Reset()
-	if err := writeMachineCommandResultsWithEvent(&buf, "end", "manual", "sent", nil, false, &runEventResult{}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(buf.String(), "published") {
-		t.Fatalf("nothing was published but the result says: %s", buf.String())
-	}
-}
-
 // validateRunSchema validates a CLI-built run event against its §12.2 schema.
 func validateRunSchema(t *testing.T, name string, payload any) {
 	t.Helper()
 	validateEntitySchema(t, name, payload)
+}
+
+const outsideProjectError = "run this inside a PUDA project: no puda.config in the current directory (create one with puda init)"
+
+// useBroker points the global config at url.
+func useBroker(t *testing.T, url string) {
+	t.Helper()
+	config := strings.Replace(testGlobalConfigWithProfile, "nats://127.0.0.1:4222", url, 1)
+	if err := os.WriteFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "puda", "config.json"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordingSender records the machines it would send to.
+func recordingSender(sent *[]string) immediateCommandSender {
+	return func(_ *natsio.Conn, machineID, runID, _, _ string, _ int, _ *db.Store) (*puda.NATSMessage, error) {
+		*sent = append(*sent, machineID+":"+runID)
+		return nil, nil
+	}
+}
+
+// TestRunStartingCommandsRequireAProject covers protocol run, machine start
+// and machine home outside a PUDA project and without a project row: they fail
+// before connecting (the broker is unreachable, so a connection attempt would
+// fail differently), publishing or sending anything.
+func TestRunStartingCommandsRequireAProject(t *testing.T) {
+	store, published := runProject(t)
+	useBroker(t, "nats://127.0.0.1:1")
+	var sent []string
+	start := func() error {
+		return runImmediateCommandForMachines(&bytes.Buffer{}, []string{"m1"}, "Start", "s1", recordingSender(&sent), "start", &runEventResult{})
+	}
+
+	if _, err := store.ExecSQL("DELETE FROM project"); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err == nil || !strings.Contains(err.Error(), `has no project row for project_id "proj-1"`) {
+		t.Fatalf("start without a project row: %v", err)
+	}
+	if err := os.Remove("puda.config"); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() error{
+		"machine start": start,
+		"machine home":  func() error { return homeMachines(&bytes.Buffer{}, []string{"m1"}) },
+		"protocol run":  func() error { return runProtocol(protocolRunCmd, nil) },
+	} {
+		if err := run(); err == nil || err.Error() != outsideProjectError {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(sent) != 0 || len(*published) != 0 {
+		t.Fatalf("sent %v, published %v", sent, *published)
+	}
+}
+
+// TestMachineEndPublishesRunEndOnlyInAProject covers puda machine end: it
+// sends end anywhere, and publishes run.end only inside a project.
+func TestMachineEndPublishesRunEndOnlyInAProject(t *testing.T) {
+	url, _, _ := testBroker(t, false)
+	_, published := runProject(t)
+	useBroker(t, url)
+	end := func() *runEventResult {
+		t.Helper()
+		var sent []string
+		event := &runEventResult{}
+		if _, err := sendImmediateCommandToMachinesWithEvent([]string{"m1"}, "End", "r", recordingSender(&sent), "end", event); err != nil || len(sent) != 1 {
+			t.Fatalf("end: %v, sent %v", err, sent)
+		}
+		publishManualRunEnd(nil, "r", event)
+		return event
+	}
+
+	if event := end(); len(*published) != 1 || event.Published == nil || !*event.Published {
+		t.Fatalf("in a project: published %v, result %+v", *published, event)
+	}
+	if e, ok := (*published)[0].(pudanats.RunEnd); !ok || e.RunID != "r" || e.Status != db.RunCompleted {
+		t.Fatalf("run.end %+v", (*published)[0])
+	}
+
+	if err := os.Remove("puda.config"); err != nil {
+		t.Fatal(err)
+	}
+	if event := end(); len(*published) != 1 || event.Published != nil {
+		t.Fatalf("outside a project: published %v, result %+v", *published, event)
+	}
 }

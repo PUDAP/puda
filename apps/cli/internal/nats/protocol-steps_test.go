@@ -5,17 +5,11 @@ import (
 	"testing"
 )
 
-func TestParseProtocolStepsDefaultsToFullProtocol(t *testing.T) {
-	got, err := parseProtocolSteps(nil)
-	if err != nil {
-		t.Fatalf("parseProtocolSteps(nil) returned error: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("parseProtocolSteps(nil) = %#v, want nil", got)
-	}
-}
-
 func TestParseProtocolSteps(t *testing.T) {
+	// No selector runs the full protocol.
+	if got, err := parseProtocolSteps(nil); err != nil || got != nil {
+		t.Fatalf("parseProtocolSteps(nil) = %#v, %v; want nil", got, err)
+	}
 	tests := []struct {
 		name    string
 		value   string

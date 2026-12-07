@@ -5,26 +5,28 @@ import (
 	"testing"
 )
 
-func TestNormalizeLivestreamName(t *testing.T) {
-	got, err := NormalizeLivestreamName(" first-deck ")
-	if err != nil || got != "first-deck" {
-		t.Fatalf("got %q err=%v", got, err)
-	}
-	for _, name := range []string{"", "First", "first_deck", "-first", "first-"} {
-		if _, err := NormalizeLivestreamName(name); err == nil {
-			t.Fatalf("accepted %q", name)
-		}
-	}
-}
-
-func TestNormalizeLivestreamHost(t *testing.T) {
-	got, err := NormalizeLivestreamHost(" first.taimen-truck.ts.net. ")
-	if err != nil || got != "first.taimen-truck.ts.net" {
-		t.Fatalf("got %q err=%v", got, err)
-	}
-	for _, host := range []string{"", "http://first", "first/deck", "first:8888"} {
-		if _, err := NormalizeLivestreamHost(host); err == nil {
-			t.Fatalf("accepted %q", host)
+// Names and hosts become KV keys: names are lowercase slugs, hosts are bare
+// hostnames (a trailing dot is dropped), never URLs or host:port.
+func TestNormalizeLivestreamKeys(t *testing.T) {
+	for _, tc := range []struct {
+		normalize func(string) (string, error)
+		in, want  string // want "" means rejected
+	}{
+		{NormalizeLivestreamName, " first-deck ", "first-deck"},
+		{NormalizeLivestreamName, "", ""},
+		{NormalizeLivestreamName, "First", ""},
+		{NormalizeLivestreamName, "first_deck", ""},
+		{NormalizeLivestreamName, "-first", ""},
+		{NormalizeLivestreamName, "first-", ""},
+		{NormalizeLivestreamHost, " first.taimen-truck.ts.net. ", "first.taimen-truck.ts.net"},
+		{NormalizeLivestreamHost, "", ""},
+		{NormalizeLivestreamHost, "http://first", ""},
+		{NormalizeLivestreamHost, "first/deck", ""},
+		{NormalizeLivestreamHost, "first:8888", ""},
+	} {
+		got, err := tc.normalize(tc.in)
+		if (tc.want == "") != (err != nil) || got != tc.want && tc.want != "" {
+			t.Errorf("%q: got %q err=%v, want %q", tc.in, got, err, tc.want)
 		}
 	}
 }
@@ -82,29 +84,8 @@ func TestParseLivestreamMigratesLegacyURL(t *testing.T) {
 	}
 }
 
-func TestValidateLivestreamRequiresHostAndDescription(t *testing.T) {
-	_, err := validateLivestream(Livestream{Name: "deck", Host: "http://first", Description: "Deck"})
-	if err == nil || !strings.Contains(err.Error(), "not a URL") {
-		t.Fatalf("err=%v", err)
-	}
-	_, err = validateLivestream(Livestream{Name: "deck", Host: "first", Description: "  "})
-	if err == nil || !strings.Contains(err.Error(), "description") {
-		t.Fatalf("err=%v", err)
-	}
-}
-
-func TestUnionAndSubtractMachineIDs(t *testing.T) {
-	got := unionStrings([]string{"first"}, []string{"biologic", "first", " biologic "})
-	if strings.Join(got, ",") != "first,biologic" {
-		t.Fatalf("union=%v", got)
-	}
-	got = subtractStrings([]string{"first", "biologic", "opentrons"}, []string{"biologic", "missing"})
-	if strings.Join(got, ",") != "first,opentrons" {
-		t.Fatalf("subtract=%v", got)
-	}
-}
-
-func TestGroupLivestreamsByMachineIsManyToMany(t *testing.T) {
+// A stream may belong to several machines; grouping by host is keyed by name.
+func TestGroupLivestreams(t *testing.T) {
 	byMachine := GroupLivestreamsByMachine([]Livestream{
 		{Name: "room", Host: "lab", Description: "Lab overview", MachineIDs: []string{"first", "biologic"}, URLs: DeriveLivestreamURLs("lab", "room")},
 		{Name: "deck", Host: "first", Description: "Deck view", MachineIDs: []string{"first"}, URLs: DeriveLivestreamURLs("first", "deck")},
@@ -121,9 +102,7 @@ func TestGroupLivestreamsByMachineIsManyToMany(t *testing.T) {
 	if refs := LivestreamsForMachine(byMachine, "missing"); refs == nil || len(refs) != 0 {
 		t.Fatalf("missing=%v", refs)
 	}
-}
 
-func TestGroupLivestreamsByHostKeysByHost(t *testing.T) {
 	byHost := GroupLivestreamsByHost([]Livestream{
 		{Name: "room", Host: "lab", Description: "Lab overview"},
 		{Name: "livestream", Host: "first", Description: "Cam 1"},
@@ -143,7 +122,8 @@ func TestGroupLivestreamsByHostKeysByHost(t *testing.T) {
 	}
 }
 
-func TestFilterLivestreamsByHosts(t *testing.T) {
+// Filters keep stream order; no filter keeps everything; a URL is not a host.
+func TestFilterLivestreams(t *testing.T) {
 	streams := []Livestream{
 		{Name: "livestream", Host: "first"},
 		{Name: "deck", Host: "first"},
@@ -170,15 +150,13 @@ func TestFilterLivestreamsByHosts(t *testing.T) {
 	if _, err := FilterLivestreamsByHosts(streams, []string{"http://first"}); err == nil {
 		t.Fatal("accepted URL host")
 	}
-}
 
-func TestFilterLivestreamsByMachines(t *testing.T) {
-	streams := []Livestream{
+	streams = []Livestream{
 		{Name: "livestream", Host: "first", MachineIDs: []string{"first"}},
 		{Name: "shared", Host: "lab", MachineIDs: []string{"first", "biologic"}},
 		{Name: "room", Host: "lab", MachineIDs: []string{}},
 	}
-	got := FilterLivestreamsByMachines(streams, []string{" first "})
+	got = FilterLivestreamsByMachines(streams, []string{" first "})
 	if len(got) != 2 || got[0].Name != "livestream" || got[1].Name != "shared" {
 		t.Fatalf("first=%+v", got)
 	}

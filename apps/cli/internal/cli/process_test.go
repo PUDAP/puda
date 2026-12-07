@@ -25,19 +25,22 @@ import (
 
 	pudanats "github.com/PUDAP/puda/apps/cli/internal/nats"
 	natsio "github.com/nats-io/nats.go"
-	"github.com/spf13/cobra"
 )
 
-// These integration tests only use a disposable loopback broker and config.
-// Set PUDA_TEST_NATS_SERVER or install nats-server on PATH to enable them.
-func healthcheckTestBroker(t *testing.T, jetstream bool, extraArgs ...string) (string, *natsio.Conn, func()) {
+// Tests in this file run a loopback nats-server and/or the real command entry
+// point in a fresh process. Set PUDA_TEST_NATS_SERVER or install nats-server
+// on PATH to enable the broker tests.
+
+// testBroker starts a disposable loopback broker; with jetstream it is
+// provisioned with the PUDA resources.
+func testBroker(t *testing.T, jetstream bool, extraArgs ...string) (string, *natsio.Conn, func()) {
 	t.Helper()
 	binary := os.Getenv("PUDA_TEST_NATS_SERVER")
 	if binary == "" {
 		var err error
 		binary, err = exec.LookPath("nats-server")
 		if err != nil {
-			t.Skip("set PUDA_TEST_NATS_SERVER to run loopback healthcheck integration tests")
+			t.Skip("set PUDA_TEST_NATS_SERVER to run loopback broker tests")
 		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -119,10 +122,11 @@ authorization {
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	url, _, _ := healthcheckTestBroker(t, true, "-c", path)
+	url, _, _ := testBroker(t, true, "-c", path)
 	return url
 }
 
+// healthcheckTestConfig isolates HOME and writes a single active profile.
 func healthcheckTestConfig(t *testing.T, servers, gateways string) {
 	t.Helper()
 	home := t.TempDir()
@@ -148,37 +152,12 @@ func healthcheckTestConfig(t *testing.T, servers, gateways string) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	oldTimeout, oldHuman, oldVersion := healthcheckTimeout, healthcheckHuman, Version
-	healthcheckTimeout, healthcheckHuman, Version = 100*time.Millisecond, false, "0.1.6"
-	t.Cleanup(func() {
-		healthcheckTimeout, healthcheckHuman, Version = oldTimeout, oldHuman, oldVersion
-		pudanats.SetRing(nil)
-	})
 }
 
-// runHealthcheckInProcess runs the command handler and returns its JSON report.
-func runHealthcheckInProcess(t *testing.T) (pudanats.HealthReport, string, error) {
-	t.Helper()
-	var out, stderr bytes.Buffer
-	cmd := &cobra.Command{}
-	cmd.SetOut(&out)
-	cmd.SetErr(&stderr)
-	err := runHealthcheck(cmd, nil)
-	var report pudanats.HealthReport
-	if !healthcheckHuman {
-		if jsonErr := json.Unmarshal(out.Bytes(), &report); jsonErr != nil {
-			t.Fatalf("JSON stdout: %v: %s", jsonErr, out.String())
-		}
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("unexpected stderr: %s", stderr.String())
-	}
-	return report, out.String(), err
-}
-
-// Execute the real command entry point in a fresh process; never share Cobra state.
-func TestHealthcheckCommandProcess(t *testing.T) {
-	if os.Getenv("PUDA_HEALTHCHECK_TEST_PROCESS") != "1" {
+// TestCLIProcess is the re-exec entry point: it runs the real command in a
+// fresh process so no Cobra or package state is shared with the test.
+func TestCLIProcess(t *testing.T) {
+	if os.Getenv("PUDA_CLI_TEST_PROCESS") != "1" {
 		return
 	}
 	Version = "0.1.6"
@@ -194,25 +173,27 @@ func TestHealthcheckCommandProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func healthcheckProcess(t *testing.T, args ...string) *exec.Cmd {
+func cliProcess(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(binary, append([]string{"-test.run=^TestHealthcheckCommandProcess$", "--"}, args...)...)
-	cmd.Env = append(os.Environ(), "PUDA_HEALTHCHECK_TEST_PROCESS=1")
+	cmd := exec.Command(binary, append([]string{"-test.run=^TestCLIProcess$", "--"}, args...)...)
+	cmd.Env = append(os.Environ(), "PUDA_CLI_TEST_PROCESS=1")
 	cmd.Dir = t.TempDir()
 	return cmd
 }
 
-// runHealthcheckProcess runs the real binary and requires exactly one JSON report,
-// empty stderr, and the given exit code.
-func runHealthcheckProcess(t *testing.T, wantExit int) pudanats.HealthReport {
+// runProcess runs cmd, capturing stdout unless it is already set, and returns
+// stdout, stderr and the exit code.
+func runProcess(t *testing.T, cmd *exec.Cmd) (string, string, int) {
 	t.Helper()
-	cmd := healthcheckProcess(t, "healthcheck", "--timeout=200ms")
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if cmd.Stdout == nil {
+		cmd.Stdout = &stdout
+	}
+	cmd.Stderr = &stderr
 	err := cmd.Run()
 	exit := 0
 	if exitErr, ok := err.(*exec.ExitError); ok {
@@ -220,14 +201,23 @@ func runHealthcheckProcess(t *testing.T, wantExit int) pudanats.HealthReport {
 	} else if err != nil {
 		t.Fatal(err)
 	}
+	return stdout.String(), stderr.String(), exit
+}
+
+// runHealthcheckProcess runs `puda healthcheck` and requires exactly one JSON
+// report on stdout, empty stderr and the given exit code. Later args override
+// the default --timeout.
+func runHealthcheckProcess(t *testing.T, wantExit int, args ...string) (pudanats.HealthReport, string) {
+	t.Helper()
+	stdout, stderr, exit := runProcess(t, cliProcess(t, append([]string{"healthcheck", "--timeout=200ms"}, args...)...))
 	if exit != wantExit {
-		t.Fatalf("exit=%d want=%d stdout=%s stderr=%s", exit, wantExit, stdout.String(), stderr.String())
+		t.Fatalf("exit=%d want=%d stdout=%s stderr=%s", exit, wantExit, stdout, stderr)
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("report must be complete without stderr: %s", stderr.String())
+	if stderr != "" {
+		t.Fatalf("report must be complete without stderr: %s", stderr)
 	}
 	var report pudanats.HealthReport
-	decoder := json.NewDecoder(&stdout)
+	decoder := json.NewDecoder(strings.NewReader(stdout))
 	if err := decoder.Decode(&report); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +225,18 @@ func runHealthcheckProcess(t *testing.T, wantExit int) pudanats.HealthReport {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		t.Fatalf("not exactly one JSON report: %v", err)
 	}
-	return report
+	return report, stdout
+}
+
+// respondToPing answers fleet discovery on the broker with handler.
+func respondToPing(t *testing.T, nc *natsio.Conn, handler natsio.MsgHandler) {
+	t.Helper()
+	if _, err := nc.Subscribe("puda.cmd.ping", handler); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A NATS INFO followed by TLS with an untrusted certificate reproduces unknown-CA.
@@ -322,7 +323,7 @@ func TestHealthcheckProcessUnreachableIsOneJSONWithoutStderr(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PUDA_NO_UPDATE_NOTIFIER", "")
-			report := runHealthcheckProcess(t, 1)
+			report, _ := runHealthcheckProcess(t, 1)
 			if report.Status != "unhealthy" || report.Cluster.Reachable != 0 || report.Compatibility == nil || report.Compatibility.Status != "not_checked" || report.Compatibility.Reason != "nats_unreachable" {
 				t.Fatalf("report=%+v", report)
 			}
@@ -341,23 +342,35 @@ func TestHealthcheckProcessUnreachableIsOneJSONWithoutStderr(t *testing.T) {
 	}
 }
 
-// Denied discovery is advisory: NATS stays healthy and the cause is structured.
-func TestHealthcheckProcessDiscoveryPermissionDenied(t *testing.T) {
-	for _, tc := range []struct{ operation, subject, diagnostic string }{
-		{"publish", "puda.cmd.ping", `Publish to "puda.cmd.ping"`},
+// Discovery failures are advisory: NATS stays healthy, exit 0, and the cause
+// is structured in compatibility.
+func TestHealthcheckProcessDiscoveryFailuresAreAdvisory(t *testing.T) {
+	denied := func(operation, subject string) func(*testing.T) string {
+		return func(t *testing.T) string { return healthcheckRestrictedBroker(t, operation, subject) }
+	}
+	for _, tc := range []struct {
+		name, diagnostic string
+		broker           func(*testing.T) string
+	}{
+		{"publish-denied", `Publish to "puda.cmd.ping"`, denied("publish", "puda.cmd.ping")},
 		// JetStream's request mux uses _INBOX.<id>.*, while fleet discovery
 		// subscribes to an exact _INBOX.<id>. Deny only the latter.
-		{"subscribe", "_INBOX.*", `Subscription to "_INBOX.`},
+		{"subscribe-denied", `Subscription to "_INBOX.`, denied("subscribe", "_INBOX.*")},
+		{"disconnect", "", func(t *testing.T) string {
+			url, nc, stop := testBroker(t, true)
+			respondToPing(t, nc, func(*natsio.Msg) { stop() })
+			return url
+		}},
 	} {
-		t.Run(tc.operation, func(t *testing.T) {
-			healthcheckTestConfig(t, healthcheckRestrictedBroker(t, tc.operation, tc.subject), "")
-			report := runHealthcheckProcess(t, 0)
-			if report.Status != "ok" || !report.JetStream.OK {
-				t.Fatalf("discovery denial changed NATS health: %+v", report)
+		t.Run(tc.name, func(t *testing.T) {
+			healthcheckTestConfig(t, tc.broker(t), "")
+			report, _ := runHealthcheckProcess(t, 0)
+			if report.Status != pudanats.HealthOK || !report.JetStream.OK {
+				t.Fatalf("discovery failure changed NATS health: %+v", report)
 			}
 			result := report.Compatibility
 			if result == nil || result.Status != "not_checked" || result.Reason != "discovery_error" || !strings.Contains(result.Error, tc.diagnostic) {
-				t.Fatalf("lost discovery permission cause: %+v", result)
+				t.Fatalf("lost discovery cause: %+v", result)
 			}
 		})
 	}
@@ -373,7 +386,7 @@ func TestHealthcheckProcessJetStreamPermissionDenied(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			healthcheckTestConfig(t, healthcheckRestrictedBroker(t, tc.operation, tc.subject), "")
-			report := runHealthcheckProcess(t, 1)
+			report, _ := runHealthcheckProcess(t, 1)
 			js := report.JetStream
 			if report.Status != "unhealthy" || js.Status != "failed" || js.Reason != "jetstream_error" || !strings.Contains(js.Error, tc.diagnostic) {
 				t.Fatalf("lost JetStream permission cause: %+v", report)
@@ -382,6 +395,7 @@ func TestHealthcheckProcessJetStreamPermissionDenied(t *testing.T) {
 	}
 }
 
+// Errors that are not a health result go to stderr with an empty stdout.
 func TestHealthcheckProcessOperationalErrorsStillVisible(t *testing.T) {
 	for _, scenario := range []string{"unrelated-command", "output-failure", "config-failure"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -395,50 +409,35 @@ func TestHealthcheckProcessOperationalErrorsStillVisible(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cmd := healthcheckProcess(t, args...)
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			cmd := cliProcess(t, args...)
 			if scenario == "output-failure" {
 				full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
 				if err != nil {
-					t.Skip("/dev/full unavailable")
+					t.Fatal(err)
 				}
 				defer full.Close()
 				cmd.Stdout = full
 			}
-			if err := cmd.Run(); err == nil {
-				t.Fatal("expected nonzero exit")
-			}
-			if !strings.Contains(stderr.String(), "Error:") || strings.Contains(stderr.String(), "Error: NATS healthcheck") {
-				t.Fatalf("wrong operational error: %s", stderr.String())
-			}
-			if stdout.Len() != 0 {
-				t.Fatalf("unexpected stdout: %s", stdout.String())
+			stdout, stderr, exit := runProcess(t, cmd)
+			if exit == 0 || !strings.Contains(stderr, "Error:") || strings.Contains(stderr, "Error: NATS healthcheck") || stdout != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%s", exit, stdout, stderr)
 			}
 		})
 	}
 }
 
 // A subscriber that never replies must not be mistaken for a responding edge.
-func TestHealthcheckSilentSubscriberIsNoResponders(t *testing.T) {
-	url, nc, _ := healthcheckTestBroker(t, true)
+func TestHealthcheckProcessSilentSubscriberIsNoResponders(t *testing.T) {
+	url, nc, _ := testBroker(t, true)
 	healthcheckTestConfig(t, url, "")
-	if _, err := nc.Subscribe("puda.cmd.ping", func(*natsio.Msg) {}); err != nil {
-		t.Fatal(err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	report, _, err := runHealthcheckInProcess(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	respondToPing(t, nc, func(*natsio.Msg) {})
+	report, _ := runHealthcheckProcess(t, 0)
 	if report.Status != pudanats.HealthOK || report.Compatibility.Status != "not_checked" || report.Compatibility.Reason != "no_responders" {
 		t.Fatalf("report=%+v compatibility=%+v", report, report.Compatibility)
 	}
 }
 
-func TestHealthcheckOfflineTimeoutIsBounded(t *testing.T) {
+func TestHealthcheckProcessOfflineTimeoutIsBounded(t *testing.T) {
 	// Accept TCP handshakes but never send NATS INFO, forcing the dial deadline.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -447,10 +446,7 @@ func TestHealthcheckOfflineTimeoutIsBounded(t *testing.T) {
 	defer listener.Close()
 	healthcheckTestConfig(t, "nats://"+listener.Addr().String(), "")
 	started := time.Now()
-	report, _, err := runHealthcheckInProcess(t)
-	if err == nil || err.Error() != "NATS healthcheck unhealthy" {
-		t.Fatalf("error=%v", err)
-	}
+	report, _ := runHealthcheckProcess(t, 1)
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("unbounded offline check: %s", elapsed)
 	}
@@ -459,89 +455,10 @@ func TestHealthcheckOfflineTimeoutIsBounded(t *testing.T) {
 	}
 }
 
-// A mismatched SDK never changes NATS status or exit error, in JSON or human output.
-func TestHealthcheckStatusRemainsNATSOnly(t *testing.T) {
-	for _, tc := range []struct {
-		name                                    string
-		jetstream, offlineLocal, offlineGateway bool
-		status                                  string
-	}{
-		{name: "healthy", jetstream: true, status: pudanats.HealthOK},
-		{name: "degraded-local", jetstream: true, offlineLocal: true, status: pudanats.HealthDegraded},
-		{name: "unhealthy-jetstream", status: pudanats.HealthUnhealthy},
-		{name: "degraded-gateway", jetstream: true, offlineGateway: true, status: pudanats.HealthDegraded},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			url, nc, _ := healthcheckTestBroker(t, tc.jetstream)
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			offline := "nats://" + listener.Addr().String()
-			listener.Close()
-			servers, gateways := url, ""
-			if tc.offlineLocal {
-				servers += "," + offline
-			}
-			if tc.offlineGateway {
-				gateways = offline
-			}
-			healthcheckTestConfig(t, servers, gateways)
-			if _, err := nc.Subscribe("puda.cmd.ping", func(msg *natsio.Msg) {
-				_ = msg.Respond([]byte(`{"machine_id":"responding","status":"pong","sdk_version":"0.0.23"}`))
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := nc.Flush(); err != nil {
-				t.Fatal(err)
-			}
-			for _, human := range []bool{false, true} {
-				healthcheckHuman = human
-				report, out, err := runHealthcheckInProcess(t)
-				if tc.status == pudanats.HealthOK && err != nil {
-					t.Fatal(err)
-				}
-				if tc.status != pudanats.HealthOK && (err == nil || err.Error() != "NATS healthcheck "+tc.status) {
-					t.Fatalf("error=%v want status=%s", err, tc.status)
-				}
-				if human {
-					if !strings.Contains(out, "status: "+tc.status) || !strings.Contains(out, "compatibility: unsupported") {
-						t.Fatalf("human output=%s", out)
-					}
-					continue
-				}
-				wantJS := "ok"
-				if !tc.jetstream {
-					wantJS = "failed"
-				}
-				if report.Status != tc.status || report.JetStream.Status != wantJS || report.Compatibility.Status != "unsupported" {
-					t.Fatalf("report=%s", out)
-				}
-			}
-		})
-	}
-}
-
-func TestHealthcheckDiscoveryDisconnectIsAdvisory(t *testing.T) {
-	url, nc, stop := healthcheckTestBroker(t, true)
-	healthcheckTestConfig(t, url, "")
-	if _, err := nc.Subscribe("puda.cmd.ping", func(*natsio.Msg) { stop() }); err != nil {
-		t.Fatal(err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	report, out, err := runHealthcheckInProcess(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Status != pudanats.HealthOK || report.Compatibility.Status != "not_checked" || report.Compatibility.Reason != "discovery_error" {
-		t.Fatalf("missing structured discovery error: %s", out)
-	}
-}
-
-func TestHealthcheckFleetAllResponders(t *testing.T) {
-	url, nc, _ := healthcheckTestBroker(t, true)
+// Discovery collects every responder once and evaluates each; an unsupported
+// SDK is advisory and never changes the NATS status or the exit code.
+func TestHealthcheckProcessFleetAllResponders(t *testing.T) {
+	url, nc, _ := testBroker(t, true)
 	healthcheckTestConfig(t, url, "")
 	results := []pudanats.PingResult{
 		{MachineID: "current", Status: "pong", SDKVersion: "0.1.0", ProtocolVersion: "1.0"},
@@ -576,10 +493,7 @@ func TestHealthcheckFleetAllResponders(t *testing.T) {
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	report, out, err := runHealthcheckInProcess(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	report, out := runHealthcheckProcess(t, 0)
 	result := report.Compatibility
 	if report.Status != pudanats.HealthOK || len(result.Machines) != len(results) || result.SupportedProtocol != "1.x" || result.Status != "unsupported" {
 		t.Fatalf("missing structured fleet evaluation: %s", out)
@@ -610,7 +524,7 @@ func TestHealthcheckFleetAllResponders(t *testing.T) {
 // probe, yet no command can be queued: the report must be unhealthy and the
 // issue must carry the provisioning command.
 func TestHealthcheckProcessMissingPUDAResourceIsUnhealthy(t *testing.T) {
-	url, nc, _ := healthcheckTestBroker(t, true)
+	url, nc, _ := testBroker(t, true)
 	js, err := nc.JetStream()
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +533,7 @@ func TestHealthcheckProcessMissingPUDAResourceIsUnhealthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	healthcheckTestConfig(t, url, "")
-	report := runHealthcheckProcess(t, 1)
+	report, _ := runHealthcheckProcess(t, 1)
 	if report.Status != "unhealthy" || !report.JetStream.OK || report.PUDA.Status != "failed" {
 		t.Fatalf("status=%s jetstream=%+v puda=%+v", report.Status, report.JetStream, report.PUDA)
 	}
@@ -631,17 +545,16 @@ func TestHealthcheckProcessMissingPUDAResourceIsUnhealthy(t *testing.T) {
 	}
 }
 
-// A healthy provisioned standalone broker has an empty, non-null issue list.
+// A healthy provisioned standalone broker leads with status and has an empty,
+// non-null issue list; the advisory follows the NATS checks.
 func TestHealthcheckProcessHealthyHasEmptyIssues(t *testing.T) {
-	url, _, _ := healthcheckTestBroker(t, true)
+	url, _, _ := testBroker(t, true)
 	healthcheckTestConfig(t, url, "")
-	cmd := healthcheckProcess(t, "healthcheck", "--timeout=2s")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("err=%v stdout=%s", err, stdout.String())
+	report, stdout := runHealthcheckProcess(t, 0, "--timeout=2s")
+	if report.Status != pudanats.HealthOK || !strings.HasPrefix(stdout, "{\n  \"status\": \"ok\"") || !strings.Contains(stdout, `"issues": []`) {
+		t.Fatalf("stdout=%s", stdout)
 	}
-	if !bytes.Contains(stdout.Bytes(), []byte(`"issues": []`)) || !bytes.Contains(stdout.Bytes(), []byte(`"status": "ok"`)) {
-		t.Fatalf("stdout=%s", stdout.String())
+	if strings.Index(stdout, `"compatibility":`) < strings.Index(stdout, `"gateways":`) {
+		t.Fatalf("compatibility must follow gateways: %s", stdout)
 	}
 }

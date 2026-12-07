@@ -60,6 +60,15 @@ func TestLoadGlobalConfigCreatesAndReusesDefaultIdentity(t *testing.T) {
 	if second.User != first.User {
 		t.Fatalf("identity changed between runs: %+v vs %+v", first.User, second.User)
 	}
+
+	// An explicit identity is never replaced by a default one.
+	if err := os.WriteFile(path, []byte(`{"user":{"username":"zhao","user_id":"id-1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	explicit, err := LoadGlobalConfig()
+	if err != nil || explicit.User != (ConfigUser{Username: "zhao", UserID: "id-1"}) {
+		t.Fatalf("user=%+v err=%v", explicit.User, err)
+	}
 }
 
 func TestLoadGlobalConfigAddsDefaultIdentityPreservingProfiles(t *testing.T) {
@@ -92,21 +101,6 @@ func TestLoadGlobalConfigAddsDefaultIdentityPreservingProfiles(t *testing.T) {
 	lab := onDisk.Profiles["lab"]
 	if onDisk.ActiveProfile != "lab" || lab.NATSServers != "tls://lab:4222" || !lab.E2E || lab.CA != "/k/ca.pem" || lab.KeyFile != "/k/e2e.key" {
 		t.Fatalf("profiles not preserved: %s", data)
-	}
-}
-
-func TestLoadGlobalConfigKeepsExplicitIdentity(t *testing.T) {
-	path := isolateConfigHome(t)
-	stubOSUsername(t, "ignored")
-	if err := os.WriteFile(path, []byte(`{"user":{"username":"zhao","user_id":"id-1"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadGlobalConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.User != (ConfigUser{Username: "zhao", UserID: "id-1"}) {
-		t.Fatalf("user=%+v", cfg.User)
 	}
 }
 

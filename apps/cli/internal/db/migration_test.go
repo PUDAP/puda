@@ -316,3 +316,41 @@ func TestEndRunRecordsOutcome(t *testing.T) {
 		t.Fatal("accepted an unknown status")
 	}
 }
+
+// Hand-built run tables from before the run context columns gain steps and
+// notes on every connection without losing what was already there.
+func TestLegacyRunTableGainsContextColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name, schema          string
+		steps, notes, created string // "" means NULL
+	}{
+		{"pre-context", "CREATE TABLE run (run_id TEXT PRIMARY KEY, protocol_id TEXT, created_at TIMESTAMP); INSERT INTO run VALUES ('r', NULL, '2020-01-02');", "", "", "2020-01-02"},
+		{"steps only", "CREATE TABLE run(run_id TEXT PRIMARY KEY, protocol_id TEXT, created_at TIMESTAMP, steps TEXT); INSERT INTO run(run_id,steps) VALUES ('r','keep me');", "keep me", "", ""},
+		{"notes only", "CREATE TABLE run(run_id TEXT PRIMARY KEY, protocol_id TEXT, created_at TIMESTAMP, notes TEXT); INSERT INTO run(run_id,notes) VALUES ('r','keep me');", "", "keep me", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "puda.db")
+			conn, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = conn.Exec(tc.schema)
+			conn.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				store, err := Connect(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var steps, notes, created sql.NullString
+				err = store.db.QueryRow("SELECT steps, notes, CAST(created_at AS TEXT) FROM run WHERE run_id='r'").Scan(&steps, &notes, &created)
+				store.Disconnect()
+				if err != nil || steps.String != tc.steps || steps.Valid != (tc.steps != "") || notes.String != tc.notes || notes.Valid != (tc.notes != "") || created.String != tc.created {
+					t.Fatalf("connection %d: steps=%v notes=%v created=%v err=%v", i+1, steps, notes, created, err)
+				}
+			}
+		})
+	}
+}

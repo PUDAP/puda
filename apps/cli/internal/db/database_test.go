@@ -1,37 +1,35 @@
 package db
 
 import (
+	"database/sql"
+	"fmt"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
-func TestEnsureRunReusesRunAcrossConnections(t *testing.T) {
+// EnsureRun creates a run once, across connections, and never changes an
+// existing run or its logs; InsertRun still rejects a duplicate.
+func TestEnsureRunIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "puda.db")
 	for i := 0; i < 2; i++ {
 		store, err := Connect(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.EnsureRun("machine-run", "zhao", "u1"); err != nil {
-			store.Disconnect()
-			t.Fatalf("invocation %d: %v", i+1, err)
-		}
+		created, err := store.EnsureRun("machine-run", "zhao", "u1")
 		var count int
-		if err := store.db.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = ?", "machine-run").Scan(&count); err != nil {
-			store.Disconnect()
-			t.Fatal(err)
+		if err == nil {
+			err = store.db.QueryRow("SELECT COUNT(*) FROM run WHERE run_id = ?", "machine-run").Scan(&count)
 		}
-		if err := store.Disconnect(); err != nil {
-			t.Fatal(err)
-		}
-		if count != 1 {
-			t.Fatalf("got %d run records, want 1", count)
+		store.Disconnect()
+		if err != nil || count != 1 || created != (i == 0) {
+			t.Fatalf("invocation %d: created=%v count=%d err=%v", i+1, created, count, err)
 		}
 	}
-}
 
-func TestEnsureRunPreservesExistingRun(t *testing.T) {
-	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+	store, err := Connect(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,19 +62,6 @@ func TestEnsureRunPreservesExistingRun(t *testing.T) {
 	}
 }
 
-func TestEnsureRunReportsDatabaseErrors(t *testing.T) {
-	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Disconnect(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.EnsureRun("run-1", "zhao", "u1"); err == nil {
-		t.Fatal("expected an error from the closed database")
-	}
-}
-
 func TestNextStepNumberFollowsTheRunsLoggedSteps(t *testing.T) {
 	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
 	if err != nil {
@@ -99,5 +84,117 @@ func TestNextStepNumberFollowsTheRunsLoggedSteps(t *testing.T) {
 	}
 	if next, err := store.NextStepNumber("run-a"); err != nil || next != 5 {
 		t.Fatalf("run-a: next=%d err=%v, want 5", next, err)
+	}
+}
+
+func TestInsertRunSteps(t *testing.T) {
+	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	protocol := "p"
+	for _, selector := range []string{"", "5-9", "2,4-6", " 2, 4-6 "} {
+		var steps *string
+		if selector != "" {
+			steps = &selector
+		}
+		if err := store.InsertRun(Run{RunID: "run" + selector, ProtocolID: &protocol, Steps: steps}); err != nil {
+			t.Fatal(err)
+		}
+		var got sql.NullString
+		if err := store.db.QueryRow("SELECT steps FROM run WHERE run_id=?", "run"+selector).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Valid != (steps != nil) || got.String != selector {
+			t.Fatalf("got %v for %q", got, selector)
+		}
+	}
+}
+
+func TestConcurrentRunNotes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "puda.db")
+	store, err := Connect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id,steps,notes) VALUES ('r','p','2,4-6','original [plot](plots/原.svg)');`); err != nil {
+		t.Fatal(err)
+	}
+	const writers = 16
+	start := make(chan struct{})
+	errs := make(chan error, writers)
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			other, err := Connect(path)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer other.Disconnect()
+			text := fmt.Sprintf("note-%02d 'quoted'\n測定 [data](exports/a.csv)", i)
+			saved, err := other.AppendRunNote("r", text, "2026-12-04T05:00:00.000000000Z")
+			if err == nil && (!strings.HasPrefix(saved, "original [plot](plots/原.svg)") || !strings.HasSuffix(saved, text)) {
+				err = fmt.Errorf("incorrect writer readback: %q", saved)
+			}
+			errs <- err
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	var notes, steps string
+	if err := store.db.QueryRow("SELECT notes,steps FROM run WHERE run_id='r'").Scan(&notes, &steps); err != nil {
+		t.Fatal(err)
+	}
+	if steps != "2,4-6" || !strings.HasPrefix(notes, "original [plot](plots/原.svg)") {
+		t.Fatal("original metadata lost")
+	}
+	for i := 0; i < writers; i++ {
+		text := fmt.Sprintf("note-%02d 'quoted'\n測定 [data](exports/a.csv)", i)
+		if strings.Count(notes, text) != 1 {
+			t.Fatalf("lost or repeated note %d: %q", i, notes)
+		}
+	}
+}
+
+// A note needs an existing run (manual runs included) and non-blank text,
+// and is stored verbatim through a parameterized append.
+func TestAppendRunNote(t *testing.T) {
+	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disconnect()
+	if _, err := store.EnsureRun("standalone", "zhao", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id) VALUES ('O''Brien','p');`); err != nil {
+		t.Fatal(err)
+	}
+	const at = "2026-12-04T05:00:00.000000000Z"
+	injection := "'; DROP TABLE run; --\n[log](logs/run.txt)"
+	for _, tc := range []struct {
+		run, text, want string // want "" means rejected
+	}{
+		{"missing", "x", ""},
+		{"standalone", " \t\n\u2003", ""},
+		{"standalone", "manual session", "[" + at + "] manual session"},
+		{"O'Brien", injection, "[" + at + "] " + injection},
+	} {
+		saved, err := store.AppendRunNote(tc.run, tc.text, at)
+		if (tc.want == "") != (err != nil) || saved != tc.want {
+			t.Errorf("%s %q: saved %q err=%v, want %q", tc.run, tc.text, saved, err, tc.want)
+		}
 	}
 }

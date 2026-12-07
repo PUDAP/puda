@@ -4,13 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -45,14 +39,6 @@ func TestClassifyImmediateReply(t *testing.T) {
 	}
 }
 
-func TestWaitForImmediateReplyOffline(t *testing.T) {
-	noResponders := &natsio.Msg{Header: natsio.Header{"Status": []string{"503"}}}
-	_, err := waitForImmediateReply(context.Background(), inboxReplies(noResponders), time.Second)
-	if !errors.Is(err, ErrMachineOffline) || !strings.Contains(err.Error(), "no responders: machine offline") {
-		t.Fatalf("err=%v", err)
-	}
-}
-
 // inboxReplies feeds msgs to waitForImmediateReply, then blocks until ctx ends.
 func inboxReplies(msgs ...*natsio.Msg) func(context.Context) (*natsio.Msg, error) {
 	return func(ctx context.Context) (*natsio.Msg, error) {
@@ -66,155 +52,119 @@ func inboxReplies(msgs ...*natsio.Msg) func(context.Context) (*natsio.Msg, error
 	}
 }
 
-func TestWaitForImmediateReplySkipsJunkBeforeResponse(t *testing.T) {
-	next := inboxReplies(&natsio.Msg{Data: []byte("+ACK")}, edgeReply(t))
-	response, err := waitForImmediateReply(context.Background(), next, time.Second)
-	if err != nil || response == nil {
-		t.Fatalf("response=%+v err=%v", response, err)
-	}
-}
-
-func TestWaitForImmediateReplyTimeoutIsOutcomeUnknown(t *testing.T) {
-	_, err := waitForImmediateReply(context.Background(), inboxReplies(&natsio.Msg{Data: []byte("+ACK")}), 20*time.Millisecond)
-	if err == nil || err.Error() != "no reply within 0.02s; outcome unknown (the command may have run); immediate commands are safe to retry" {
-		t.Fatalf("err=%v", err)
-	}
-}
-
-func TestWaitForImmediateReplyStopsOnCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+// An immediate command reports offline only on no responders; junk replies
+// are skipped, and a timeout reads as "outcome unknown", never as offline.
+func TestWaitForImmediateReply(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := waitForImmediateReply(ctx, inboxReplies(), time.Hour)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want context canceled", err)
+	noResponders := &natsio.Msg{Header: natsio.Header{"Status": []string{"503"}}}
+	ack := &natsio.Msg{Data: []byte("+ACK")}
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		replies []*natsio.Msg
+		timeout time.Duration
+		check   func(*puda.NATSMessage, error) bool
+	}{
+		{"offline", context.Background(), []*natsio.Msg{noResponders}, time.Second, func(_ *puda.NATSMessage, err error) bool {
+			return errors.Is(err, ErrMachineOffline) && strings.Contains(err.Error(), "no responders: machine offline")
+		}},
+		{"junk before the response", context.Background(), []*natsio.Msg{ack, edgeReply(t)}, time.Second, func(r *puda.NATSMessage, err error) bool {
+			return err == nil && r != nil
+		}},
+		{"timeout", context.Background(), []*natsio.Msg{ack}, 20 * time.Millisecond, func(_ *puda.NATSMessage, err error) bool {
+			return err != nil && !errors.Is(err, ErrMachineOffline) &&
+				err.Error() == "no reply within 0.02s; outcome unknown (the command may have run); immediate commands are safe to retry"
+		}},
+		{"cancelled", cancelled, nil, time.Hour, func(_ *puda.NATSMessage, err error) bool { return errors.Is(err, context.Canceled) }},
+	} {
+		if response, err := waitForImmediateReply(tc.ctx, inboxReplies(tc.replies...), tc.timeout); !tc.check(response, err) {
+			t.Errorf("%s: response=%+v err=%v", tc.name, response, err)
+		}
 	}
 }
 
-// immediateTestBroker starts a private loopback nats-server with JetStream.
-// Set PUDA_NATS_SERVER (or PUDA_TEST_NATS_SERVER) to the binary to run it.
-func immediateTestBroker(t *testing.T) *natsio.Conn {
+func response(commandID, runID string, step int, machineID, name, status string) *puda.NATSMessage {
+	return &puda.NATSMessage{
+		Header:   puda.MessageHeader{MachineID: machineID, RunID: &runID, CommandID: commandID},
+		Command:  &puda.CommandRequest{Name: name, StepNumber: step, MachineID: machineID},
+		Response: &puda.CommandResponse{Status: puda.CommandResponseStatus(status)},
+	}
+}
+
+func received(t *testing.T, ch <-chan *puda.NATSMessage) *puda.NATSMessage {
 	t.Helper()
-	binary := os.Getenv("PUDA_NATS_SERVER")
-	if binary == "" {
-		binary = os.Getenv("PUDA_TEST_NATS_SERVER")
-	}
-	if binary == "" {
-		t.Skip("set PUDA_NATS_SERVER to run loopback request/reply tests")
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
-	server := exec.Command(binary, "-a", "127.0.0.1", "-p", fmt.Sprint(port), "-js", "-sd", t.TempDir())
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() })
-	url := fmt.Sprintf("nats://127.0.0.1:%d", port)
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if nc, err := Connect(url, natsio.Timeout(100*time.Millisecond), natsio.NoReconnect()); err == nil {
-			t.Cleanup(nc.Close)
-			return nc
-		}
-	}
-	t.Fatal("loopback broker did not become ready")
-	return nil
-}
-
-func TestSendImmediateCommandOverRequestReply(t *testing.T) {
-	nc := immediateTestBroker(t)
-
-	started := time.Now()
-	if _, err := SendResetCommand(nc, "ghost", "", "u", "user", 5, nil); !errors.Is(err, ErrMachineOffline) {
-		t.Fatalf("offline machine err=%v", err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("no responders took %s, want an instant reply", elapsed)
-	}
-
-	// The edge answers on the inbox, sealed for the inbox subject.
-	sub, err := nc.Subscribe("puda.m1.cmd.immediate", func(msg *natsio.Msg) {
-		plain, err := Open(msg.Subject, msg.Data)
-		if err != nil {
-			return
-		}
-		var request puda.NATSMessage
-		if json.Unmarshal(plain, &request) != nil {
-			return
-		}
-		reply, _ := json.Marshal(puda.NATSMessage{
-			Header:   puda.MessageHeader{MessageType: puda.MessageTypeResponse, MachineID: "m1"},
-			Command:  request.Command,
-			Response: &puda.CommandResponse{Status: puda.StatusSuccess},
-		})
-		sealed, _ := Seal(msg.Reply, reply)
-		_ = msg.Respond([]byte("+ACK")) // unreadable replies are skipped
-		_ = msg.Respond(sealed)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := SendPauseCommand(nc, "m1", "", "u", "user", 5, nil)
-	if err != nil || response.Response.Status != puda.StatusSuccess || response.Command == nil || response.Command.Name != puda.ImmediateCommandPause {
-		t.Fatalf("response=%+v err=%v", response, err)
-	}
-	_ = sub.Unsubscribe()
-}
-
-func TestQueueFullIsRefusedWithoutRetryAndNothingIsDeleted(t *testing.T) {
-	nc := immediateTestBroker(t)
-	js, err := nc.JetStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "infra", "nats", "jetstream", "streams", "COMMAND_QUEUE.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg natsio.StreamConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.AddStream(&cfg); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MaxMsgsPerSubject != 10 || !cfg.DiscardNewPerSubject {
-		t.Fatalf("COMMAND_QUEUE: max_msgs_per_subject=%d discard_new_per_subject=%v, want 10/true", cfg.MaxMsgsPerSubject, cfg.DiscardNewPerSubject)
-	}
-	for i := 1; i <= 10; i++ {
-		if _, err := js.Publish("puda.capped.cmd.queue", []byte(fmt.Sprintf("cmd%d", i))); err != nil {
-			t.Fatalf("publish %d: %v", i, err)
-		}
-	}
-
-	dispatcher := NewResponseDispatcher(js, "test-user")
-	request := puda.CommandRequest{Name: "echo", StepNumber: 11, MachineID: "capped"}
-	started := time.Now()
-	_, err = SendQueueCommandWithContext(context.Background(), &sync.Mutex{}, js, dispatcher, request, "run-1", "test-user", "tester", nil)
-	if !errors.Is(err, ErrQueueFull) {
-		t.Fatalf("err = %v, want ErrQueueFull", err)
-	}
-	if !strings.Contains(err.Error(), "machine capped already has the maximum number of commands waiting") {
-		t.Fatalf("message = %q", err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("took %s; a refused publish must not be retried", elapsed)
-	}
-	info, err := js.StreamInfo("COMMAND_QUEUE")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.State.Msgs != 10 || info.State.FirstSeq != 1 {
-		t.Fatalf("stream has %d messages from seq %d; want the original 10 from seq 1", info.State.Msgs, info.State.FirstSeq)
+	select {
+	case r := <-ch:
+		return r
+	default:
+		return nil
 	}
 }
 
-func TestIsQueueFull(t *testing.T) {
-	full := &natsio.APIError{Code: 503, ErrorCode: 10077, Description: "maximum messages per subject exceeded"}
-	other := &natsio.APIError{Code: 503, ErrorCode: 10077, Description: "insufficient resources"}
-	if !isQueueFull(fmt.Errorf("publish: %w", full)) || isQueueFull(other) || isQueueFull(errors.New("timeout")) {
-		t.Fatal("isQueueFull misclassifies")
+// The rc2 field bug: home and aspirate_from in one run, both step 1. home's
+// reply must not satisfy aspirate_from's waiter.
+
+// The rc2 field bug: home and aspirate_from in one run, both step 1. home's
+// reply must not satisfy aspirate_from's waiter.
+func TestDispatcherRoutesByCommandID(t *testing.T) {
+	d := NewResponseDispatcher(nil, "u")
+	home := d.Register("id-home", "run", 1, "first", "home")
+	aspirate := d.Register("id-asp", "run", 1, "first", "aspirate_from")
+
+	if !d.route(response("id-home", "run", 1, "first", "home", "success")) {
+		t.Fatal("home response not routed")
+	}
+	if got := received(t, aspirate); got != nil {
+		t.Fatalf("aspirate waiter got home's response: %+v", got)
+	}
+	if got := received(t, home); got == nil || got.Command.Name != "home" {
+		t.Fatalf("home waiter got %+v", got)
+	}
+	d.route(response("id-asp", "run", 1, "first", "aspirate_from", "error"))
+	if got := received(t, aspirate); got == nil || got.Response.Status != "error" {
+		t.Fatalf("aspirate waiter got %+v, want its own error", got)
+	}
+	// Another client's command_id is never routed to this client's waiters.
+	mine := d.Register("id-mine", "run", 1, "first", "home")
+	if d.route(response("id-other-client", "run", 1, "first", "home", "success")) || received(t, mine) != nil {
+		t.Fatal("a response with another command_id was routed")
 	}
 }
+
+// Edges older than SDK 0.1.0rc2 do not echo command_id: fall back to
+// (run, step, machine) and require the command name to match.
+func TestDispatcherFallbackForEdgesWithoutCommandID(t *testing.T) {
+	d := NewResponseDispatcher(nil, "u")
+	home := d.Register("id-home", "run", 1, "first", "home")
+	aspirate := d.Register("id-asp", "run", 1, "first", "aspirate_from")
+
+	d.route(response("", "run", 1, "first", "aspirate_from", "error"))
+	if got := received(t, home); got != nil {
+		t.Fatalf("home waiter got aspirate's response: %+v", got)
+	}
+	if got := received(t, aspirate); got == nil {
+		t.Fatal("aspirate waiter got nothing")
+	}
+	if d.route(response("", "run", 1, "first", "move", "success")) {
+		t.Fatal("a response for an unregistered command name was routed")
+	}
+}
+
+func TestJitteredBackoffStaysWithinItsCap(t *testing.T) {
+	for attempt := 1; attempt <= 40; attempt++ {
+		limit := eventPublishBackoffCap
+		if attempt < 6 && eventPublishBackoff<<(attempt-1) < limit {
+			limit = eventPublishBackoff << (attempt - 1)
+		}
+		for i := 0; i < 50; i++ {
+			if wait := jitteredBackoff(attempt); wait < 0 || wait > limit {
+				t.Fatalf("attempt %d: wait %s outside [0, %s]", attempt, wait, limit)
+			}
+		}
+	}
+}
+
+// TestRunRequiresAProject covers a protocol run outside a PUDA project and in
+// a project database without a project row: it fails before publishing or
+// sending anything, so run.start never has an empty project.

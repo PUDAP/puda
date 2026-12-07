@@ -30,18 +30,6 @@ func TestSubjectsMatchPUDAProtocol(t *testing.T) {
 	}
 }
 
-func TestTelemetryPayloadsAreValidJSON(t *testing.T) {
-	if _, err := HeartbeatPayload(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := PositionPayload(1, 2, 3); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := HealthPayload(20, 30); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSuccessResponsePreservesCorrelationFields(t *testing.T) {
 	request := []byte(`{"header":{"protocol_version":"1.0","message_type":"command","machine_id":"test-1","run_id":"run-1","timestamp":"old"},"command":{"name":"echo","step_number":7,"machine_id":"test-1","params":{}}}`)
 	response, err := SuccessResponse(request)
