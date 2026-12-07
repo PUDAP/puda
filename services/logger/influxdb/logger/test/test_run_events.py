@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -46,6 +47,10 @@ END = {
 STARTED_NS = timestamp_ns(START["started_at"])
 
 
+def without_received_at(line):
+    return re.sub(r",received_at=\d+i", "", line)
+
+
 def lines(subject, data):
     return to_line(subject, json.dumps(data).encode()).split("\n")
 
@@ -69,7 +74,8 @@ def message(subject, payload):
 
 def test_start_emits_run_and_verified_protocol_points():
     run, protocol = lines("puda.run.start", START)
-    assert run == (
+    assert re.search(r",received_at=\d{19}i,", run)
+    assert without_received_at(run) == (
         f"run,run_id={RUN_ID} "
         f'project_id="p-1",project_name="Sintering",protocol_description="Home all axes",'
         f'protocol_id="proto-1",protocol_sha256="{SHA}",steps="1-3",user_id="u-1",'
@@ -100,9 +106,26 @@ def test_note_and_end_points():
 
 
 def test_redelivery_has_the_same_point_identity():
-    # Same measurement, tags and time overwrite in InfluxDB: stored once.
+    # Same measurement, tags and time overwrite in InfluxDB: stored once. Only
+    # a start's received_at (subscriber receive time) differs.
     for subject, data in (("puda.run.start", START), ("puda.run.note", NOTE), ("puda.run.end", END)):
-        assert lines(subject, data) == lines(subject, dict(reversed(data.items())))
+        first, again = lines(subject, data), lines(subject, dict(reversed(data.items())))
+        assert [without_received_at(x) for x in first] == [without_received_at(x) for x in again]
+
+
+def test_first_received_manual_start_has_smallest_received_at(monkeypatch):
+    # Readers take the point with the smallest received_at, so the start
+    # received first wins even though its started_at is later.
+    clock = iter([1_796_000_000_000_000_001, 1_796_000_000_000_000_002])
+    monkeypatch.setattr("subscriber.time.time_ns", lambda: next(clock))
+    later = {**MANUAL, "started_at": "2026-12-04T06:00:00Z", "username": "first-received"}
+    earlier = {**MANUAL, "started_at": "2026-12-04T04:00:00Z", "username": "second-received"}
+    (first,) = lines("puda.run.start", later)
+    (second,) = lines("puda.run.start", earlier)
+    assert "received_at=1796000000000000001i" in first and 'username="first-received"' in first
+    assert "received_at=1796000000000000002i" in second
+    assert first.endswith(f" {timestamp_ns(later['started_at'])}")
+    assert second.endswith(f" {timestamp_ns(earlier['started_at'])}")  # earlier start, still loses
 
 
 def test_two_manual_ends_are_distinct_points():

@@ -10,6 +10,7 @@ import os
 import re
 import signal
 import sys
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -364,6 +365,9 @@ def run_points(subject, data):
         **common,
         "project_id": field_value(project["project_id"]),
         "project_name": field_value(project["name"]),
+        # Logger receive time (ns), never from the payload: readers take the
+        # run_id's point with the smallest received_at (first received start wins).
+        "received_at": f"{time.time_ns()}i",
     }
     optional = {"steps": data["steps"], "project_description": project["description"]}
     points = []

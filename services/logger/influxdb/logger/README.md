@@ -131,6 +131,7 @@ like any invalid payload, is terminated and nothing is written.
 | `run` | time | | `started_at` (ns) |
 | `run` | tag | `run_id` | `run_id` |
 | `run` | field | `username`, `user_id`, `project_id`, `project_name` | same-named keys, `project.project_id`, `project.name` |
+| `run` | field | `received_at` (integer, ns since the epoch) | the subscriber's receive time, never from the payload |
 | `run` | field | `steps`, `project_description`, `protocol_id`, `protocol_description`, `protocol_sha256` | when set (protocol fields absent for manual runs) |
 | `protocol` | time | | `started_at` of the run that carried it (ns) |
 | `protocol` | tag | `sha256` | `protocol.sha256` (verified) |
@@ -147,8 +148,11 @@ De-duplication is the point identity (measurement, tags, time): a redelivered st
 note or end overwrites its own point, so `run` is unique per (`run_id`,
 `started_at`), `run_note` per `note_id`, and `run_end` per (`run_id`, `ended_at`).
 Events may arrive in any order. The run ID `manual` is reused by every manual
-session: each manual start is its own `run` point, and the first (earliest) one is
-the run's start; every manual session's notes and ends are kept. InfluxDB cannot
+session: each manual start is its own `run` point, and the first one received
+(smallest `received_at`, whatever its `started_at`) is the run's start; every
+manual session's notes and ends are kept. A start redelivered after it was
+written (lost acknowledgment) overwrites its own point with a later
+`received_at`, so it can lose to a start received in between. InfluxDB cannot
 "insert if absent", so `protocol` holds one point per run that used the commands
 (same `sha256`, same `commands_json`) rather than a single row; read any one of
 them. A time-series store has no joins on write: combine the measurements in the
@@ -157,11 +161,11 @@ query (client-side, or with SQL joins in InfluxDB 3).
 Everything about run X (start, exact protocol commands, notes, ends, command log):
 
 ```sql
-SELECT * FROM run WHERE run_id = 'run-1' ORDER BY time LIMIT 1;
+SELECT * FROM run WHERE run_id = 'run-1' ORDER BY received_at LIMIT 1;
 
 SELECT p.commands_json
 FROM protocol p
-WHERE p.sha256 = (SELECT protocol_sha256 FROM run WHERE run_id = 'run-1' ORDER BY time LIMIT 1)
+WHERE p.sha256 = (SELECT protocol_sha256 FROM run WHERE run_id = 'run-1' ORDER BY received_at LIMIT 1)
 LIMIT 1;
 
 SELECT time, note_id, username, user_id, text FROM run_note WHERE run_id = 'run-1' ORDER BY time;
@@ -172,12 +176,18 @@ SELECT time, machine_id, msg_type, cmd_name, step_number, status, command_id
 FROM commands WHERE run_id = 'run-1' ORDER BY time;
 ```
 
-All runs of these exact commands (one protocol `sha256`); fetch each run's ends with
-the `run_end` query above, or join on `run_id`:
+All runs of these exact commands (one protocol `sha256`), each run's first received
+start; fetch each run's ends with the `run_end` query above, or join on `run_id`:
 
 ```sql
-SELECT time AS started_at, run_id, username, project_name, protocol_id
-FROM run WHERE protocol_sha256 = '<64 lowercase hex characters>' ORDER BY time;
+SELECT started_at, run_id, username, project_name, protocol_id
+FROM (
+  SELECT time AS started_at, run_id, username, project_name, protocol_id, protocol_sha256,
+         row_number() OVER (PARTITION BY run_id ORDER BY received_at) AS n
+  FROM run
+) AS r
+WHERE n = 1 AND protocol_sha256 = '<64 lowercase hex characters>'
+ORDER BY started_at;
 ```
 
 ### `telemetry` fields and tags
