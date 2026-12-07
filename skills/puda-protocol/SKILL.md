@@ -33,7 +33,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 ## Run context and notes
 
 - Before continuing work, read `project.md` for goals, decisions, and legacy history; retrieve relevant runs' `steps`, `notes`, and command evidence through **puda-data**. Historical equipment observations never replace fresh live-state checks.
-- After every run, including failed or partial ones, save a summary from the project root with `puda run note --run <run_id> --text "..."`: intent, outcome, deviations, related runs, and links to reports and plots. Keep observations apart from interpretation. Each call appends, so if the output says `queued: true`, don't repeat it.
+- After every run, including failed or partial ones, save a note with `puda run note --run <run_id> --text "..."`. Notes are what later agents read to understand a run, since command logs only show what was sent: intent, outcome, deviations, related runs, and links to reports and plots. Each call appends, so if the output says `queued: true`, don't repeat it.
 - Note timestamps are recording times, not execution times. `run.steps` stores the requested `--steps` selector, not proof of completion. For new unrestricted runs, `steps=NULL` means no selection was requested; legacy rows migrated with NULL have unknown selection. Use command logs to establish what ran.
 - Keep project-level context and legacy history in `project.md`, updating durable context when it meaningfully changes. Do not automatically import, delete, or rewrite old history.
 
