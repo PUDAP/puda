@@ -28,7 +28,7 @@ For help on subcommands, add --help after: "puda run watch --help"`,
 }
 
 func init() {
-	runCmd.AddCommand(runNoteCmd)
+	runCmd.AddCommand(runNoteCmd, runWatchCmd)
 }
 
 // publishRunEvent publishes one run event (pudanats.RunStart, RunNote or
