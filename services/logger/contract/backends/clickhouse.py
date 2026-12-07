@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -18,8 +20,8 @@ USER, PASSWORD = "puda", "contract-password"
 
 
 def statements(sql: str):
-    # Comments contain semicolons: drop comment lines before splitting.
-    text = "\n".join(line for line in sql.splitlines() if not line.strip().startswith("--"))
+    # Comments contain semicolons: drop them before splitting.
+    text = "\n".join(re.sub(r"(^|\s)--.*$", "", line) for line in sql.splitlines())
     return [s.strip() for s in text.split(";") if s.strip()]
 
 
@@ -70,8 +72,11 @@ class ClickHouseEngine:
             headers={"X-ClickHouse-User": USER, "X-ClickHouse-Key": PASSWORD},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read().decode()
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read().decode()
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"{sql[:200]!r}: {exc.read().decode()[:500]}") from None
 
     def rows(self, sql: str) -> list[dict]:
         text = self.query(sql + " FORMAT JSONEachRow")

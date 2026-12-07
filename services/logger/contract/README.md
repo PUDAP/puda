@@ -38,8 +38,8 @@ takes about a minute.
 | `test_runs_entities.py` | redelivery with a new `Nats-Msg-Id` is stored once; note/end before start; protocol once per sha256; the first received start wins; two ends of `manual` 1 ns apart are both kept |
 | `test_delivery.py` | ack only after persist: while the store fails the message stays unacked and is stored after recovery (not InfluxDB, see the skip reason) |
 | `test_e2ee.py` | sealed payloads (subject as AAD) are stored; wrong AAD is retried and never stored; plaintext while keyed is terminated (§13.4); a KV keyring rotation is adopted and persisted |
-| `test_streams.py` | a missing stream stops the logger with an error naming it and `setup_streams.sh`, and nothing is created; existing streams are never updated |
-| `test_schema.py` | Postgres startup migrations turn the previous release's schema (`fixtures/postgres-init-1.0.0.sql`) into exactly `init.sql`'s, keeping rows; ClickHouse init scripts are idempotent |
+| `test_streams.py` | a missing stream stops the logger with an error naming it and `setup_streams.sh`, and nothing is created; existing streams are never updated; a WorkQueue stream or an incompatible durable stops the logger and is left as is; the machine's `COMMAND_QUEUE` consumer still gets every command |
+| `test_schema.py` | Postgres startup migrations turn the previous release's schema (`fixtures/postgres-init-1.0.0.sql`) into exactly `init.sql`'s, keeping rows; ClickHouse init scripts are idempotent and add `command_id` to an older table; the Postgres and ClickHouse README query examples run |
 
 `corpus.py` holds the one copy of valid and invalid payloads, built from
 `docs/edge-protocol/v1.0/examples`. `backends/` has one adapter per template
