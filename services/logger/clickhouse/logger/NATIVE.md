@@ -166,6 +166,9 @@ persisted even after another backend acknowledges its own copy.
 - Entity events (`ENTITY_EVENTS`, Edge Protocol 1.0 §12.1) are **not** ingested
   natively; only the Python logger stores `entity_links`/`entities`. Keep it
   running for them (or add native sources/views) before any cutover.
+- Run events (`RUN_EVENTS`, §12.2) are likewise stored only by the Python
+  logger (`runs`, `protocols`, `run_notes`, `run_ends`), which also verifies
+  each protocol's `sha256`.
 
 - Native TLS chain validation and encrypted ingestion have been exercised, but
   hostname rejection FAILED on 26.10.2.103. TLS installation is blocked. Optional

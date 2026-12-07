@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/PUDAP/puda/apps/cli/internal/db"
 	"github.com/PUDAP/puda/apps/cli/internal/nats"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
 	"github.com/spf13/cobra"
@@ -27,7 +26,41 @@ A command named wait is handled by the CLI: it sleeps for params.seconds and is 
 Omit machine_id to pause the whole protocol. Set machine_id to pause only that machine while other machines at the same step run.
 Before a step containing a command with safety.confirm=true, the complete
 command and safety context are displayed and execution blocks until "yes" is entered.
-Use --yes/-y to skip confirmation.
+Use --yes/-y to skip confirmation only after the user has confirmed.
+
+Run record and events (Edge Protocol §12.2):
+  Run it inside a PUDA project (a directory with puda.config): SQLite mirrors
+  every run event the CLI sends, so a run needs a local project database and
+  a real project in run.start.
+  The run ID is logged as "Run ID: <uuid>" in the first lines of output.
+  Before anything is recorded or sent it publishes puda.run.start (project,
+  protocol, commands, --steps) to the RUN_EVENTS stream; then it records the
+  run in the project database (run, and the commands in protocol keyed by
+  their SHA-256) and sends the machine commands. On exit it publishes puda.run.end with status completed,
+  failed (a step or the cleanup failed) or aborted (SIGINT/SIGTERM), and
+  records the same status in the run row.
+
+Stopping:
+  SIGINT (Ctrl+C) or SIGTERM stops sending, aborts and ends the run on every
+  started machine, then publishes run.end. A second Ctrl+C forces exit.
+  kill -9 skips all of that and leaves the run active on the machines.
+  To keep working while a long protocol runs, start it as a background process
+  and follow it with "puda run watch --id <run_id> --timeout <s>".
+
+Errors:
+  run this inside a PUDA project: no puda.config in the current directory
+                      Nothing was sent or published. cd to the project (or
+                      create one with "puda init"), then rerun. A project
+                      database without a project row fails the same way.
+  no machine command was sent: run.start could not be published to the
+  RUN_EVENTS stream   The broker is unreachable or the stream is missing;
+                      nothing was recorded. Check the broker with "puda healthcheck" and the
+                      stream with "nats stream info RUN_EVENTS"; provision it
+                      with infra/nats/jetstream/setup_streams.sh, then rerun.
+  A failed step or END prints the failing command and exits non-zero; the
+  run.end and the run row carry the error.
+  A run.end that cannot be published is a logged warning, not a failure: it
+  is stored in the project outbox and a later puda command publishes it.
 
 Example:
   puda protocol run --file protocol.json --steps 2-5
@@ -54,6 +87,14 @@ func init() {
 
 // runProtocol executes the run command
 func runProtocol(cmd *cobra.Command, args []string) error {
+	// A run requires a PUDA project (see nats.OpenRunProject): fail before
+	// connecting or sending anything. RunProtocol reopens it.
+	store, _, err := nats.OpenRunProject()
+	if err != nil {
+		return err
+	}
+	store.Disconnect()
+
 	// Load and parse protocol file
 	protocolJSON, err := puda.LoadProtocol(protocolFilePath)
 	if err != nil {
@@ -85,18 +126,6 @@ func runProtocol(cmd *cobra.Command, args []string) error {
 		return formatProtocolValidationErrors(validationErrors)
 	}
 	protocolFile = *resolvedProtocol
-
-	// Insert protocol into database
-	store, err := db.Connect()
-	if err != nil {
-		return err
-	}
-	defer store.Disconnect()
-
-	err = store.InsertProtocol(protocolFile)
-	if err != nil {
-		return fmt.Errorf("failed to insert protocol into database: %w", err)
-	}
 
 	var stepsExpr *string
 	if cmd.Flags().Changed("steps") {

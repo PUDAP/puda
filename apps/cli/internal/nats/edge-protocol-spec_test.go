@@ -7,6 +7,7 @@ package nats
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -296,9 +297,86 @@ func TestCLIPayloadsMatchSpecSchemas(t *testing.T) {
 		}
 		validateSpec(t, envelope, "CLI "+label, encoded)
 	}
+	// Run events (§12.2) as the CLI builds them, including the null fields.
+	description := "CV screening"
+	steps := "2-5"
+	lastStep := 7
+	failure := "command 3/7 failed"
+	protocol := &puda.ProtocolFile{ProtocolID: "cv-screen", Commands: []puda.CommandRequest{{Name: "echo", Params: map[string]interface{}{"t": "<&>"}, StepNumber: 1, MachineID: "m1"}}}
+	commandsJSON, sha, err := puda.CommandsJSON(protocol.Commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := RunProject{ProjectID: "p", Name: "Screening", Description: &description}
+	for label, event := range map[string]struct {
+		schema  string
+		payload any
+	}{
+		"protocol run start": {"run-start", ProtocolRunStart(runID, protocol, commandsJSON, sha, &steps, project, "puda", user)},
+		"manual run start":   {"run-start", RunStart{RunID: "manual", StartedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Project: RunProject{ProjectID: "p", Name: "Screening"}}},
+		"note":               {"run-note", RunNote{NoteID: "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e11", RunID: runID, NotedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Text: "done"}},
+		"end completed":      {"run-end", RunEnd{RunID: runID, EndedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Status: "completed"}},
+		"end failed":         {"run-end", RunEnd{RunID: runID, EndedAt: GetCurrentTimestamp(), Username: "puda", UserID: user, Status: "failed", Error: &failure, LastStep: &lastStep}},
+	} {
+		validateSpec(t, specSchema(t, event.schema), "CLI "+label, mustJSON(event.payload))
+	}
+
 	record := mustJSON(keyringRecord{
 		NewKey: encodeKey(bytes.Repeat([]byte{0x11}, 32)), OldKey: encodeKey(bytes.Repeat([]byte{0x22}, 32)),
 		EncryptKID: kidHex(kidFor(bytes.Repeat([]byte{0x11}, 32))),
 	})
 	validateSpec(t, specSchema(t, "keyring-record"), "CLI keyring record", record)
+}
+
+// TestSpecRunEventExamples validates the §12.2 examples, checks each start's
+// sha256 against the bytes of commands_json, and mutates every example so a
+// schema that stops requiring a field or starts accepting unknown keys fails.
+func TestSpecRunEventExamples(t *testing.T) {
+	for name, pattern := range map[string]string{"run-start": "run-start-*.json", "run-note": "run-note*.json", "run-end": "run-end-*.json"} {
+		schema := specSchema(t, name)
+		required := jsonValue(t, specFile(t, "schemas", name+".schema.json")).(map[string]any)["required"].([]any)
+		for _, path := range specExamples(t, pattern) {
+			label := filepath.Base(path)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validateSpec(t, schema, label, data)
+			example := jsonValue(t, data).(map[string]any)
+			if protocol, ok := example["protocol"].(map[string]any); ok {
+				sum := sha256.Sum256([]byte(protocol["commands_json"].(string)))
+				if hex.EncodeToString(sum[:]) != protocol["sha256"] {
+					t.Errorf("%s: sha256 is not the SHA-256 of commands_json", label)
+				}
+			}
+			mutants := map[string]map[string]any{"unknown key": cloneWith(example, "extra", true)}
+			for _, key := range required {
+				mutant := cloneWith(example, "", nil)
+				delete(mutant, key.(string))
+				mutants["without "+key.(string)] = mutant
+			}
+			for _, key := range []string{"started_at", "noted_at", "ended_at"} {
+				if _, ok := example[key]; ok {
+					mutants["millisecond "+key] = cloneWith(example, key, "2026-12-04T05:00:00.123Z")
+				}
+			}
+			for what, mutant := range mutants {
+				instance, _ := jsonschema.UnmarshalJSON(bytes.NewReader(mustJSON(mutant)))
+				if schema.Validate(instance) == nil {
+					t.Errorf("%s %s: schema accepts it", label, what)
+				}
+			}
+		}
+	}
+}
+
+func cloneWith(object map[string]any, key string, value any) map[string]any {
+	out := make(map[string]any, len(object)+1)
+	for k, v := range object {
+		out[k] = v
+	}
+	if key != "" {
+		out[key] = value
+	}
+	return out
 }

@@ -43,6 +43,7 @@ GRANT INSERT, SELECT ON puda.command_logs TO puda_logger;
 GRANT INSERT, SELECT ON puda.telemetry TO puda_logger;
 GRANT INSERT, SELECT ON puda.entity_links TO puda_logger;
 GRANT INSERT, SELECT ON puda.entities TO puda_logger;
+GRANT INSERT, SELECT ON puda.runs, puda.protocols, puda.run_notes, puda.run_ends TO puda_logger;
 ```
 
 The initialization SQL creates the Edge Protocol 1.0 schema, `puda.command_logs`
@@ -63,6 +64,29 @@ redelivered duplicates only at merge time, so query them with `FINAL` or
 
 ```sh
 docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/003-entities.sql
+```
+
+`initdb/004-runs.sql` adds the run tables (Edge Protocol 1.0 §12.2), filled
+from `RUN_EVENTS`:
+
+| Table | One row per | Columns |
+|---|---|---|
+| `puda.runs` | `run_id` (`puda.run.start`) | `run_id`, `started_at`, `username`, `user_id`, `steps`, `project_id`, `project_name`, `project_description`, `protocol_id`, `protocol_description`, `protocol_sha256` (protocol fields `NULL` for manual runs), `received_at` (logger receive time) |
+| `puda.protocols` | `sha256` | `sha256`, `commands_json` (the exact command list, verified against `sha256`), `first_seen` |
+| `puda.run_notes` | `note_id` (`puda.run.note`) | `note_id`, `run_id`, `noted_at`, `username`, `user_id`, `text` |
+| `puda.run_ends` | `(run_id, ended_at)` (`puda.run.end`) | `run_id`, `ended_at`, `username`, `user_id`, `status` (`completed`/`failed`/`aborted`), `error`, `last_step` |
+
+All four are `ReplacingMergeTree`: duplicates collapse at merge time, so query
+with `FINAL`. The run ID `manual` is shared by every manual session: `runs`
+keeps the first start the logger received, whatever its `started_at` (a hidden
+`keep_rank` column makes the earliest `received_at` win; the logger sets
+`received_at` on receipt, never from the payload, so a redelivery never
+replaces it), while each manual session's notes and ends are kept. Events
+can arrive in any order; a note or end may exist before its start. On an
+existing volume run the file once before upgrading the logger:
+
+```sh
+docker compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery' < initdb/004-runs.sql
 ```
 
 Logger 1.0 needs this schema in a fresh database; pre-1.0 tables are not
@@ -138,6 +162,35 @@ LEFT JOIN (
   FROM puda.entities GROUP BY entity_id
 ) AS e USING (entity_id)
 ORDER BY l.linked_at;
+
+-- Everything about run X (§12.2): its start, exact protocol commands, notes,
+-- ends and command log.
+SELECT r.*, p.commands_json
+FROM (SELECT * FROM puda.runs FINAL WHERE run_id = 'run-1') AS r
+LEFT JOIN (SELECT sha256, commands_json FROM puda.protocols FINAL) AS p
+  ON p.sha256 = r.protocol_sha256;
+
+SELECT noted_at, username, user_id, text
+FROM puda.run_notes FINAL WHERE run_id = 'run-1' ORDER BY noted_at, note_id;
+
+SELECT ended_at, status, error, last_step, username, user_id
+FROM puda.run_ends FINAL WHERE run_id = 'run-1' ORDER BY ended_at;
+
+SELECT event_time, machine_id, msg_type, cmd_name, step_number, status, command_id
+FROM puda.command_logs WHERE run_id = 'run-1' ORDER BY event_time;
+
+-- All runs of these exact commands (one protocol sha256), with how each ended.
+SELECT r.run_id, r.started_at, r.username, r.project_name, r.protocol_id,
+       e.last_status, e.last_ended_at, e.last_step, e.last_error
+FROM (SELECT * FROM puda.runs FINAL
+      WHERE protocol_sha256 = '<64 lowercase hex characters>') AS r
+LEFT JOIN (
+  SELECT run_id, max(ended_at) AS last_ended_at, argMax(status, ended_at) AS last_status,
+         argMax(last_step, ended_at) AS last_step, argMax(error, ended_at) AS last_error
+  FROM puda.run_ends FINAL GROUP BY run_id
+) AS e USING (run_id)
+ORDER BY r.started_at
+SETTINGS join_use_nulls = 1;  -- runs without an end show NULL, not defaults
 ```
 
 ## Official references

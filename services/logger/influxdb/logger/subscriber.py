@@ -2,6 +2,7 @@
 
 import asyncio
 import calendar
+import hashlib
 import json
 import logging
 import math
@@ -9,6 +10,7 @@ import os
 import re
 import signal
 import sys
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +48,14 @@ STREAMS["ENTITY_EVENTS"] = StreamConfig(
     max_age=2592000.0,
     duplicate_window=120.0,
 )
+STREAMS["RUN_EVENTS"] = StreamConfig(
+    name="RUN_EVENTS",
+    subjects=["puda.run.start", "puda.run.note", "puda.run.end"],
+    retention=RetentionPolicy.INTEREST,
+    storage=StorageType.FILE,
+    max_age=2592000.0,
+    duplicate_window=120.0,
+)
 # Durable push queue consumer and its filter subject per stream.
 CONSUMERS = {
     "RESPONSE_QUEUE": ("puda_logger_cmd_responses_queue", "puda.*.cmd.response.queue"),
@@ -54,6 +64,7 @@ CONSUMERS = {
         "puda.*.cmd.response.immediate",
     ),
     "ENTITY_EVENTS": ("puda_logger_entity_events", "puda.entity.*"),
+    "RUN_EVENTS": ("puda_logger_run_events", "puda.run.*"),
 }
 PROTOCOL_VERSION = re.compile(r"\d+\.\d+")
 # Entity events (spec §12.1, docs/edge-protocol/v1.0/schemas/entity*.schema.json).
@@ -71,6 +82,21 @@ LINK_KEYS = {
 ENTITY_KEYS = {
     "entity_id", "version", "kind", "label", "attributes", "username", "created_at",
 }
+# Run events (§12.2): exactly these keys, all required.
+NOTE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+RUN_KEYS = {
+    "puda.run.start": {
+        "run_id", "started_at", "username", "user_id", "steps", "project", "protocol",
+    },
+    "puda.run.note": {"note_id", "run_id", "noted_at", "username", "user_id", "text"},
+    "puda.run.end": {
+        "run_id", "ended_at", "username", "user_id", "status", "error", "last_step",
+    },
+}
+PROJECT_KEYS = {"project_id", "name", "description"}
+PROTOCOL_KEYS = {"protocol_id", "description", "sha256", "commands_json"}
+RUN_STATUSES = ("completed", "failed", "aborted")
 
 
 @dataclass
@@ -255,6 +281,119 @@ def entity_point(subject, data):
     raise ValueError("unsupported entity subject")
 
 
+class ProtocolHashMismatch(ValueError):
+    """protocol.sha256 is not the SHA-256 of commands_json; never stored."""
+
+
+def run_points(subject, data):
+    """Validate a run event (§12.2); return its points (measurement, tags, fields, time).
+
+    A start with a protocol also returns a `protocol` point carrying the exact
+    commands_json, after checking its SHA-256.
+    """
+    keys = RUN_KEYS.get(subject)
+    if keys is None:
+        raise ValueError("unsupported run subject")
+    if data.keys() != keys or not (
+        isinstance(data["run_id"], str)
+        and data["run_id"] != ""
+        and isinstance(data["username"], str)
+        and isinstance(data["user_id"], str)
+    ):
+        raise ValueError("invalid run event")
+    common = {
+        "username": field_value(data["username"]),
+        "user_id": field_value(data["user_id"]),
+    }
+    tags = {"run_id": data["run_id"]}
+    if subject == "puda.run.note":
+        if not (
+            matches(NOTE_ID, data["note_id"])
+            and matches(UTC_TIME, data["noted_at"])
+            and isinstance(data["text"], str)
+            and data["text"] != ""
+        ):
+            raise ValueError("invalid run note")
+        # note_id is a tag: notes with the same time stay separate rows.
+        tags["note_id"] = data["note_id"]
+        fields = {**common, "text": field_value(data["text"])}
+        return [("run_note", tags, fields, timestamp_ns(data["noted_at"]))]
+    if subject == "puda.run.end":
+        step = data["last_step"]
+        if not (
+            matches(UTC_TIME, data["ended_at"])
+            and data["status"] in RUN_STATUSES
+            and optional_text(data["error"])
+            and (
+                step is None
+                or (isinstance(step, int) and not isinstance(step, bool)
+                    and -(2**63) <= step < 2**63)
+            )
+        ):
+            raise ValueError("invalid run end")
+        # Series key run_id + time ended_at: one point per (run_id, ended_at).
+        fields = {**common, "status": field_value(data["status"])}
+        if data["error"] is not None:
+            fields["error"] = field_value(data["error"])
+        if step is not None:
+            fields["last_step"] = f"{step}i"
+        return [("run_end", tags, fields, timestamp_ns(data["ended_at"]))]
+    project, protocol = data["project"], data["protocol"]
+    if not (
+        matches(UTC_TIME, data["started_at"])
+        and optional_text(data["steps"])
+        and isinstance(project, dict)
+        and project.keys() == PROJECT_KEYS
+        and isinstance(project["project_id"], str)
+        and isinstance(project["name"], str)
+        and optional_text(project["description"])
+        and (
+            protocol is None
+            or (
+                isinstance(protocol, dict)
+                and protocol.keys() == PROTOCOL_KEYS
+                and isinstance(protocol["protocol_id"], str)
+                and optional_text(protocol["description"])
+                and matches(SHA256, protocol["sha256"])
+                and isinstance(protocol["commands_json"], str)
+            )
+        )
+    ):
+        raise ValueError("invalid run start")
+    started = timestamp_ns(data["started_at"])
+    fields = {
+        **common,
+        "project_id": field_value(project["project_id"]),
+        "project_name": field_value(project["name"]),
+        # Logger receive time (ns), never from the payload: readers take the
+        # run_id's point with the smallest received_at (first received start wins).
+        "received_at": f"{time.time_ns()}i",
+    }
+    optional = {"steps": data["steps"], "project_description": project["description"]}
+    points = []
+    if protocol is not None:
+        sha256 = protocol["sha256"]
+        if hashlib.sha256(protocol["commands_json"].encode("utf-8")).hexdigest() != sha256:
+            raise ProtocolHashMismatch("protocol.sha256 does not match commands_json")
+        optional.update(
+            protocol_id=protocol["protocol_id"],
+            protocol_description=protocol["description"],
+            protocol_sha256=sha256,
+        )
+        # Identical content for every run of the same commands; time = this
+        # run's start, so a redelivered start overwrites its own point.
+        points.append((
+            "protocol",
+            {"sha256": sha256},
+            {"commands_json": field_value(protocol["commands_json"])},
+            started,
+        ))
+    for name, value in optional.items():
+        if value is not None:
+            fields[name] = field_value(value)
+    return [("run", tags, fields, started), *points]
+
+
 def format_line(measurement, tags, fields, timestamp):
     tag_text = ",".join(
         f"{key}={tag_value(value)}"
@@ -274,6 +413,9 @@ def to_line(subject: str, payload: bytes) -> str:
         raise ValueError("payload must be an object")
     if subject.startswith("puda.entity."):
         return format_line(*entity_point(subject, data))
+    if subject.startswith("puda.run."):
+        # One or two lines (run + protocol), written and acknowledged together.
+        return "\n".join(format_line(*point) for point in run_points(subject, data))
     parts = subject.split(".")
     if len(parts) < 4 or parts[0] != "puda":
         raise ValueError("unsupported subject")

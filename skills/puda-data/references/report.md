@@ -67,7 +67,7 @@ report.add_plot("My Plot", my_custom_plot, {"run_id": run_id, "output_path": "my
 
 | Method | Description |
 |--------|-------------|
-| `add_metadata()` | Add run info, protocol, timestamps |
+| `add_metadata()` | Add run info, status and end, protocol (with its SHA-256), timestamps |
 | `add_hashes()` | Add measurement_hash, run_hash, checksum |
 | `add_plot(title, func, kwargs)` | Add custom visualization |
 | `add_table(title, data)` | Add data table |

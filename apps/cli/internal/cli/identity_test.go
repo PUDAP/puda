@@ -261,7 +261,8 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := isolatedConfigPath(t)
 			err := run()
-			// No profile is configured, so the command stops at the connection.
+			// No profile is configured, so the command stops at the connection
+			// (home: at the project check, outside a project).
 			if err == nil {
 				t.Fatal("expected missing-profile error")
 			}

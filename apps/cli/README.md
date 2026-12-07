@@ -19,8 +19,8 @@ puda
 │   ├── rotate               Install a new lab key
 │   └── status               Show which edges have the current lab key
 ├── entity                   Entity registry and run links (JSON)
-│   ├── add                  Add or update puda: registry entities (--json or --kind; --update, --dry-run)
-│   ├── link                 Link entities to a run as input/output/subject/context (--run, --json; --dry-run)
+│   ├── add                  Add or update puda: registry entities (--json or --kind; --update)
+│   ├── link                 Link entities to a run as input/output/subject/context (--run, --json)
 │   ├── show <entity_id>     Show an entity, its active links, runs and one-hop lineage
 │   └── unlink               Retract a link (--link)
 ├── healthcheck              Check NATS server/cluster/gateway health (JSON; --human for text)
@@ -52,9 +52,11 @@ puda
 │   │   └── set <key> <value>  Set a project config value
 │   └── hash                 SHA-256 hash of the project database file (--id)
 ├── protocol
-│   ├── note                 Append a UTC-stamped note (--run, --text) to a protocol run
-│   ├── run                  Run a protocol on machines via NATS
+│   ├── run                  Run a protocol on machines via NATS (publishes run.start/run.end)
 │   └── validate             Validate a protocol JSON file
+├── run                      Notes on runs and following runs in progress
+│   ├── note                 Append a note to a run and publish it (--run, --text; JSON)
+│   └── watch                Follow a run until it ends (--id, --timeout; NDJSON, --human)
 ├── skills                   Official PUDA skills for AI agents (requires Node.js / npx)
 │   ├── install [repo...]    Install release-pinned official + optional skills [--ref <git-reference>]
 │   └── update [repo...]     Re-add selected global sources; migrate legacy installs [--ref <git-reference>]
@@ -134,34 +136,98 @@ or late edges are not certified. For example, after a transport failure the depe
 
 This snippet shows only the dependent fields, not the complete report.
 
-## Protocol run context
+## Runs, protocols and run events
 
-`puda protocol run --file protocol.json --steps 2,4-6` saves the exact requested
-selector in `run.steps` on the run created for execution. Omitting `--steps`
-stores SQL `NULL`. This records requested scope, **not completed steps**;
-consult command logs and measurements for execution evidence. Existing databases
-are upgraded automatically and repeat-safely on connection, preserving their
-rows. Historical runs receive `NULL` for both new columns; their earlier step
-selection cannot be inferred from that value.
+`puda protocol run` records each run in the project database: the run row
+(`run_id`, the file's `protocol_id` label and description, `steps`, `username`,
+`user_id`, `status`, `ended_at`, `error`, `notes`) and the commands, stored once
+per distinct command list in `protocol`, keyed by the SHA-256 of the commands
+text (`run.protocol_sha256 = protocol.sha256`). Rerunning a file reuses its
+protocol row; editing a command adds a new one.
 
-Append a summary to an existing protocol-associated run without contacting hardware:
+`--steps 2,4-6` is saved verbatim in `run.steps`; omitting it stores `NULL`.
+This records requested scope, **not completed steps**; consult command logs and
+measurements for execution evidence. `status` is `running` while the run is in
+progress, then `completed`, `failed` (a step or the cleanup failed; see
+`error`) or `aborted` (SIGINT/SIGTERM). Runs recorded before status tracking
+keep `NULL`.
+
+Runs are also published to the `RUN_EVENTS` stream (Edge Protocol §12.2) so
+loggers can store them centrally: `puda.run.start` first, before the run is
+recorded in the project database or any machine command is sent (if it cannot
+be published, nothing is recorded or sent and the command fails naming
+`RUN_EVENTS`), `puda.run.end` when the run ends, and `puda.run.note` for each
+note. `puda machine start` publishes `run.start` (without a protocol) on every
+start, also of a run ID used before such as `manual` (the broker and loggers
+drop the repeats), and `puda machine end` publishes `run.end` after an edge
+confirms the end.
+
+The commands that start a run (`protocol run`, `machine start`, `machine
+home`) must run inside a PUDA project (a directory with `puda.config`): SQLite
+mirrors every run event the CLI sends, so a run needs a local project database
+and a real project in `run.start`. Outside one they fail at once with `run this
+inside a PUDA project: no puda.config in the current directory (create one with
+puda init)`, before connecting, publishing or sending anything; a project
+database without a project row fails the same way. `puda machine end` works
+anywhere, so a machine can always be freed, but outside a project it only
+sends `end` and publishes no `run.end`.
+
+`puda machine home` homes in the run `manual`: it starts the run on each
+machine (joining a manual session that is already open there), queues `home`
+with step numbers after the highest one logged for `manual`, and ends the run,
+which also ends that session. Like `machine start` it first publishes
+`run.start`, every time, and records and sends nothing if that fails (error
+naming `RUN_EVENTS`); after homing it publishes `run.end`.
+
+A `run.note`, `run.end`, `entity.add` or `entity.link` that cannot be published
+(after retrying for 30 s, or when the configured broker cannot be reached) is
+stored in the project
+database's `outbox` table and the command's JSON shows `"queued": true`. The
+next command that publishes events (`protocol run`, `machine start`/`end`/
+`home`, `run note`, `entity`) first sends the queued ones, oldest first, one
+attempt each, stopping at the first failure, and deletes each one sent; it
+never fails because of them. Resending is safe: the broker and loggers drop
+duplicates. Commands and `run.start` are never queued: a run whose start
+cannot be published is not run. Without an active NATS profile nothing is
+queued: `run note` and `entity add`/`link`/`unlink` fail before writing
+anything and ask for `puda profile add`.
+
+Existing project databases are upgraded once, automatically, when the CLI
+opens them: the protocol table is re-keyed by commands hash and runs get the
+new columns filled from their old protocol row, keeping every row. Old runs
+point at the first commands stored under their `protocol_id`, which may not be
+what ran if the file was edited before, and keep `status` NULL.
+
+Append a summary to any run (protocol or manual) without contacting hardware:
 
 ```bash
-puda protocol note --run <run-id> --text 'Measured Δ: [report](reports/result.md), [plot](plots/result.svg), [log](logs/run.txt), [data](exports/result.csv)'
-puda db exec "SELECT run_id, protocol_id, created_at, steps, notes FROM run ORDER BY created_at DESC LIMIT 20"
+puda run note --run <run-id> --text 'Measured Δ: [report](reports/result.md), [plot](plots/result.svg), [log](logs/run.txt), [data](exports/result.csv)'
+puda db exec "SELECT run_id, protocol_id, status, ended_at, steps, notes FROM run ORDER BY created_at DESC LIMIT 20"
+puda db exec "SELECT p.commands FROM run r JOIN protocol p ON p.sha256 = r.protocol_sha256 WHERE r.run_id = '<run-id>'"
 ```
 
-Both `--run` and `--text` are required. Blank notes, unknown run IDs and standalone
-machine runs are rejected. Notes retain whitespace, multiline text, Unicode and
-Markdown links verbatim; linked files are not opened, copied or uploaded. Each
-append adds `[UTC RFC3339 timestamp] text`, separated from previous notes by a
+Both `--run` and `--text` are required. Blank notes and unknown run IDs are
+rejected. Notes retain whitespace, multiline text, Unicode and Markdown links
+verbatim; linked files are not opened, copied or uploaded. Each append adds
+`[<noted_at>] text` (UTC, nanoseconds), separated from previous notes by a
 blank line. Concurrent appends are serialized by SQLite, with a five-second
-lock wait; errors are reported rather than silently discarding notes. The JSON
-response contains `run_id` and the complete saved `notes`, read back in the same
-transaction. A deliberate repeat submission appends again (no deduplication).
+lock wait. The JSON response contains `run_id`, `note_id`, `noted_at`, the
+complete saved `notes` read back in the same transaction, and `published` /
+`publish_error` for the `puda.run.note` event; a failed publish keeps the local
+note and queues the event (`queued`, see above). Without an active NATS profile
+the command fails and writes no note. A deliberate repeat submission appends again.
 
-Existing `puda db exec` queries (including `SELECT * FROM run`) expose both columns;
-`puda db schema` also includes them. No separate history or artifact tables are used.
+Follow a run from another shell or host, read-only, until it ends:
+
+```bash
+puda run watch --id <run-id> --timeout 3600
+```
+
+It prints the machines in the run (from `MACHINE_STATE`), then the run's
+commands, responses, notes and end as NDJSON, using core NATS subscriptions
+only. It exits 0 only when the run completed and 1 otherwise; the last line
+(`"type": "exit"`) says why, with the run's `run.end` when one arrived. See
+`puda run watch --help` for limits.
 
 ## Setup
 

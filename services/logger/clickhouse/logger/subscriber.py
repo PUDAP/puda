@@ -13,10 +13,12 @@ from puda import e2e
 from storage import (
     ENTITY_STREAM,
     RESPONSE_STREAMS,
+    RUN_STREAM,
     ClickHouse,
     Config,
     ensure_entity_stream,
     ensure_response_streams,
+    ensure_run_stream,
     to_row,
     timestamp_ns as timestamp_ns,
 )
@@ -37,6 +39,7 @@ RESPONSE_CONSUMERS = {
 DURABLES = (
     *((stream, subject, RESPONSE_CONSUMERS[stream]) for stream, subject in RESPONSE_STREAMS.items()),
     (ENTITY_STREAM, "puda.entity.>", "clickhouse_logger_entity_events"),
+    (RUN_STREAM, "puda.run.>", "clickhouse_logger_run_events"),
 )
 
 
@@ -79,6 +82,7 @@ class Subscriber:
     async def ensure_streams(self):
         await ensure_response_streams(self.js, log)
         await ensure_entity_stream(self.js, log)
+        await ensure_run_stream(self.js, log)
         for stream, subject, durable in DURABLES:
             try:
                 info = await self.js.consumer_info(stream, durable)

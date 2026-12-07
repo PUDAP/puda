@@ -28,7 +28,7 @@ given, which writes the next version ("updated"). A new ID is version 1
 
 The whole batch (at most 10000 items) is validated first and written in one
 transaction: if any item fails nothing is written and the others are
-"skipped". --dry-run reports what would happen without writing or publishing.
+"skipped".
 
 Examples:
   puda entity add --kind sample --label "S-0412" --id puda:S-0412 --attr '{"mass_g":1.2}'
@@ -45,7 +45,6 @@ func init() {
 	entityAddCmd.Flags().String("id", "", "ID of the single entity (puda:...; default puda:<UUIDv7>)")
 	entityAddCmd.Flags().String("attr", "", "Attributes of the single entity as a JSON object")
 	entityAddCmd.Flags().Bool("update", false, "Write a new version when an entity differs from its current version")
-	entityAddCmd.Flags().Bool("dry-run", false, "Validate and report without writing or publishing")
 }
 
 type entityAddItem struct {
@@ -96,9 +95,11 @@ func validateEntityAddItem(item *entityAddItem) *entityError {
 func runEntityAdd(cmd *cobra.Command, args []string) error {
 	flags := cmd.Flags()
 	update, _ := flags.GetBool("update")
-	dryRun, _ := flags.GetBool("dry-run")
 	result := newEntityResult(true)
-	result.DryRun = dryRun
+	if err := requireNATSProfile(); err != nil {
+		result.Error = entityErr(entityNoNATS, "%v", err)
+		return result.write(cmd.OutOrStdout())
+	}
 
 	var items []entityAddItem
 	var itemErrors []*entityError
@@ -159,7 +160,7 @@ func runEntityAdd(cmd *cobra.Command, args []string) error {
 	}
 	defer store.Disconnect()
 	valid := len(entities) == len(items)
-	outcomes, committed, err := store.AddEntities(entities, update, valid && !dryRun)
+	outcomes, committed, err := store.AddEntities(entities, update, valid)
 	if err != nil {
 		result.Error = entityErr(entityDBError, "%v", err)
 		return result.write(cmd.OutOrStdout())
@@ -178,6 +179,6 @@ func runEntityAdd(cmd *cobra.Command, args []string) error {
 				MsgID: fmt.Sprintf("%s@%d", outcome.Entity.EntityID, outcome.Entity.Version), Payload: outcome.Entity})
 		}
 	}
-	result.publish(events)
+	result.publish(store, events)
 	return result.write(cmd.OutOrStdout())
 }

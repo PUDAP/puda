@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-func TestConcurrentProtocolNotes(t *testing.T) {
+func TestConcurrentRunNotes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "puda.db")
 	store, err := Connect(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	if _, err := store.db.Exec(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id,protocol_id,steps,notes) VALUES ('r','p','2,4-6','original [plot](plots/原.svg)');`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id,steps,notes) VALUES ('r','p','2,4-6','original [plot](plots/原.svg)');`); err != nil {
 		t.Fatal(err)
 	}
 	const writers = 16
@@ -35,7 +35,7 @@ func TestConcurrentProtocolNotes(t *testing.T) {
 			}
 			defer other.Disconnect()
 			text := fmt.Sprintf("note-%02d 'quoted'\n測定 [data](exports/a.csv)", i)
-			saved, err := other.AppendProtocolNote("r", text)
+			saved, err := other.AppendRunNote("r", text, "2026-12-04T05:00:00.000000000Z")
 			if err == nil && (!strings.HasPrefix(saved, "original [plot](plots/原.svg)") || !strings.HasSuffix(saved, text)) {
 				err = fmt.Errorf("incorrect writer readback: %q", saved)
 			}
@@ -100,30 +100,35 @@ func TestPartialRunMigrationPreservesContext(t *testing.T) {
 	}
 }
 
-func TestAppendProtocolNoteValidationAndErrors(t *testing.T) {
+func TestAppendRunNoteValidationAndErrors(t *testing.T) {
 	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EnsureRun("standalone"); err != nil {
+	if _, err := store.EnsureRun("standalone", "zhao", "u1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ run, text string }{{"missing", "x"}, {"standalone", "x"}, {"standalone", " \t\n\u2003"}} {
-		if _, err := store.AppendProtocolNote(tc.run, tc.text); err == nil {
+	const at = "2026-12-04T05:00:00.000000000Z"
+	for _, tc := range []struct{ run, text string }{{"missing", "x"}, {"standalone", " \t\n\u2003"}} {
+		if _, err := store.AppendRunNote(tc.run, tc.text, at); err == nil {
 			t.Fatalf("accepted %+v", tc)
 		}
 	}
-	if _, err := store.db.Exec(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id,protocol_id) VALUES ('O''Brien','p');`); err != nil {
+	// Manual runs (no protocol) take notes too.
+	if saved, err := store.AppendRunNote("standalone", "manual session", at); err != nil || saved != "["+at+"] manual session" {
+		t.Fatalf("manual run note: %q %v", saved, err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO run(run_id,protocol_id) VALUES ('O''Brien','p');`); err != nil {
 		t.Fatal(err)
 	}
 	text := "'; DROP TABLE run; --\n[log](logs/run.txt)"
-	if saved, err := store.AppendProtocolNote("O'Brien", text); err != nil || !strings.HasSuffix(saved, text) {
+	if saved, err := store.AppendRunNote("O'Brien", text, at); err != nil || !strings.HasSuffix(saved, text) {
 		t.Fatalf("parameterized append: %q %v", saved, err)
 	}
 	if err := store.Disconnect(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AppendProtocolNote("O'Brien", "x"); err == nil {
+	if _, err := store.AppendRunNote("O'Brien", "x", at); err == nil {
 		t.Fatal("closed database accepted note")
 	}
 }
@@ -134,16 +139,13 @@ func TestInsertRunSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	if _, err = store.db.Exec("INSERT INTO protocol(protocol_id) VALUES ('p')"); err != nil {
-		t.Fatal(err)
-	}
 	protocol := "p"
 	for _, selector := range []string{"", "5-9", "2,4-6", " 2, 4-6 "} {
 		var steps *string
 		if selector != "" {
 			steps = &selector
 		}
-		if err := store.InsertRun("run"+selector, &protocol, steps); err != nil {
+		if err := store.InsertRun(Run{RunID: "run" + selector, ProtocolID: &protocol, Steps: steps}); err != nil {
 			t.Fatal(err)
 		}
 		var got sql.NullString

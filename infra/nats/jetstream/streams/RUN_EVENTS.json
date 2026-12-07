@@ -1,0 +1,13 @@
+{
+  "name": "RUN_EVENTS",
+  "subjects": [
+    "puda.run.start",
+    "puda.run.note",
+    "puda.run.end"
+  ],
+  "retention": "interest",
+  "max_age": 2592000000000000,
+  "storage": "file",
+  "duplicate_window": 120000000000,
+  "description": "Run starts, notes and ends published by the CLI (interest retention, 30 days max-age). Kept only until every logger's durable consumer has acked; with no consumers nothing is kept. Publishers set Nats-Msg-Id (run_id, note_id, or run_id:end:ended_at)."
+}

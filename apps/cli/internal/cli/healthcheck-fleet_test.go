@@ -93,6 +93,14 @@ func provisionPUDAResources(t *testing.T, nc *natsio.Conn) {
 			return
 		}
 	}
+	for name, subjects := range map[string][]string{
+		"ENTITY_EVENTS": {"puda.entity.link", "puda.entity.add"},
+		"RUN_EVENTS":    {"puda.run.start", "puda.run.note", "puda.run.end"},
+	} {
+		if _, err := js.AddStream(&natsio.StreamConfig{Name: name, Subjects: subjects, Storage: natsio.MemoryStorage}); err != nil {
+			return
+		}
+	}
 	for _, bucket := range []string{"MACHINE_STATE", "MACHINE_COMMANDS"} {
 		if _, err := js.CreateKeyValue(&natsio.KeyValueConfig{Bucket: bucket, Storage: natsio.MemoryStorage}); err != nil {
 			return

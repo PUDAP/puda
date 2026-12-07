@@ -33,9 +33,16 @@ Every subcommand prints one JSON object and exits non-zero when "ok" is false.
 New rows are written to the project database, then published to
 puda.entity.add / puda.entity.link (Edge Protocol §12.1). A publish failure
 keeps the local write and is reported as "published": false with
-"publish_error"; it does not make "ok" false. "published": true means the
+"publish_error"; it does not make "ok" false. "queued": true means the events
+were stored in the project outbox and a later puda command that publishes
+events (entity, run note, protocol run, machine start/end/home) sends them
+first. "published": true means the
 broker accepted every new row; ENTITY_EVENTS uses interest retention, so with
-no logger consuming it the broker acks but keeps nothing.`,
+no logger consuming it the broker acks but keeps nothing.
+
+Without an active NATS profile, add, link and unlink fail with
+NATS_NOT_CONFIGURED before writing anything: add one with "puda profile add
+<name> --servers nats://<host>:4222" and retry. show needs none.`,
 }
 
 func init() {
@@ -49,6 +56,7 @@ const (
 	entityInvalidInput = "INVALID_INPUT"
 	entityTooLarge     = "BATCH_TOO_LARGE"
 	entityDBError      = "DB_ERROR"
+	entityNoNATS       = "NATS_NOT_CONFIGURED"
 )
 
 const entityBatchLimit = 10000
@@ -98,11 +106,11 @@ type entityItemResult struct {
 // nothing is written: the other items are "skipped".
 type entityResult struct {
 	OK           bool               `json:"ok"`
-	DryRun       bool               `json:"dry_run,omitempty"`
 	Summary      entitySummary      `json:"summary"`
 	Results      []entityItemResult `json:"results"`
 	Published    bool               `json:"published"`
 	PublishError string             `json:"publish_error,omitempty"`
+	Queued       bool               `json:"queued,omitempty"`
 	Error        *entityError       `json:"error,omitempty"`
 }
 
@@ -151,9 +159,10 @@ type entityEvent struct {
 	Payload any
 }
 
-// publishEntityEvents publishes events in order and stops at the first
-// failure. Tests replace it.
-var publishEntityEvents = func(events []entityEvent) error {
+// publishEntityEvents publishes events in order, after the events earlier
+// commands queued in store's outbox (pudanats.FlushOutbox), and stops at the
+// first failure. Tests replace it.
+var publishEntityEvents = func(store *db.Store, events []entityEvent) error {
 	nc, err := connectNATS()
 	if err != nil {
 		return err
@@ -163,6 +172,7 @@ var publishEntityEvents = func(events []entityEvent) error {
 	if err != nil {
 		return fmt.Errorf("failed to create JetStream context: %w", err)
 	}
+	pudanats.FlushOutbox(js, store)
 	for _, event := range events {
 		if err := pudanats.PublishEntityEvent(js, event.Subject, event.MsgID, event.Payload); err != nil {
 			return err
@@ -171,15 +181,24 @@ var publishEntityEvents = func(events []entityEvent) error {
 	return nil
 }
 
-func (r *entityResult) publish(events []entityEvent) {
+// publish publishes the new rows' events. When that fails they are all
+// stored in store's outbox for a later command to send ("queued": true);
+// events the broker already accepted are sent again, which the broker and
+// loggers de-duplicate.
+func (r *entityResult) publish(store *db.Store, events []entityEvent) {
 	if len(events) == 0 {
 		return
 	}
-	if err := publishEntityEvents(events); err != nil {
-		r.PublishError = err.Error()
+	err := publishEntityEvents(store, events)
+	if err == nil {
+		r.Published = true
 		return
 	}
-	r.Published = true
+	r.PublishError = err.Error()
+	r.Queued = true
+	for _, event := range events {
+		r.Queued = pudanats.QueueEvent(store, event.Subject, event.MsgID, event.Payload, err) && r.Queued
+	}
 }
 
 // writeEntityJSON prints v as the command's one JSON result. A false ok

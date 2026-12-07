@@ -29,8 +29,12 @@ Breaking release, no backward compatibility:
   `entity_links` and `entities` from `ENTITY_EVENTS`. Existing databases must run
   [server/initdb/003-entities.sql](server/initdb/003-entities.sql) once before
   upgrading the logger.
+- Run events (§12.2): `puda.run.start`, `puda.run.note` and `puda.run.end` are
+  stored in `runs`, `protocols`, `run_notes` and `run_ends` from `RUN_EVENTS`.
+  Existing databases must run [server/initdb/004-runs.sql](server/initdb/004-runs.sql)
+  once before upgrading the logger.
 - Immediate commands are recorded only from `RESPONSE_IMMEDIATE`; the logger never
   subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
-- Response streams and `ENTITY_EVENTS` belong to the provisioner (`setup_streams.sh`).
+- Response streams, `ENTITY_EVENTS` and `RUN_EVENTS` belong to the provisioner (`setup_streams.sh`).
   The logger never updates or deletes them; a missing one is created with the
   spec settings and a warning.

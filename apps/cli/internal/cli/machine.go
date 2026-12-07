@@ -591,6 +591,21 @@ func prepareConnection() (puda.Connection, error) {
 	return conn, nil
 }
 
+// requireNATSProfile fails when no NATS profile with servers is active.
+// Commands that publish run or entity events call it before writing anything:
+// the outbox only holds events for a configured broker that could not be
+// reached.
+func requireNATSProfile() error {
+	cfg, err := puda.LoadGlobalConfig()
+	if err == nil {
+		_, err = puda.ResolveConnection(cfg)
+	}
+	if err != nil {
+		return fmt.Errorf("run and entity events need a NATS profile: %w (e.g. 'puda profile add lab --servers nats://host:4222'); nothing was written", err)
+	}
+	return nil
+}
+
 func connectNATS() (*natsio.Conn, error) {
 	conn, err := prepareConnection()
 	if err != nil {

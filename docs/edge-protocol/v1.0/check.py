@@ -4,7 +4,7 @@
 2. Re-opens every E2E vector with the raw AES-256-GCM primitive and with the
    reference implementation (puda.e2e), and checks the negative cases.
 
-    uv run --with jsonschema python docs/edge-protocol/v1.0/check.py
+    uv run --with jsonschema --with cryptography python docs/edge-protocol/v1.0/check.py
 
 Exit status is non-zero on any failure.
 """
@@ -29,6 +29,9 @@ EXAMPLES = {
     "events": ["evt-*.json"],
     "entity-link": ["entity-link*.json"],
     "entity": ["entity.json"],
+    "run-start": ["run-start-*.json"],
+    "run-note": ["run-note*.json"],
+    "run-end": ["run-end-*.json"],
 }
 failures: list[str] = []
 
@@ -54,6 +57,15 @@ def check_examples() -> int:
         for error in keyring.iter_errors(record):
             failures.append(f"keyring-records.json: {error.message}")
         count += 1
+    # run.start: sha256 is the SHA-256 of the UTF-8 bytes of commands_json (§12.2).
+    for path in sorted((HERE / "examples").glob("run-start-*.json")):
+        protocol = json.loads(path.read_text())["protocol"]
+        if protocol is not None:
+            digest = hashlib.sha256(protocol["commands_json"].encode("utf-8")).hexdigest()
+            if digest != protocol["sha256"]:
+                failures.append(f"{path.name}: sha256 does not match commands_json")
+            if not isinstance(json.loads(protocol["commands_json"]), list):
+                failures.append(f"{path.name}: commands_json is not a JSON array")
     return count
 
 

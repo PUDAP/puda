@@ -22,13 +22,18 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 4. Copy every advertised safety object unchanged. Follow its `requires` and `forbidden_when` conditions. Read [safety and execution](references/safety-and-execution.md) when handling safety metadata or running a protocol.
 5. Write `protocols/<protocol_id>.json`. Unexecuted authoring is outside run-note scope; no `project.md` update is required for every file edit. Preserve existing project context and legacy history.
 6. Run `puda protocol validate -f <file_name>`; success must be exactly `passed`. Fix errors and repeat validation.
-7. When executing the protocol, honor confirmation gates. After execution, write a note (see below).
+7. Run `puda protocol run` from the project root, then write a note (below).
+
+## Running in the background
+
+- Start long runs in the background and keep the `Run ID:` it prints.
+- Confirmation prompts need the operator's approval; use `--yes` only if they approved in advance.
+- Stop a run with SIGTERM or SIGINT, never `kill -9`, which skips the abort and `end`.
 
 ## Run context and notes
 
 - Before continuing work, read `project.md` for goals, decisions, and legacy history; retrieve relevant runs' `steps`, `notes`, and command evidence through **puda-data**. Historical equipment observations never replace fresh live-state checks.
-- From the intended project root, append an authored summary with `puda protocol note --run <run_id> --text '<summary>'`, using the actual run ID from execution output or stored records. After execution, including partial or failed runs, record intent, observed outcome, deviations, recovery/related run IDs, uncertainties, and real project-relative Markdown links to reports, plots, and logs. Distinguish observation from interpretation.
-- `puda protocol note` requires an existing protocol-associated run; it does not create one. The CLI timestamps and atomically appends the supplied text to `run.notes`; it does not write a narrative. Check returned JSON and read back notes to verify persistence. If saving fails, report it; do not claim success or silently duplicate the summary in `project.md`. Repeating the command appends again, so inspect notes before retrying an uncertain submission.
+- After every run, including failed or partial ones, save a note with `puda run note --run <run_id> --text "..."`. Notes are what later agents read to understand a run, since command logs only show what was sent: intent, outcome, deviations, related runs, and links to reports and plots. Each call appends, so if the output says `queued: true`, don't repeat it.
 - Note timestamps are recording times, not execution times. `run.steps` stores the requested `--steps` selector, not proof of completion. For new unrestricted runs, `steps=NULL` means no selection was requested; legacy rows migrated with NULL have unknown selection. Use command logs to establish what ran.
 - Keep project-level context and legacy history in `project.md`, updating durable context when it meaningfully changes. Do not automatically import, delete, or rewrite old history.
 
@@ -36,7 +41,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 
 - After `puda protocol run`, link the things the run acted on (samples, parts, lots, work orders) to the returned run ID: `puda entity link --run <run_id> --json '[{"entity_id":"puda:S-0412","role":"input"},{"entity_id":"puda:S-0413","role":"output"}]'`. Roles: `input` (used or consumed), `output` (produced), `subject` (processed or measured, not consumed), `context` (work order, fixture, batch record). Add `--machine` or `--command` only when the entity was handled by one machine or command.
 - Entity IDs are `prefix:value`. Use the site's system prefix (`lims:`, `mes:`) for IDs owned elsewhere; for sites with no such system, register entities with `puda entity add --json '{"kind":"sample","label":"...","attributes":{...}}'` (the result returns a `puda:` ID). Generate `puda:<uuidv7>` IDs yourself before a call you may retry, since an omitted ID is new on every call.
-- Links are append-only: fix a wrong one with `puda entity unlink --link <link_id>`, then link again. Every entity command prints one JSON result; check `ok` and per-item `status`. `published: false` means the local write succeeded but central loggers did not get it.
+- Links are append-only: fix a wrong one with `puda entity unlink --link <link_id>`, then link again. Every entity command prints one JSON result; check `ok` and per-item `status`. `published: false` means only the local write succeeded; with `queued: true` a later puda command sends it, so don't repeat the command.
 
 ## Invariants
 

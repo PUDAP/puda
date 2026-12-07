@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.puda.co/schemas/edge-protocol/1.0/run-end.schema.json",
+  "title": "Run end event (puda.run.end)",
+  "description": "How one run, or one session of a reused manual run ID, ended (Nats-Msg-Id = `<run_id>:end:<ended_at>`).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "ended_at",
+    "username",
+    "user_id",
+    "status",
+    "error",
+    "last_step"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "header.run_id of the run's commands: a UUID for a protocol run, any non-empty string (e.g. `manual`) for a manual run."
+    },
+    "ended_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{9}Z$",
+      "description": "UTC, nine fractional digits, when the run ended. Receivers de-duplicate on (run_id, ended_at)."
+    },
+    "username": {
+      "type": "string",
+      "description": "PUDA login of the CLI user (globalConfig user.username), never taken from input."
+    },
+    "user_id": {
+      "type": "string",
+      "description": "PUDA login user ID, as in command headers. Generated per host."
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "aborted"
+      ],
+      "description": "completed: every selected step succeeded; failed: a step or the cleanup failed; aborted: stopped by the user (SIGINT/SIGTERM, machine end --abort)."
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Why the run failed or was aborted; null when there is nothing to report."
+    },
+    "last_step": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Highest step number whose commands were dispatched (a wait step counts when it started); null if none was."
+    }
+  }
+}

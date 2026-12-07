@@ -28,7 +28,7 @@ path holding its evidence (source) and a next_step. Advisory issues never
 change status. One cause affecting several resources is one issue.
 
 PUDA resources: the local cluster must have the PUDA streams (COMMAND_QUEUE,
-RESPONSE_QUEUE, RESPONSE_IMMEDIATE) and KV buckets (MACHINE_STATE,
+RESPONSE_QUEUE, RESPONSE_IMMEDIATE, ENTITY_EVENTS, RUN_EVENTS) and KV buckets (MACHINE_STATE,
 MACHINE_COMMANDS). Missing, leaderless or below-quorum ones make the report
 unhealthy; one replica in a cluster, or a lagging replica, is degraded.
 LIVESTREAMS and E2E_* are created on demand and only advisory.

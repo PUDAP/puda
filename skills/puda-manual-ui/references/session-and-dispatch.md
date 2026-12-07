@@ -21,6 +21,10 @@ A **Reset** control (`puda machine reset <machine_ids>`) is optional; add it whe
 
 Do not send machine action commands until **Start** has succeeded for the current session.
 
+`puda machine home <machine_ids>` also runs in `manual`: it joins an open session and its end **ends it**. Offer Home only while idle, or require a new **Start** after it.
+
+Start and End publish run events. A Start or Home error naming `RUN_EVENTS` means nothing was sent: show it and stay idle. On End, `published: false` is a warning to show, not a failure, and does not change session state. Save session summaries with `puda run note --run manual --text '<summary>'`.
+
 ## CLI backend
 
 Always invoke `puda` from the project root (where `puda.config` / `project.md` live). Capture stdout/stderr and show failures in the UI.

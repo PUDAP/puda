@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.puda.co/schemas/edge-protocol/1.0/run-note.schema.json",
+  "title": "Run note event (puda.run.note)",
+  "description": "One append-only note about a run (Nats-Msg-Id = note_id).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "note_id",
+    "run_id",
+    "noted_at",
+    "username",
+    "user_id",
+    "text"
+  ],
+  "properties": {
+    "note_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Lowercase UUIDv7. Receivers de-duplicate on it."
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "header.run_id of the run's commands: a UUID for a protocol run, any non-empty string (e.g. `manual`) for a manual run."
+    },
+    "noted_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{9}Z$",
+      "description": "UTC, nine fractional digits, when the note was written."
+    },
+    "username": {
+      "type": "string",
+      "description": "PUDA login of the CLI user (globalConfig user.username), never taken from input."
+    },
+    "user_id": {
+      "type": "string",
+      "description": "PUDA login user ID, as in command headers. Generated per host."
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Note text (Markdown, links stored verbatim), without a timestamp prefix."
+    }
+  }
+}

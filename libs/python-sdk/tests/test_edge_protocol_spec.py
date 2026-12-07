@@ -7,6 +7,7 @@ spec fails a test.
 
 import asyncio
 import base64
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,6 +93,19 @@ def test_spec_envelope_example_round_trips(path):
             require_preserved(
                 f"{path.name} {section}", original[section], decoded[section], envelope[section]["properties"]
             )
+
+
+@pytest.mark.parametrize(
+    "path", examples("run-start-*.json", "run-note*.json", "run-end-*.json"), ids=lambda p: p.name
+)
+def test_spec_run_event_example(path):
+    # §12.2: the SDK does not publish run events, but loggers written in Python
+    # read them, so the examples must validate and carry a verifiable sha256.
+    payload = json.loads(path.read_text())
+    validate("-".join(path.name.split("-")[:2]).removesuffix(".json"), payload)
+    protocol = payload.get("protocol")
+    if protocol is not None:
+        assert hashlib.sha256(protocol["commands_json"].encode("utf-8")).hexdigest() == protocol["sha256"]
 
 
 def test_unknown_response_code_from_a_newer_minor_is_accepted():

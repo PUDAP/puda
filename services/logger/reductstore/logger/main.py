@@ -1,14 +1,15 @@
 """
-Logger service that listens to NATS command, response, telemetry and entity
-subjects and writes them to ReductStore.
+Logger service that listens to NATS command, response, telemetry, entity and
+run subjects and writes them to ReductStore.
 
 Speaks PUDA Edge Protocol 1.0 (docs/edge-protocol/edge-protocol-v1.0.md) as
 an observer: it never subscribes to `cmd.immediate`, `cmd.ping` or `update`,
-and never updates or deletes the provisioned response and entity streams.
+and never updates or deletes the provisioned response, entity and run streams.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -38,6 +39,10 @@ from reduct_client import (
     ENTRY_COMMANDS,
     ENTRY_ENTITIES,
     ENTRY_ENTITY_LINKS,
+    ENTRY_PROTOCOLS,
+    ENTRY_RUN_ENDS,
+    ENTRY_RUN_NOTES,
+    ENTRY_RUNS,
     ENTRY_TELEMETRY,
     ReductClient,
 )
@@ -62,20 +67,27 @@ RESPONSE_IMMEDIATE_SUBJECT = f"{NAMESPACE}.*.cmd.response.immediate"
 ENTITY_LINK_SUBJECT = f"{NAMESPACE}.entity.link"
 ENTITY_ADD_SUBJECT = f"{NAMESPACE}.entity.add"
 ENTITY_EVENTS_SUBJECT = f"{NAMESPACE}.entity.*"
+RUN_START_SUBJECT = f"{NAMESPACE}.run.start"
+RUN_NOTE_SUBJECT = f"{NAMESPACE}.run.note"
+RUN_END_SUBJECT = f"{NAMESPACE}.run.end"
+RUN_EVENTS_SUBJECT = f"{NAMESPACE}.run.*"
 
 STREAM_RESPONSE_QUEUE = "RESPONSE_QUEUE"
 STREAM_RESPONSE_IMMEDIATE = "RESPONSE_IMMEDIATE"
 STREAM_ENTITY_EVENTS = "ENTITY_EVENTS"
+STREAM_RUN_EVENTS = "RUN_EVENTS"
 # Stream -> filter subject of this logger's durable consumer.
 STREAMS = {
     STREAM_RESPONSE_QUEUE: RESPONSE_QUEUE_SUBJECT,
     STREAM_RESPONSE_IMMEDIATE: RESPONSE_IMMEDIATE_SUBJECT,
     STREAM_ENTITY_EVENTS: ENTITY_EVENTS_SUBJECT,
+    STREAM_RUN_EVENTS: RUN_EVENTS_SUBJECT,
 }
 # Provisioned stream settings (spec §5, infra/nats/jetstream/streams/*.json),
 # used only to create a missing stream and to report mismatches.
 RESPONSE_STREAM_MAX_AGE = 24 * 3600  # seconds
 ENTITY_STREAM_MAX_AGE = 30 * 24 * 3600  # seconds
+RUN_STREAM_MAX_AGE = 30 * 24 * 3600  # seconds
 STREAM_CONFIGS = {
     STREAM_RESPONSE_QUEUE: StreamConfig(
         name=STREAM_RESPONSE_QUEUE,
@@ -99,6 +111,14 @@ STREAM_CONFIGS = {
         max_age=ENTITY_STREAM_MAX_AGE,
         duplicate_window=120,
     ),
+    STREAM_RUN_EVENTS: StreamConfig(
+        name=STREAM_RUN_EVENTS,
+        subjects=[RUN_START_SUBJECT, RUN_NOTE_SUBJECT, RUN_END_SUBJECT],
+        retention=RetentionPolicy.INTEREST,
+        storage=StorageType.FILE,
+        max_age=RUN_STREAM_MAX_AGE,
+        duplicate_window=120,
+    ),
 }
 
 QUEUE_CMD_REQUESTS = "reductstore_logger_cmd_requests"
@@ -107,10 +127,12 @@ QUEUE_TELEMETRY_STREAM = "reductstore_logger_telemetry_stream"
 DURABLE_RESP_QUEUE = "reductstore_logger_resp_queue"
 DURABLE_RESP_IMMEDIATE = "reductstore_logger_resp_immediate"
 DURABLE_ENTITY_EVENTS = "reductstore_logger_entity_events"
+DURABLE_RUN_EVENTS = "reductstore_logger_run_events"
 CONSUMERS = {
     STREAM_RESPONSE_QUEUE: DURABLE_RESP_QUEUE,
     STREAM_RESPONSE_IMMEDIATE: DURABLE_RESP_IMMEDIATE,
     STREAM_ENTITY_EVENTS: DURABLE_ENTITY_EVENTS,
+    STREAM_RUN_EVENTS: DURABLE_RUN_EVENTS,
 }
 
 KEYRING_POLL_SECONDS = 2
@@ -128,6 +150,16 @@ LINK_KEYS = ("link_id", "linked_at", "entity_id", "role", "run_id", "machine_id"
 ENTITY_KEYS = ("entity_id", "version", "kind", "label", "attributes", "username", "created_at")
 LINK_ROLES = ("input", "output", "subject", "context")
 LINK_SOURCES = ("cli", "edge", "external")
+
+# Run events (spec §12.2): exactly these keys, all required.
+NOTE_ID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")  # UUIDv7
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+RUN_START_KEYS = ("run_id", "started_at", "username", "user_id", "steps", "project", "protocol")
+PROJECT_KEYS = ("project_id", "name", "description")
+PROTOCOL_KEYS = ("protocol_id", "description", "sha256", "commands_json")
+RUN_NOTE_KEYS = ("note_id", "run_id", "noted_at", "username", "user_id", "text")
+RUN_END_KEYS = ("run_id", "ended_at", "username", "user_id", "status", "error", "last_step")
+RUN_STATUSES = ("completed", "failed", "aborted")
 
 
 
@@ -441,6 +473,96 @@ def entity_labels(payload: Any) -> tuple[datetime, dict]:
     return timestamp, labels
 
 
+class ProtocolHashMismatch(InvalidMessage):
+    """protocol.sha256 is not the SHA-256 of commands_json; never stored."""
+
+
+def _exact(payload: Any, keys: tuple[str, ...], what: str) -> dict:
+    payload = _require(payload, keys, what)
+    extra = sorted(set(payload) - set(keys))
+    if extra:
+        raise InvalidMessage(f"{what} has unexpected keys {', '.join(extra)}")
+    return payload
+
+
+def _str(value: Any, name: str, non_empty: bool = False) -> str:
+    if not isinstance(value, str) or (non_empty and not value):
+        raise InvalidMessage(f"invalid {name}")
+    return value
+
+
+def _run_common(event: dict) -> None:
+    _str(event["run_id"], "run_id", non_empty=True)
+    _str(event["username"], "username")
+    _str(event["user_id"], "user_id")
+
+
+def run_start_records(payload: Any) -> tuple[datetime, dict, Optional[tuple[bytes, dict]]]:
+    """Validate `puda.run.start` (§12.2): (timestamp, run labels, protocol record).
+
+    The protocol record is (exact commands_json UTF-8 bytes, labels), or None
+    for a manual run. Raises ProtocolHashMismatch if sha256 does not match.
+    """
+    start = _exact(payload, RUN_START_KEYS, "run start")
+    _run_common(start)
+    timestamp = event_timestamp(start["started_at"], "started_at")
+    _optional_str(start["steps"], "steps")
+    project = _exact(start["project"], PROJECT_KEYS, "project")
+    _str(project["project_id"], "project.project_id")
+    _str(project["name"], "project.name")
+    _optional_str(project["description"], "project.description")
+    labels = {
+        "run_id": start["run_id"],
+        "project_id": compact_label(project["project_id"]),
+    }
+    protocol = start["protocol"]
+    if protocol is None:
+        return timestamp, labels, None
+    _exact(protocol, PROTOCOL_KEYS, "protocol")
+    _str(protocol["protocol_id"], "protocol.protocol_id")
+    _optional_str(protocol["description"], "protocol.description")
+    _match(SHA256_PATTERN, protocol["sha256"], "protocol.sha256")
+    commands = _str(protocol["commands_json"], "protocol.commands_json").encode("utf-8")
+    if hashlib.sha256(commands).hexdigest() != protocol["sha256"]:
+        raise ProtocolHashMismatch("protocol.sha256 does not match commands_json")
+    labels.update(
+        protocol_id=compact_label(protocol["protocol_id"]),
+        protocol_sha256=protocol["sha256"],
+    )
+    return timestamp, labels, (commands, {"sha256": protocol["sha256"], "run_id": start["run_id"]})
+
+
+def run_note_labels(payload: Any) -> tuple[datetime, dict]:
+    """Validate `puda.run.note` (§12.2) and map it to labels."""
+    note = _exact(payload, RUN_NOTE_KEYS, "run note")
+    _run_common(note)
+    _match(NOTE_ID_PATTERN, note["note_id"], "note_id")
+    timestamp = event_timestamp(note["noted_at"], "noted_at")
+    _str(note["text"], "text", non_empty=True)
+    return timestamp, {"run_id": note["run_id"], "note_id": note["note_id"]}
+
+
+def run_end_labels(payload: Any) -> tuple[datetime, dict]:
+    """Validate `puda.run.end` (§12.2) and map it to labels."""
+    end = _exact(payload, RUN_END_KEYS, "run end")
+    _run_common(end)
+    timestamp = event_timestamp(end["ended_at"], "ended_at")
+    if end["status"] not in RUN_STATUSES:
+        raise InvalidMessage("invalid status")
+    _optional_str(end["error"], "error")
+    step = end["last_step"]
+    if step is not None and (not isinstance(step, int) or isinstance(step, bool)):
+        raise InvalidMessage("invalid last_step")
+    # ended_at (exact string) is a label: with run_id it is the end's identity,
+    # finer than the record's microsecond timestamp.
+    return timestamp, {
+        "run_id": end["run_id"],
+        "ended_at": end["ended_at"],
+        "status": end["status"],
+        "last_step": step,
+    }
+
+
 def is_e2e_frame(data: bytes) -> bool:
     return len(data) >= 34 and data[:2] == b"\xe2\x01"
 
@@ -619,17 +741,21 @@ class LoggerService:
                 stream=stream,
                 config=config,
                 consumer=CONSUMERS[stream],
-                cb=self._on_entity_event if stream == STREAM_ENTITY_EVENTS else self._on_response,
+                cb={
+                    STREAM_ENTITY_EVENTS: self._on_entity_event,
+                    STREAM_RUN_EVENTS: self._on_run_event,
+                }.get(stream, self._on_response),
                 manual_ack=True,
             )
         logger.info(
-            "Subscribed to %s, %s, %s, %s, %s, %s",
+            "Subscribed to %s, %s, %s, %s, %s, %s, %s",
             CMD_QUEUE_SUBJECT,
             TELEMETRY_HEALTH_SUBJECT,
             TELEMETRY_STREAM_SUBJECT,
             RESPONSE_QUEUE_SUBJECT,
             RESPONSE_IMMEDIATE_SUBJECT,
             ENTITY_EVENTS_SUBJECT,
+            RUN_EVENTS_SUBJECT,
         )
 
     async def _on_command_request(self, msg: Msg) -> None:
@@ -654,6 +780,36 @@ class LoggerService:
                 logger.info("Entity event on %s already stored", msg.subject)
 
         await self._handle(msg, "entity event", write)
+
+    async def _on_run_event(self, msg: Msg) -> None:
+        async def write(payload: Any, raw: bytes) -> None:
+            if msg.subject == RUN_START_SUBJECT:
+                timestamp, labels, protocol = run_start_records(payload)
+                if protocol is not None:
+                    # commands_json once per sha256 (first run that carried it),
+                    # before the run that references it.
+                    commands, protocol_labels = protocol
+                    await self.db.write_first(
+                        ENTRY_PROTOCOLS, commands, timestamp, protocol_labels, ("sha256",)
+                    )
+                # One start per run_id: the first stored wins ("manual" is reused).
+                stored = await self.db.write_first(ENTRY_RUNS, raw, timestamp, labels, ("run_id",))
+            elif msg.subject == RUN_NOTE_SUBJECT:
+                timestamp, labels = run_note_labels(payload)
+                stored = await self.db.write_once(
+                    ENTRY_RUN_NOTES, raw, timestamp, labels, ("note_id",)
+                )
+            elif msg.subject == RUN_END_SUBJECT:
+                timestamp, labels = run_end_labels(payload)
+                stored = await self.db.write_once(
+                    ENTRY_RUN_ENDS, raw, timestamp, labels, ("run_id", "ended_at")
+                )
+            else:
+                raise InvalidMessage("unsupported run subject")
+            if not stored:
+                logger.info("Run event on %s already stored", msg.subject)
+
+        await self._handle(msg, "run event", write)
 
     async def _on_telemetry(self, msg: Msg) -> None:
         async def write(payload: Any, raw: bytes) -> None:

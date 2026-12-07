@@ -91,9 +91,11 @@ async def test_subscribes_only_observer_subjects():
         "RESPONSE_QUEUE": "reductstore_logger_resp_queue",
         "RESPONSE_IMMEDIATE": "reductstore_logger_resp_immediate",
         "ENTITY_EVENTS": "reductstore_logger_entity_events",
+        "RUN_EVENTS": "reductstore_logger_run_events",
     }
     callbacks = {c.kwargs["stream"]: c.kwargs["cb"] for c in service.js.subscribe_bind.await_args_list}
     assert callbacks["ENTITY_EVENTS"] == service._on_entity_event
+    assert callbacks["RUN_EVENTS"] == service._on_run_event
     assert callbacks["RESPONSE_QUEUE"] == callbacks["RESPONSE_IMMEDIATE"] == service._on_response
     assert all(c.kwargs["manual_ack"] for c in service.js.subscribe_bind.await_args_list)
 
@@ -272,7 +274,7 @@ async def test_existing_streams_are_never_modified(caplog):
     service.js.update_stream.assert_not_awaited()
     service.js.delete_stream.assert_not_awaited()
     assert "leaving it unchanged" in caplog.text
-    assert service.ensure_consumer.await_count == 3
+    assert service.ensure_consumer.await_count == 4
 
 
 async def test_matching_streams_log_no_mismatch(caplog):
@@ -283,6 +285,7 @@ async def test_matching_streams_log_no_mismatch(caplog):
     service.js.add_stream.assert_not_awaited()
     assert "leaving it unchanged" not in caplog.text
     service.ensure_consumer.assert_any_await("ENTITY_EVENTS", "puda.entity.*")
+    service.ensure_consumer.assert_any_await("RUN_EVENTS", "puda.run.*")
 
 
 async def test_missing_stream_created_with_spec_settings(caplog):
@@ -293,17 +296,18 @@ async def test_missing_stream_created_with_spec_settings(caplog):
     service.ensure_consumer = AsyncMock()
     await service.ensure_streams()
     configs = {c.kwargs["config"].name: c.kwargs["config"] for c in service.js.add_stream.await_args_list}
-    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS"}
+    assert set(configs) == {"RESPONSE_QUEUE", "RESPONSE_IMMEDIATE", "ENTITY_EVENTS", "RUN_EVENTS"}
     for name in ("RESPONSE_QUEUE", "RESPONSE_IMMEDIATE"):
         cfg = configs[name]
         assert cfg.subjects == [main.STREAMS[name]]
         assert cfg.retention == RetentionPolicy.INTEREST and cfg.storage == StorageType.FILE
         assert cfg.max_age == 86400
     # Same settings as infra/nats/jetstream/streams/ENTITY_EVENTS.json.
-    spec = json.loads((REPO / "infra/nats/jetstream/streams/ENTITY_EVENTS.json").read_text())
-    cfg = configs["ENTITY_EVENTS"].as_dict()
-    for key in ("name", "subjects", "retention", "max_age", "storage", "duplicate_window"):
-        assert cfg[key] == spec[key], key
+    for name in ("ENTITY_EVENTS", "RUN_EVENTS"):
+        spec = json.loads((REPO / f"infra/nats/jetstream/streams/{name}.json").read_text())
+        cfg = configs[name].as_dict()
+        for key in ("name", "subjects", "retention", "max_age", "storage", "duplicate_window"):
+            assert cfg[key] == spec[key], (name, key)
     assert "unprovisioned" in caplog.text
     service.js.update_stream.assert_not_awaited()
 

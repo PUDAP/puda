@@ -27,7 +27,7 @@ func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 	if err := os.MkdirAll(filepath.Join(dir, ".config", "puda"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	global := `{"user":{"user_id":"u1","username":"zhao"}}`
+	global := testGlobalConfigWithProfile
 	if err := os.WriteFile(filepath.Join(dir, ".config", "puda", "config.json"), []byte(global), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -40,12 +40,12 @@ func entityProject(t *testing.T) (*db.Store, *[]entityEvent) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Disconnect() })
-	if _, err := store.ExecSQL(`INSERT INTO protocol(protocol_id) VALUES ('p'); INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`); err != nil {
+	if _, err := store.ExecSQL(`INSERT INTO run(run_id, protocol_id) VALUES ('r1', 'p'), ('r2', 'p');`); err != nil {
 		t.Fatal(err)
 	}
 	var published []entityEvent
 	previous := publishEntityEvents
-	publishEntityEvents = func(events []entityEvent) error {
+	publishEntityEvents = func(store *db.Store, events []entityEvent) error {
 		published = append(published, events...)
 		return nil
 	}
@@ -278,10 +278,10 @@ func TestEntityAddBatchIsAllOrNothing(t *testing.T) {
 		t.Fatalf("in-batch conflict: %v %v", err, result)
 	}
 	// stdin and the batch cap.
-	result, err = runEntity(t, `[{"id":"puda:D","kind":"s"}]`, "add", "--json", "-", "--dry-run")
-	if err != nil || result["dry_run"] != true || summary(result) != "created=1 unchanged=0 skipped=0 failed=0 updated=0" ||
-		count(t, store, "SELECT COUNT(*) FROM entity WHERE entity_id = 'puda:D'") != 0 || len(*published) != 1 {
-		t.Fatalf("dry run: %v %v", err, result)
+	result, err = runEntity(t, `[{"id":"puda:D","kind":"s"}]`, "add", "--json", "-")
+	if err != nil || summary(result) != "created=1 unchanged=0 skipped=0 failed=0 updated=0" ||
+		count(t, store, "SELECT COUNT(*) FROM entity WHERE entity_id = 'puda:D'") != 1 || len(*published) != 2 {
+		t.Fatalf("stdin: %v %v", err, result)
 	}
 	big := "[" + strings.TrimSuffix(strings.Repeat(`{"kind":"s"},`, entityBatchLimit+1), ",") + "]"
 	result, err = runEntity(t, big, "add", "--json", "-")
@@ -351,12 +351,8 @@ func TestEntityLink(t *testing.T) {
 	if strings.Join(codes, ",") != ",INVALID_ROLE,INVALID_ID,INVALID_INPUT,INVALID_INPUT" {
 		t.Fatalf("codes: %v", codes)
 	}
-	result, err = runEntity(t, "", "link", "--run", "r2", "--dry-run", "--json", `{"entity_id":"lims:S-1","role":"context"}`)
-	if err != nil || results(t, result)[0]["status"] != "created" || results(t, result)[0]["link_id"] != nil || result["published"] != false {
-		t.Fatalf("dry run: %v %v", err, result)
-	}
 	if after := count(t, store, "SELECT COUNT(*) FROM entity_link"); after != before || len(*published) != 6 {
-		t.Fatalf("failed or dry-run batches wrote %d rows / published %d", after-before, len(*published)-6)
+		t.Fatalf("failed batches wrote %d rows / published %d", after-before, len(*published)-6)
 	}
 	for _, args := range [][]string{{"link", "--json", `{"entity_id":"a:b","role":"input"}`}, {"link", "--run", "r1"}} {
 		if result, err := runEntity(t, "", args...); err == nil || result["error"].(map[string]any)["code"] != "INVALID_INPUT" {
@@ -367,13 +363,41 @@ func TestEntityLink(t *testing.T) {
 
 func TestEntityPublishFailureKeepsWrite(t *testing.T) {
 	store, _ := entityProject(t)
-	publishEntityEvents = func([]entityEvent) error { return errors.New("nats: no responders available for request") }
+	publishEntityEvents = func(*db.Store, []entityEvent) error { return errors.New("nats: no responders available for request") }
 	result, err := runEntity(t, "", "link", "--run", "r1", "--json", `{"entity_id":"lims:S-1","role":"input"}`)
-	if err != nil || result["published"] != false || !strings.Contains(result["publish_error"].(string), "no responders") {
+	if err != nil || result["published"] != false || !strings.Contains(result["publish_error"].(string), "no responders") || result["queued"] != true {
 		t.Fatalf("%v %v", err, result)
 	}
 	if n := count(t, store, "SELECT COUNT(*) FROM entity_link"); n != 1 {
 		t.Fatalf("%d rows, want 1", n)
+	}
+	if n := count(t, store, "SELECT COUNT(*) FROM outbox o JOIN entity_link l ON o.msg_id = l.link_id WHERE o.subject = 'puda.entity.link'"); n != 1 {
+		t.Fatalf("%d queued links, want 1", n)
+	}
+}
+
+func TestEntityCommandsWithoutNATSProfileFailBeforeWriting(t *testing.T) {
+	store, published := entityProject(t)
+	link, _ := runEntity(t, "", "link", "--run", "r1", "--json", `{"entity_id":"lims:S-1","role":"input"}`)
+	linkID := link["results"].([]any)[0].(map[string]any)["link_id"].(string)
+	*published = nil
+	removeNATSProfile(t)
+	for _, args := range [][]string{
+		{"add", "--kind", "sample", "--id", "puda:S-1"},
+		{"link", "--run", "r1", "--json", `{"entity_id":"lims:S-2","role":"input"}`},
+		{"unlink", "--link", linkID},
+	} {
+		result, err := runEntity(t, "", args...)
+		if err == nil || result["ok"] != false || result["error"].(map[string]any)["code"] != "NATS_NOT_CONFIGURED" ||
+			!strings.Contains(result["error"].(map[string]any)["message"].(string), "puda profile add") {
+			t.Fatalf("%q: %v %v", args, err, result)
+		}
+	}
+	if n := count(t, store, "SELECT COUNT(*) FROM entity") + count(t, store, "SELECT COUNT(*) FROM entity_link") + count(t, store, "SELECT COUNT(*) FROM outbox"); n != 1 || len(*published) != 0 {
+		t.Fatalf("%d rows (want the first link only), published %v", n, *published)
+	}
+	if result, err := runEntity(t, "", "show", "lims:S-1"); err != nil || result["ok"] != true {
+		t.Fatalf("show needs no profile: %v %v", err, result)
 	}
 }
 

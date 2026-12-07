@@ -8,6 +8,7 @@ Uses SchemaRegistry for column definitions and AdapterRegistry for
 device-specific data extraction.
 """
 
+import hashlib
 import sqlite3
 import json
 import pandas as pd
@@ -151,12 +152,25 @@ def get_latest_measurements(command_name: str, limit: int = 5) -> List[Tuple[str
     return results
 
 
+# Optional run columns, in output order. Older project databases lack some or
+# all of them; they read as None and are never migrated here.
+RUN_METADATA_COLUMNS = (
+    "steps", "notes",
+    "protocol_sha256", "protocol_description", "username", "user_id",
+    "status", "ended_at", "error",
+)
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
 def _run_metadata_columns(conn: sqlite3.Connection) -> str:
     """Select optional run fields without migrating older project databases."""
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(run)")}
+    columns = _columns(conn, "run")
     return ", ".join(
         f"r.{name}" if name in columns else f"NULL AS {name}"
-        for name in ("steps", "notes")
+        for name in RUN_METADATA_COLUMNS
     )
 
 
@@ -168,8 +182,12 @@ def get_run_info(run_id: str) -> Dict[str, Any]:
         run_id: The run identifier
 
     Returns:
-        Dictionary with run information, including raw steps/notes text (or None).
-        Missing runs return {}; missing legacy columns return None.
+        Dictionary with run information: run_id, protocol_id (label from the
+        protocol file), created_at, the raw steps/notes text, protocol_sha256,
+        protocol_description, username, user_id, status (running, completed,
+        failed, aborted), ended_at, error and the logged commands.
+        Missing runs return {}; columns an older database lacks return None,
+        and status is None for runs recorded before the CLI tracked it.
     """
     conn = _get_connection()
     try:
@@ -193,13 +211,68 @@ def get_run_info(run_id: str) -> Dict[str, Any]:
         )
         commands = cursor.fetchall()
 
+        info = {"run_id": run_row[0], "protocol_id": run_row[1], "created_at": run_row[2]}
+        info.update(zip(RUN_METADATA_COLUMNS, run_row[3:]))
+        info["commands"] = [{"step": c[0], "name": c[1], "device": c[2] or "unknown"} for c in commands]
+        return info
+    finally:
+        conn.close()
+
+
+def get_run_protocol(run_id: str) -> Dict[str, Any]:
+    """
+    Get the protocol a run executed.
+
+    The commands come from the protocol table through run.protocol_sha256
+    (one row per distinct command list, keyed by the SHA-256 of the commands
+    text). protocol_id, description, username and user_id are the run's: the
+    label and description of the file at run time and who ran it.
+
+    Databases not yet opened by a CLI with run events still key protocol by
+    protocol_id; then the commands are the first stored under the run's
+    protocol_id (possibly not what ran, if the file was edited) and sha256 is
+    computed from them.
+
+    Args:
+        run_id: The run identifier
+
+    Returns:
+        {protocol_id, description, sha256, commands, created_at, username,
+        user_id}, or {} for a missing run or a run without a protocol
+        (manual runs).
+    """
+    conn = _get_connection()
+    try:
+        protocol_columns = _columns(conn, "protocol")
+        run_columns = _columns(conn, "run")
+        if "sha256" in protocol_columns and "protocol_sha256" in run_columns:
+            row = conn.execute(
+                "SELECT r.protocol_id, r.protocol_description, p.sha256, p.commands, p.created_at, "
+                "r.username, r.user_id FROM run r JOIN protocol p ON p.sha256 = r.protocol_sha256 "
+                "WHERE r.run_id=?",
+                (run_id,),
+            ).fetchone()
+        elif "protocol_id" in protocol_columns:
+            row = conn.execute(
+                "SELECT p.protocol_id, p.description, NULL, p.commands, p.created_at, p.username, p.user_id "
+                "FROM run r JOIN protocol p ON p.protocol_id = r.protocol_id WHERE r.run_id=?",
+                (run_id,),
+            ).fetchone()
+        else:
+            row = None
+        if not row:
+            return {}
+        sha256 = row[2]
+        if sha256 is None and row[3] is not None:
+            sha256 = hashlib.sha256(row[3].encode("utf-8")).hexdigest()
         return {
-            "run_id": run_row[0],
-            "protocol_id": run_row[1],
-            "created_at": run_row[2],
-            "steps": run_row[3],
-            "notes": run_row[4],
-            "commands": [{"step": c[0], "name": c[1], "device": c[2] or "unknown"} for c in commands],
+            "protocol_id": row[0],
+            "description": row[1],
+            "sha256": sha256,
+            "commands": json.loads(row[3]) if row[3] else [],
+            "created_at": row[4],
+            "username": row[5],
+            "user_id": row[6],
         }
     finally:
         conn.close()
@@ -207,36 +280,21 @@ def get_run_info(run_id: str) -> Dict[str, Any]:
 
 def get_protocol(protocol_id: str) -> Dict[str, Any]:
     """
-    Get protocol definition.
+    Get the most recently run protocol with this protocol_id (file label).
 
-    Args:
-        protocol_id: The protocol identifier
-
-    Returns:
-        Dictionary with protocol information
+    One protocol_id can label different command lists over time (the file was
+    edited); prefer get_run_protocol(run_id) for the commands a given run
+    executed. Returns {} when no run used the label.
     """
     conn = _get_connection()
     try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT protocol_id, user_id, username, description, commands, created_at FROM protocol WHERE protocol_id=?",
-            (protocol_id,)
-        )
-        row = cursor.fetchone()
-
-        if not row:
-            return {}
-
-        return {
-            "protocol_id": row[0],
-            "user_id": row[1],
-            "username": row[2],
-            "description": row[3],
-            "commands": json.loads(row[4]) if row[4] else [],
-            "created_at": row[5],
-        }
+        row = conn.execute(
+            "SELECT run_id FROM run WHERE protocol_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (protocol_id,),
+        ).fetchone()
     finally:
         conn.close()
+    return get_run_protocol(row[0]) if row else {}
 
 
 def list_all_runs(limit: int = 20) -> List[Dict[str, Any]]:
@@ -247,8 +305,9 @@ def list_all_runs(limit: int = 20) -> List[Dict[str, Any]]:
         limit: Maximum number of results
 
     Returns:
-        List of run summaries including raw steps/notes text (or None).
-        Missing legacy columns return None; no database migration is performed.
+        List of run summaries with the same metadata keys as get_run_info()
+        (commands are names only). Missing legacy columns return None; no
+        database migration is performed.
     """
     conn = _get_connection()
     try:
@@ -270,8 +329,7 @@ def list_all_runs(limit: int = 20) -> List[Dict[str, Any]]:
                 "protocol_id": row[1],
                 "created_at": row[2],
                 "commands": row[3].split(",") if row[3] else [],
-                "steps": row[4],
-                "notes": row[5],
+                **dict(zip(RUN_METADATA_COLUMNS, row[4:])),
             }
             for row in rows
         ]

@@ -1,7 +1,6 @@
 package nats
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +32,9 @@ func TestRunProtocolRejectsInvalidStepsBeforeSideEffects(t *testing.T) {
 	}
 }
 
-func TestRunProtocolPersistsRequestedStepsBeforeDispatch(t *testing.T) {
+// A run that never published run.start (here: the broker is unreachable) is
+// not recorded.
+func TestRunProtocolConnectFailureRecordsNothing(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -47,48 +48,24 @@ func TestRunProtocolPersistsRequestedStepsBeforeDispatch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "puda", "config.json"), []byte(global), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("puda.config", []byte(`{"user":{"user_id":"test","username":"test"},"database":{"path":"puda.db"}}`), 0600); err != nil {
+	if err := os.WriteFile("puda.config", []byte(`{"user":{"user_id":"test","username":"test"},"database":{"path":"puda.db"},"project_id":"proj-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := db.Connect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Disconnect()
-	for _, selector := range []string{"", "5-9", "2,4-6", " 2, 4-6 "} {
-		protocol := puda.ProtocolFile{ProtocolID: "p" + selector}
-		if err := store.InsertProtocol(protocol); err != nil {
-			t.Fatal(err)
-		}
-		var steps *string
-		if selector != "" {
-			steps = &selector
-		}
-		err := RunProtocol(&protocol, steps, nil)
-		if err == nil || !strings.Contains(err.Error(), "failed to connect to NATS") {
-			t.Fatalf("expected offline dispatch failure, got %v", err)
-		}
-		rows, err := store.Query("SELECT run_id, protocol_id, steps FROM run")
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := 0
-		for rows.Next() {
-			var runID, protocolID string
-			var got sql.NullString
-			if err := rows.Scan(&runID, &protocolID, &got); err != nil {
-				t.Fatal(err)
-			}
-			if protocolID == protocol.ProtocolID {
-				found++
-				if runID == "" || got.Valid != (steps != nil) || got.String != selector {
-					t.Fatalf("incorrect run context %q %v", runID, got)
-				}
-			}
-		}
-		rows.Close()
-		if found != 1 {
-			t.Fatalf("found %d runs for protocol %q", found, protocol.ProtocolID)
-		}
+	_, err = store.ExecSQL(`INSERT INTO project(project_id,name) VALUES ('proj-1','Screening')`)
+	store.Disconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := "2,4-6"
+	err = RunProtocol(&puda.ProtocolFile{ProtocolID: "p"}, &steps, nil)
+	if err == nil || !strings.Contains(err.Error(), "failed to connect to NATS") {
+		t.Fatalf("expected offline dispatch failure, got %v", err)
+	}
+	if n := countRows(t, "SELECT (SELECT COUNT(*) FROM run) + (SELECT COUNT(*) FROM protocol)"); n != 0 {
+		t.Fatalf("wrote %d run/protocol rows", n)
 	}
 }

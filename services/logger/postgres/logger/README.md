@@ -1,6 +1,6 @@
 # postgres-logger
 
-Logs queued commands, all command responses and entity events seen on NATS to PostgreSQL.
+Logs queued commands, all command responses, entity events and run events seen on NATS to PostgreSQL.
 
 Requires PUDA Edge Protocol 1.0 (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+). Messages without a
 supported `header.protocol_version` (major `1`) are rejected and not stored.
@@ -11,6 +11,8 @@ The logger subscribes to:
 - `puda.*.cmd.response.queue` and `puda.*.cmd.response.immediate` (durable consumers, explicit acks)
 - `puda.entity.link` and `puda.entity.add` on `ENTITY_EVENTS` (durable consumer, explicit acks; see
   [Entity events](#entity-events))
+- `puda.run.start`, `puda.run.note` and `puda.run.end` on `RUN_EVENTS` (durable consumer, explicit acks;
+  see [Run events](#run-events))
 - `puda.*.cmd.queue` on core NATS, in the queue group `puda_logger_postgres_commands`, so replicas
   store each command once. `COMMAND_QUEUE` is a work queue and is never consumed. Core NATS has no
   redelivery: a command that arrives while the logger is down, or that cannot be stored, is skipped
@@ -80,6 +82,78 @@ WHERE l.entity_id = 'puda:S-0412'
 ORDER BY l.linked_at;
 ```
 
+### Run events
+
+Run events (Edge Protocol 1.0 §12.2) are read from `RUN_EVENTS` by the durable consumer
+`logger_run_events` (filter `puda.run.*`), opened like responses (E2E, subject as AAD) and checked
+against the contract: exactly the contract's keys (no extra keys) at every level, UTC timestamps, a
+non-empty `run_id`, a lowercase UUIDv7 `note_id`, non-empty note `text`, `status` one of
+`completed`/`failed`/`aborted`, `last_step` an integer or null, and a `protocol` object or null
+(manual runs). For a protocol, the logger recomputes SHA-256 over the UTF-8 bytes of `commands_json`
+and terminates the message without storing anything if it differs from `sha256`. Like entity events,
+invalid payloads are terminated, failed decrypts and inserts are redelivered, and a message is acked
+after its insert commits. Events are accepted in any order: a note or end that arrives first creates
+the bare `run` row (as `command_log` does), and the start fills it in later.
+
+`run` (existing table; one row per run ID). `puda.run.start` fills these nullable columns. The first
+start wins: once `started_at` is set, later starts for the same `run_id` (redeliveries, or the
+`manual` run ID reused by every manual session) change nothing.
+
+| Column | Type | Source |
+|---|---|---|
+| `run_id` | `TEXT` PK | `run_id` (`manual` for manual sessions) |
+| `created_at` | `TIMESTAMP` | first time the logger saw the run |
+| `started_at` | `TIMESTAMP` | `started_at` (`NULL` until a start arrives) |
+| `username`, `user_id` | `TEXT` | who started the run |
+| `steps` | `TEXT` | `steps` (`NULL` if all) |
+| `project_id`, `project_name`, `project_description` | `TEXT` | `project` |
+| `protocol_id`, `protocol_description`, `protocol_sha256` | `TEXT` | `protocol` (`NULL` for manual runs); `idx_run_protocol_sha256` |
+
+`protocol` (one row per `sha256`, `ON CONFLICT DO NOTHING`): `sha256 TEXT` PK, `commands_json TEXT`
+(the exact command list as published, so its hash still verifies), `first_seen TIMESTAMP` (the
+`started_at` of the first stored run that carried it).
+
+`run_note` (from `puda.run.note`, de-duplicated on `note_id`): `note_id UUID` PK, `run_id TEXT` FK
+`run(run_id)`, `noted_at TIMESTAMP`, `username TEXT`, `user_id TEXT`, `text TEXT`; index
+`idx_run_note_run (run_id, noted_at)`.
+
+`run_end` (from `puda.run.end`, primary key `(run_id, ended_at)`, so every manual session's end is
+kept): `run_id TEXT` FK `run(run_id)`, `ended_at TIMESTAMP`, `username TEXT`, `user_id TEXT`,
+`status TEXT` (`completed`/`failed`/`aborted`), `error TEXT`, `last_step BIGINT`.
+
+PostgreSQL `TIMESTAMP` has microsecond precision: the nanosecond event timestamps are rounded, so two
+ends of the same run less than a microsecond apart would collapse into one row.
+
+Everything about run X: its start, exact protocol commands, notes, ends and command log:
+
+```sql
+SELECT r.*, p.commands_json
+FROM run r LEFT JOIN protocol p ON p.sha256 = r.protocol_sha256
+WHERE r.run_id = 'run-1';
+
+SELECT noted_at, username, user_id, text FROM run_note WHERE run_id = 'run-1' ORDER BY noted_at;
+
+SELECT ended_at, status, error, last_step, username, user_id
+FROM run_end WHERE run_id = 'run-1' ORDER BY ended_at;
+
+SELECT created_at, machine_id, message_type, command_type, step_number, command_name, command_id,
+       payload -> 'response' ->> 'status' AS status
+FROM command_log WHERE run_id = 'run-1' ORDER BY created_at, command_log_id;
+```
+
+All runs of these exact commands (one protocol `sha256`), with how each last ended:
+
+```sql
+SELECT r.run_id, r.started_at, r.username, r.project_name, r.protocol_id,
+       e.status, e.ended_at, e.last_step, e.error
+FROM run r
+LEFT JOIN LATERAL (
+    SELECT * FROM run_end WHERE run_end.run_id = r.run_id ORDER BY ended_at DESC LIMIT 1
+) e ON true
+WHERE r.protocol_sha256 = '<64 lowercase hex characters>'
+ORDER BY r.started_at;
+```
+
 ### Schema migrations
 
 `../server/init.sql` only runs when the database is first created. On startup, before subscribing or
@@ -91,6 +165,8 @@ ALTER TABLE command_log ADD COLUMN IF NOT EXISTS command_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id);
 ALTER TABLE command_log ADD COLUMN IF NOT EXISTS message_type TEXT;
 -- plus CREATE TABLE / CREATE INDEX IF NOT EXISTS for entity and entity_link, as in init.sql
+-- plus ALTER TABLE run ADD COLUMN IF NOT EXISTS for the start columns, and
+-- CREATE TABLE / CREATE INDEX IF NOT EXISTS for protocol, run_note and run_end, as in init.sql
 ```
 
 The logger's database user must own `command_log` (or have `ALTER`/`CREATE` rights) for this; otherwise
@@ -98,7 +174,7 @@ run the statements once as the owner. Building the index briefly blocks writes o
 
 Note: It never subscribes to `puda.*.cmd.immediate`, `cmd.ping` or `update` subjects; immediate commands are recorded from `RESPONSE_IMMEDIATE`.
 
-The `RESPONSE_QUEUE`, `RESPONSE_IMMEDIATE` and `ENTITY_EVENTS` streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`). The logger only checks them (`STREAM.INFO`) and never creates, updates or deletes a stream; startup fails if one is missing. It uses one durable consumer per stream (`logger_resp_queue`, `logger_resp_immediate`, `logger_entity_events`) with explicit acks, so interest retention keeps responses while the logger is down (up to the 24 h `max_age`); `ENTITY_EVENTS` uses interest retention too (30-day `max_age`), so nothing is kept while no logger consumer exists. Failed decrypts or database inserts are redelivered; invalid envelopes are terminated.
+The `RESPONSE_QUEUE`, `RESPONSE_IMMEDIATE`, `ENTITY_EVENTS` and `RUN_EVENTS` streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`). The logger only checks them (`STREAM.INFO`) and never creates, updates or deletes a stream; startup fails if one is missing. It uses one durable consumer per stream (`logger_resp_queue`, `logger_resp_immediate`, `logger_entity_events`, `logger_run_events`) with explicit acks, so interest retention keeps responses while the logger is down (up to the 24 h `max_age`); `ENTITY_EVENTS` and `RUN_EVENTS` use interest retention too (30-day `max_age`), so nothing is kept while no logger consumer exists. Failed decrypts or database inserts are redelivered; invalid envelopes are terminated.
 
 ## Upgrading to 0.2.x
 
@@ -169,4 +245,4 @@ docker push ghcr.io/pudap/postgres-logger:latest
 - **Durable subscriptions**: Uses durable consumers to ensure no messages are lost
 - **Auto-reconnection**: Automatically reconnects to NATS if connection is lost
 - **Error handling**: Gracefully handles parsing errors and continues logging
-- **Indexed queries**: Database tables include indexes for efficient querying by machine_id, run_id, entity_id and timestamps
+- **Indexed queries**: Database tables include indexes for efficient querying by machine_id, run_id, entity_id, protocol sha256 and timestamps

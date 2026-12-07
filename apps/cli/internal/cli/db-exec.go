@@ -21,8 +21,14 @@ var dbExecCmd = &cobra.Command{
 The SQL command can be provided as an argument or read from stdin.
 Results are displayed in JSON format.
 
+Runs are in run (run_id, protocol_id label, steps, notes, status, ended_at,
+error, username). A protocol run's commands are in protocol, keyed by the
+SHA-256 of the commands text: join run.protocol_sha256 = protocol.sha256.
+"puda db schema" prints every table.
+
 Examples:
-  puda db exec "SELECT * FROM protocol LIMIT 5"
+  puda db exec "SELECT run_id, protocol_id, status, ended_at FROM run ORDER BY created_at DESC LIMIT 5"
+  puda db exec "SELECT p.commands FROM run r JOIN protocol p ON p.sha256 = r.protocol_sha256 WHERE r.run_id = '<run_id>'"
   puda db exec "SELECT COUNT(*) FROM run"
   echo "SELECT * FROM command_log LIMIT 5" | puda db exec`,
 	RunE: runDbExec,

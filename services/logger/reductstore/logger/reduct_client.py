@@ -15,6 +15,10 @@ ENTRY_COMMANDS = "commands"
 ENTRY_TELEMETRY = "telemetry"
 ENTRY_ENTITY_LINKS = "entity_links"
 ENTRY_ENTITIES = "entities"
+ENTRY_RUNS = "runs"
+ENTRY_PROTOCOLS = "protocols"
+ENTRY_RUN_NOTES = "run_notes"
+ENTRY_RUN_ENDS = "run_ends"
 
 
 def string_labels(labels: dict[str, Any]) -> dict[str, str]:
@@ -135,28 +139,75 @@ class ReductClient:
             raise RuntimeError("ReductStore client is not connected")
 
         record_labels = string_labels(labels)
-        ts = to_microseconds(timestamp)
         lock = self._locks.setdefault(entry, asyncio.Lock())
 
         async with lock:
-            for _ in range(100):
-                try:
-                    await self._bucket.write(
-                        entry,
-                        data,
-                        timestamp=ts,
-                        labels=record_labels,
-                        content_type="application/json",
-                    )
-                    return True
-                except ReductError as exc:
-                    if exc.status_code != 409:
-                        raise
-                async with self._bucket.read(entry, timestamp=ts, head=True) as record:
-                    if all(record.labels.get(k) == record_labels.get(k) for k in key):
-                        return False
-                ts += 1
+            return await self._write_once(entry, data, timestamp, record_labels, key)
 
-            raise RuntimeError(
-                f"Could not find a unique timestamp for entry '{entry}'"
-            )
+    async def write_first(
+        self,
+        entry: str,
+        data: bytes,
+        timestamp: datetime,
+        labels: dict[str, Any],
+        key: tuple[str, ...],
+    ) -> bool:
+        """Write a record unless the entry already has one with the same `key`
+        labels at ANY timestamp (returns False then): the first record wins.
+
+        For run starts (one per run_id, including the reused "manual" run ID)
+        and protocols (one per sha256). Checked and written under the entry
+        lock; concurrent logger replicas could still both write.
+        """
+        if self._bucket is None:
+            raise RuntimeError("ReductStore client is not connected")
+
+        record_labels = string_labels(labels)
+        lock = self._locks.setdefault(entry, asyncio.Lock())
+
+        async with lock:
+            if await self.exists(entry, {k: record_labels[k] for k in key}):
+                return False
+            return await self._write_once(entry, data, timestamp, record_labels, key)
+
+    async def exists(self, entry: str, labels: dict[str, str]) -> bool:
+        """True if `entry` has a record with all these label values."""
+        when = {f"&{k}": {"$eq": v} for k, v in labels.items()}
+        try:
+            async for _ in self._bucket.query(entry, when={**when, "$limit": 1}, head=True):
+                return True
+        except ReductError as exc:
+            if exc.status_code != 404:  # entry not created yet
+                raise
+        return False
+
+    async def _write_once(
+        self,
+        entry: str,
+        data: bytes,
+        timestamp: datetime,
+        record_labels: dict[str, str],
+        key: tuple[str, ...],
+    ) -> bool:
+        ts = to_microseconds(timestamp)
+        for _ in range(100):
+            try:
+                await self._bucket.write(
+                    entry,
+                    data,
+                    timestamp=ts,
+                    labels=record_labels,
+                    content_type="application/json",
+                )
+                return True
+            except ReductError as exc:
+                if exc.status_code != 409:
+                    raise
+            async with self._bucket.read(entry, timestamp=ts, head=True) as record:
+                if all(record.labels.get(k) == record_labels.get(k) for k in key):
+                    return False
+            ts += 1
+
+        raise RuntimeError(
+            f"Could not find a unique timestamp for entry '{entry}'"
+        )

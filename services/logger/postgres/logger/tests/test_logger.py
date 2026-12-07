@@ -329,6 +329,8 @@ def all_streams(retention=RetentionPolicy.INTEREST, entity_retention=RetentionPo
     streams = {s: stream_info(sub, retention) for s, (sub, _, _) in main.SUBSCRIPTIONS.items()}
     streams["ENTITY_EVENTS"] = SimpleNamespace(config=SimpleNamespace(
         subjects=["puda.entity.link", "puda.entity.add"], retention=entity_retention))
+    streams["RUN_EVENTS"] = SimpleNamespace(config=SimpleNamespace(
+        subjects=["puda.run.start", "puda.run.note", "puda.run.end"], retention=entity_retention))
     return streams
 
 
@@ -336,7 +338,7 @@ async def test_check_streams_ok_uses_stream_info_only():
     svc = service()
     svc.js = mock_js(all_streams())
     await svc.check_streams()
-    assert svc.js.stream_info.await_count == 3
+    assert svc.js.stream_info.await_count == 4
     assert_streams_untouched(svc.js)
 
 
@@ -364,6 +366,7 @@ async def test_check_streams_retention_mismatch_is_logged_and_left(caplog):
     await svc.check_streams()
     assert "RESPONSE_QUEUE retention is" in caplog.text and "expected interest" in caplog.text
     assert "ENTITY_EVENTS retention is" in caplog.text and "expected interest" in caplog.text
+    assert "RUN_EVENTS retention is" in caplog.text
     assert_streams_untouched(svc.js)
 
 

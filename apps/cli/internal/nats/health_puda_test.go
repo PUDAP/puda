@@ -101,7 +101,7 @@ func TestPUDAResourceSingleReplicaInClusterIsDegraded(t *testing.T) {
 		t.Fatalf("status=%s puda=%+v", report.Status, report.PUDA)
 	}
 	issues := BuildIssues(report)
-	if len(issues) != 1 || issues[0].Code != "puda_resources_under_replicated" || strings.Count(issues[0].Target, ",") != 4 || !strings.Contains(issues[0].NextStep, "REPLICAS=3 ./setup_streams.sh") {
+	if len(issues) != 1 || issues[0].Code != "puda_resources_under_replicated" || strings.Count(issues[0].Target, ",") != 6 || !strings.Contains(issues[0].NextStep, "REPLICAS=3 ./setup_streams.sh") {
 		t.Fatalf("issues=%s first=%+v", issueCodes(issues), issues[0])
 	}
 	// A standalone server with one replica is the normal single-node layout.
@@ -261,7 +261,7 @@ func TestPUDAResourceMinorityReplicasIsNoQuorum(t *testing.T) {
 	streams := allStreams(3, &natsio.ClusterInfo{Leader: "nats1", Replicas: []*natsio.PeerInfo{{Name: "nats2", Offline: true}, {Name: "nats3", Offline: true}}})
 	report := applyPUDAHealth(okReport("puda"), checkPUDAResources(streams))
 	issues := BuildIssues(report)
-	if report.Status != HealthUnhealthy || len(issues) != 1 || issues[0].Code != "puda_resource_no_quorum" || strings.Count(issues[0].Target, ",") != 4 || !strings.Contains(issues[0].Detail, "nats2, nats3") {
+	if report.Status != HealthUnhealthy || len(issues) != 1 || issues[0].Code != "puda_resource_no_quorum" || strings.Count(issues[0].Target, ",") != 6 || !strings.Contains(issues[0].Detail, "nats2, nats3") {
 		t.Fatalf("status=%s issues=%+v", report.Status, issues)
 	}
 }

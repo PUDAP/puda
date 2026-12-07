@@ -12,7 +12,8 @@ compatibility with 0.1.x setups (CLI 0.1.x, SDK 0.0.x).
   and telemetry are now dropped as invalid.
 - The `nats-stream-init` compose service is gone. Provision streams with
   `infra/nats/jetstream/setup_streams.sh`; the logger never updates or deletes
-  them (it only creates a missing response or `ENTITY_EVENTS` stream, with a warning).
+  them (it only creates a missing response, `ENTITY_EVENTS` or `RUN_EVENTS` stream,
+  with a warning).
 - Immediate commands are recorded from `RESPONSE_IMMEDIATE` only; the logger no
   longer subscribes to `puda.*.cmd.*`. The `version` handling is replaced by the
   `protocol_version` label.
@@ -30,6 +31,10 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `stream__<machine_id>__<name>` | `puda.<machine_id>.tlm.stream.<name>` | Named telemetry streams, one entry per machine and stream |
 | `entity_links` | `puda.entity.link` | Entity links (§12.1), one record per `link_id` |
 | `entities` | `puda.entity.add` | Entity registry versions (§12.1), one record per `(entity_id, version)` |
+| `runs` | `puda.run.start` | Run starts (§12.2), one record per `run_id` (the first start wins) |
+| `protocols` | `puda.run.start` | Exact protocol command lists (`commands_json`), one record per `sha256` |
+| `run_notes` | `puda.run.note` | Run notes (§12.2), one record per `note_id` |
+| `run_ends` | `puda.run.end` | Run ends (§12.2), one record per `(run_id, ended_at)` |
 
 ### `commands` labels
 
@@ -102,6 +107,80 @@ async with Client("http://localhost:8383", api_token="reduct") as client:
         print(record.labels["link_id"], record.labels["role"], await record.read_all())
 ```
 
+### `runs`, `protocols`, `run_notes` and `run_ends`
+
+Run events (§12.2) arrive from `RUN_EVENTS`. A payload must have exactly the
+contract's keys (no extra keys, at every level) with valid types: `Z`
+timestamps, a non-empty `run_id`, a lowercase UUIDv7 `note_id`, non-empty note
+`text`, `status` one of `completed`/`failed`/`aborted`, an integer or null
+`last_step`, and a `protocol` object or null (manual runs). For a protocol the
+logger recomputes SHA-256 over the UTF-8 bytes of `commands_json`; a mismatch,
+like any invalid payload, is terminated and nothing is stored.
+
+| Entry | Record time | Body | Labels | One record per |
+|---|---|---|---|---|
+| `runs` | `started_at` | the start event JSON | `run_id`, `project_id`, `protocol_id`, `protocol_sha256` (protocol labels absent for manual runs) | `run_id` |
+| `protocols` | `started_at` of the first run that carried it | `commands_json`, the exact bytes that were hashed | `sha256`, `run_id` (that first run) | `sha256` |
+| `run_notes` | `noted_at` | the note event JSON | `run_id`, `note_id` | `note_id` |
+| `run_ends` | `ended_at` | the end event JSON | `run_id`, `ended_at` (exact string), `status`, `last_step` | `(run_id, ended_at)` |
+
+`project_id` and `protocol_id` labels store commas as `;`. `runs` and
+`protocols` are written only if no record in the entry has the same `run_id` /
+`sha256` label yet (a label query, then a write, under the entry lock), so a
+redelivered start, a protocol used by many runs and the `manual` run ID reused by
+every manual session are stored once; the first start received wins. (Two
+replicas of this logger racing on the same new run could each write it once.)
+`run_notes` and `run_ends` use the same 409 read-back de-duplication as entity
+events; `ended_at` is a label so two ends in the same microsecond stay distinct,
+and every manual session's end is kept. Events are accepted in any order: a note
+or end may be stored before its start.
+
+ReductStore has no joins: read the entries and combine them in the client.
+Everything about run X, and all runs of these exact commands, with reduct-py:
+
+```python
+import json
+
+from reduct import Client, ReductError
+
+
+async def records(bucket, entry, when):
+    """Decoded JSON bodies in time order; [] if the entry does not exist yet."""
+    try:
+        return [json.loads(await r.read_all()) async for r in bucket.query(entry, when=when)]
+    except ReductError as exc:
+        if exc.status_code == 404:
+            return []
+        raise
+
+
+async def run_context(bucket, run_id):
+    """Start, exact protocol commands, notes, ends and command log of one run."""
+    by_run = {"&run_id": {"$eq": run_id}}
+    starts = await records(bucket, "runs", by_run)
+    start = starts[0] if starts else None
+    commands = None
+    if start and start["protocol"]:
+        by_sha = {"&sha256": {"$eq": start["protocol"]["sha256"]}}
+        commands = (await records(bucket, "protocols", by_sha))[0]
+    notes = await records(bucket, "run_notes", by_run)
+    ends = await records(bucket, "run_ends", by_run)
+    log = await records(bucket, "commands", by_run)
+    return start, commands, notes, ends, log
+
+
+async def runs_of(bucket, sha256):
+    """Starts of every run that executed exactly these commands (protocol sha256)."""
+    return await records(bucket, "runs", {"&protocol_sha256": {"$eq": sha256}})
+
+
+async def main():
+    async with Client("http://localhost:8383", api_token="reduct") as client:
+        bucket = await client.get_bucket("puda")
+        print(await run_context(bucket, "run-1"))
+        print(await runs_of(bucket, "<64 lowercase hex characters>"))
+```
+
 Commands and responses must be protocol 1.0 envelopes (`header` and `command`
 objects; responses also `response`). Telemetry must use the `{timestamp, data:
 {...}}` wrapper (§12). Anything else is logged and dropped (JetStream
@@ -129,7 +208,9 @@ Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on th
 
 Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way; a missing one is created with the settings of `infra/nats/jetstream/streams/ENTITY_EVENTS.json` (interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and a warning. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
 
-Durable names are `reductstore_logger_resp_queue`, `reductstore_logger_resp_immediate` and `reductstore_logger_entity_events` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
+Run events (`puda.run.start`, `puda.run.note`, `puda.run.end`) use the durable push consumer `reductstore_logger_run_events` (filter `puda.run.*`) on the provisioned `RUN_EVENTS` stream, checked and created (from `infra/nats/jetstream/streams/RUN_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and handled exactly like entity events.
+
+Durable names are `reductstore_logger_resp_queue`, `reductstore_logger_resp_immediate`, `reductstore_logger_entity_events` and `reductstore_logger_run_events` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
 
 Telemetry (`puda.*.tlm.health`, `puda.*.tlm.stream.>`) uses core NATS subscriptions.
 

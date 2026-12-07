@@ -35,6 +35,10 @@ func runEntityUnlink(cmd *cobra.Command, args []string) error {
 		result.Error = entityErr(entityInvalidInput, "--link is required")
 		return result.write(cmd.OutOrStdout())
 	}
+	if err := requireNATSProfile(); err != nil {
+		result.Error = entityErr(entityNoNATS, "%v", err)
+		return result.write(cmd.OutOrStdout())
+	}
 	store, err := db.Connect()
 	if err != nil {
 		result.Error = entityErr(entityDBError, "%v", err)
@@ -56,7 +60,7 @@ func runEntityUnlink(cmd *cobra.Command, args []string) error {
 	}
 	result.Results = append(result.Results, item)
 	if outcome.Status == db.EntityCreated {
-		result.publish([]entityEvent{{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link}})
+		result.publish(store, []entityEvent{{Subject: pudanats.EntityLinkSubject, MsgID: outcome.Link.LinkID, Payload: outcome.Link}})
 	}
 	return result.write(cmd.OutOrStdout())
 }

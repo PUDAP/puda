@@ -60,3 +60,51 @@ CREATE TABLE IF NOT EXISTS entity_link (
 
 CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at);
 CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id);
+
+-- 4. RUN EVENTS (Edge Protocol 1.0 §12.2), from RUN_EVENTS
+-- puda.run.start fills in the run row (the first start wins; a row may exist
+-- first as a bare placeholder, since events can arrive in any order).
+ALTER TABLE run ADD COLUMN IF NOT EXISTS started_at TIMESTAMP;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS user_id TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS steps TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS project_id TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS project_name TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS project_description TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_id TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_description TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS protocol_sha256 TEXT;
+CREATE INDEX IF NOT EXISTS idx_run_protocol_sha256 ON run(protocol_sha256);
+
+-- Exact protocol command lists, stored once per sha256 (SHA-256 of the UTF-8
+-- bytes of commands_json, verified by the logger). TEXT keeps the exact bytes.
+CREATE TABLE IF NOT EXISTS protocol (
+    sha256 TEXT PRIMARY KEY,
+    commands_json TEXT NOT NULL,
+    first_seen TIMESTAMP NOT NULL
+);
+
+-- Notes from puda.run.note.
+CREATE TABLE IF NOT EXISTS run_note (
+    note_id UUID PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES run(run_id),
+    noted_at TIMESTAMP NOT NULL,
+    username TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_note_run ON run_note(run_id, noted_at);
+
+-- Ends from puda.run.end, one row per (run_id, ended_at): the reused "manual"
+-- run ID keeps every session's end.
+CREATE TABLE IF NOT EXISTS run_end (
+    run_id TEXT NOT NULL REFERENCES run(run_id),
+    ended_at TIMESTAMP NOT NULL,
+    username TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'aborted')),
+    error TEXT,
+    last_step BIGINT,
+    PRIMARY KEY (run_id, ended_at)
+);

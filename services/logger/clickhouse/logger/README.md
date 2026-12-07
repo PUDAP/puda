@@ -77,6 +77,7 @@ Do not share full Compose config/inspect output; it includes environment secrets
 | `puda.*.cmd.response.queue` | `RESPONSE_QUEUE`, durable/group `clickhouse_logger_responses_queue` |
 | `puda.*.cmd.response.immediate` | `RESPONSE_IMMEDIATE`, durable/group `clickhouse_logger_responses_immediate` |
 | `puda.entity.link`, `puda.entity.add` | `ENTITY_EVENTS` (filter `puda.entity.>`), durable/group `clickhouse_logger_entity_events` |
+| `puda.run.start`, `puda.run.note`, `puda.run.end` | `RUN_EVENTS` (filter `puda.run.>`), durable/group `clickhouse_logger_run_events` |
 
 Immediate commands (`cmd.immediate`) are core request/reply answered by the
 edge, and are never subscribed to (nor `cmd.ping` or `update`): any other
@@ -87,11 +88,11 @@ command. No command WorkQueue consumer is attached or acknowledged. Queue groups
 response delivery subjects (`puda.logger.clickhouse.deliver.*`) are independent
 of InfluxDB/ReductStore, so other backends still receive their own copies.
 Replicas of this backend share its groups/durables to balance work.
-`RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE` and `ENTITY_EVENTS` belong to the provisioner
+`RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE`, `ENTITY_EVENTS` and `RUN_EVENTS` belong to the provisioner
 (`infra/nats/jetstream/setup_streams.sh`); the logger never updates or deletes a
 stream. A missing stream is created with the spec settings (responses: interest
-retention, file storage, 24-hour max age; `ENTITY_EVENTS`: interest retention, file
-storage, 30-day max age, 2-minute duplicate window) and a warning that the broker
+retention, file storage, 24-hour max age; `ENTITY_EVENTS` and `RUN_EVENTS`: interest
+retention, file storage, 30-day max age, 2-minute duplicate window) and a warning that the broker
 is unprovisioned.
 An existing stream must carry the expected subject and must not be WorkQueue
 (fails closed: logging must not compete with machine consumers); any other
@@ -142,6 +143,31 @@ keyed on the event identity, so redeliveries and publish retries collapse only
 at merge time: query with `FINAL` or `argMax`. See the
 [query examples](../server/README.md#query-examples).
 
+## Run events
+
+`puda.run.start`, `puda.run.note` and `puda.run.end` (Edge Protocol 1.0 §12.2)
+arrive from `RUN_EVENTS` and use the same E2EE path (subject AAD) and
+write-then-ACK, NAK-on-write-failure rule. Each payload must have exactly the
+contract's keys with valid types: UTC timestamps, a non-empty `run_id`, a
+lowercase UUIDv7 `note_id`, non-empty note `text`, `status` one of
+`completed`/`failed`/`aborted`, `last_step` an int64 or null, and for a start a
+`project` object and a `protocol` object or null (manual runs). For a protocol
+the logger recomputes SHA-256 over the UTF-8 bytes of `commands_json`; a
+mismatch, like any invalid payload, is TERMinated and nothing is stored.
+
+| Event | Table | De-duplicated on |
+|---|---|---|
+| `puda.run.start` | `runs` (+ `protocols` when it has a protocol) | `run_id` (first received start wins, by logger-set `received_at`); `protocols` on `sha256` |
+| `puda.run.note` | `run_notes` | `(run_id, noted_at, note_id)` |
+| `puda.run.end` | `run_ends` | `(run_id, ended_at)` |
+
+Events are accepted in any order (a note or end may precede its start). The
+`manual` run ID is reused by every manual session: one `runs` row (the first
+start received, even if a later-received start has an earlier `started_at`),
+all notes, and one `run_ends` row per end. Tables are `ReplacingMergeTree`:
+query with `FINAL`. See the [query examples](../server/README.md#query-examples)
+for "everything about run X" and "all runs of these exact commands".
+
 ## Schema and timestamps
 
 `puda.command_logs` keeps commands and responses together, exposing
@@ -172,18 +198,24 @@ Supported timestamps are nonnegative Int64 nanoseconds (1970 through April
 provision retention/backups explicitly. `received_ns` records receipt time.
 
 `CLICKHOUSE_COMMAND_TABLE`, `CLICKHOUSE_TELEMETRY_TABLE`,
-`CLICKHOUSE_ENTITY_LINK_TABLE` and `CLICKHOUSE_ENTITY_TABLE` default to
-`command_logs`, `telemetry`, `entity_links` and `entities`. They must differ. The retired `CLICKHOUSE_TABLE`
+`CLICKHOUSE_ENTITY_LINK_TABLE`, `CLICKHOUSE_ENTITY_TABLE`, `CLICKHOUSE_RUN_TABLE`,
+`CLICKHOUSE_PROTOCOL_TABLE`, `CLICKHOUSE_RUN_NOTE_TABLE` and
+`CLICKHOUSE_RUN_END_TABLE` default to `command_logs`, `telemetry`,
+`entity_links`, `entities`, `runs`, `protocols`, `run_notes` and `run_ends`.
+They must differ. The retired `CLICKHOUSE_TABLE`
 is rejected, even if empty. The 1.0 schema needs a fresh database; see
 [MIGRATION.md](../server/MIGRATION.md). `--healthcheck` fails against a pre-1.0
 `command_logs` table (no `protocol_version` column) and against a table missing
 the additive `command_id` column; run `server/initdb/002-split-events.sql` once (see
 [MIGRATION.md](../server/MIGRATION.md)) before starting this logger version. It
-also fails until the entity tables exist (`server/initdb/003-entities.sql`).
+also fails until the entity tables (`server/initdb/003-entities.sql`) and run
+tables (`server/initdb/004-runs.sql`) exist.
 
-A mixed batch makes two independent synchronous INSERTs, commands first. There
-is no cross-table transaction. If the second insert fails, responses are NAKed
-even if commands already persisted; redelivery can duplicate those responses.
+A mixed batch makes one independent synchronous INSERT per table (commands,
+telemetry, entity links, entities, protocols, runs, run notes, run ends, in that
+order; protocols before the runs that reference them). There is no cross-table
+transaction. If a later insert fails, the durable messages of the batch are NAKed
+even if earlier tables already persisted; redelivery can duplicate those rows.
 An empty batch issues no INSERT. Fingerprints are not uniqueness constraints.
 
 ## TLS + E2EE and rotation
@@ -203,7 +235,7 @@ The SDK validates AES-GCM subject AAD. The logger reads encrypted
 `E2E_KEYRING/current`, adopts and persists rotations, polls every 2 seconds, keeps
 the previous key during the rotation window and drops it when the KV key is
 removed. A missing KV bucket leaves the existing keyring untouched. NATS
-permissions must allow these KV reads, response and `ENTITY_EVENTS` `STREAM.INFO` and consumer
+permissions must allow these KV reads, response, `ENTITY_EVENTS` and `RUN_EVENTS` `STREAM.INFO` and consumer
 management (stream creation only on an unprovisioned broker).
 
 ## Tests (no production connections)
