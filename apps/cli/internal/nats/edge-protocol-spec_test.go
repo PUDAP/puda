@@ -7,6 +7,7 @@ package nats
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -301,4 +302,57 @@ func TestCLIPayloadsMatchSpecSchemas(t *testing.T) {
 		EncryptKID: kidHex(kidFor(bytes.Repeat([]byte{0x11}, 32))),
 	})
 	validateSpec(t, specSchema(t, "keyring-record"), "CLI keyring record", record)
+}
+
+// TestSpecRunEventExamples validates the §12.2 examples, checks each start's
+// sha256 against the bytes of commands_json, and mutates every example so a
+// schema that stops requiring a field or starts accepting unknown keys fails.
+func TestSpecRunEventExamples(t *testing.T) {
+	for name, pattern := range map[string]string{"run-start": "run-start-*.json", "run-note": "run-note*.json", "run-end": "run-end-*.json"} {
+		schema := specSchema(t, name)
+		required := jsonValue(t, specFile(t, "schemas", name+".schema.json")).(map[string]any)["required"].([]any)
+		for _, path := range specExamples(t, pattern) {
+			label := filepath.Base(path)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validateSpec(t, schema, label, data)
+			example := jsonValue(t, data).(map[string]any)
+			if protocol, ok := example["protocol"].(map[string]any); ok {
+				sum := sha256.Sum256([]byte(protocol["commands_json"].(string)))
+				if hex.EncodeToString(sum[:]) != protocol["sha256"] {
+					t.Errorf("%s: sha256 is not the SHA-256 of commands_json", label)
+				}
+			}
+			mutants := map[string]map[string]any{"unknown key": cloneWith(example, "extra", true)}
+			for _, key := range required {
+				mutant := cloneWith(example, "", nil)
+				delete(mutant, key.(string))
+				mutants["without "+key.(string)] = mutant
+			}
+			for _, key := range []string{"started_at", "noted_at", "ended_at"} {
+				if _, ok := example[key]; ok {
+					mutants["millisecond "+key] = cloneWith(example, key, "2026-12-04T05:00:00.123Z")
+				}
+			}
+			for what, mutant := range mutants {
+				instance, _ := jsonschema.UnmarshalJSON(bytes.NewReader(mustJSON(mutant)))
+				if schema.Validate(instance) == nil {
+					t.Errorf("%s %s: schema accepts it", label, what)
+				}
+			}
+		}
+	}
+}
+
+func cloneWith(object map[string]any, key string, value any) map[string]any {
+	out := make(map[string]any, len(object)+1)
+	for k, v := range object {
+		out[k] = v
+	}
+	if key != "" {
+		out[key] = value
+	}
+	return out
 }

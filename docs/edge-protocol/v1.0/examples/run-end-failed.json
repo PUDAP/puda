@@ -1,0 +1,9 @@
+{
+  "run_id": "7d0c9a7e-3c2b-4b8e-9a51-2f7e6d1c0b44",
+  "ended_at": "2026-12-04T05:03:00.000000000Z",
+  "username": "zhao",
+  "user_id": "3f6c2a10-5b7e-4d2a-9c1e-8a4b6d2f0e11",
+  "status": "failed",
+  "error": "command 3/3 failed: queued command failed: potentiostat not connected",
+  "last_step": 3
+}

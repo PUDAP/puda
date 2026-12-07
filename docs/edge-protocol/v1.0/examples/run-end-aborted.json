@@ -1,0 +1,9 @@
+{
+  "run_id": "manual",
+  "ended_at": "2026-12-04T06:30:00.250000000Z",
+  "username": "zhao",
+  "user_id": "3f6c2a10-5b7e-4d2a-9c1e-8a4b6d2f0e11",
+  "status": "aborted",
+  "error": null,
+  "last_step": null
+}

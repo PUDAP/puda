@@ -1,0 +1,18 @@
+{
+  "run_id": "7d0c9a7e-3c2b-4b8e-9a51-2f7e6d1c0b44",
+  "started_at": "2026-12-04T05:00:00.123456789Z",
+  "username": "zhao",
+  "user_id": "3f6c2a10-5b7e-4d2a-9c1e-8a4b6d2f0e11",
+  "steps": "1-3",
+  "project": {
+    "project_id": "0b9c6a52-1f4e-4c1d-8f3a-6e2d7b5a9c10",
+    "name": "electrode-screening",
+    "description": "CV screening of coated electrodes"
+  },
+  "protocol": {
+    "protocol_id": "cv-screen",
+    "description": "Move to A1, settle, run one CV cycle",
+    "sha256": "b323432a3cb77f4e4f0f475fb53309febaabc6efc6448a751c7e6a79fee1bbc4",
+    "commands_json": "[{\"name\":\"move_electrode\",\"params\":{\"deck_slot\":\"A2\",\"well_name\":\"A1\"},\"step_number\":1,\"machine_id\":\"first\"},{\"name\":\"wait\",\"params\":{\"seconds\":5},\"step_number\":2,\"machine_id\":\"\"},{\"name\":\"CV\",\"params\":{\"cycles\":1,\"voltage_max\":0.1,\"voltage_min\":-0.1},\"kwargs\":{\"channels\":[0]},\"step_number\":3,\"machine_id\":\"biologic\"}]"
+  }
+}
