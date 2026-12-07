@@ -339,9 +339,11 @@ func testProtocolRunSignal(t *testing.T, signal syscall.Signal) {
 
 func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 	nc := runEventsBroker(t, false) // no RUN_EVENTS stream
-	ackWait, backoff := eventPublishAckWait, eventPublishBackoff
-	eventPublishAckWait, eventPublishBackoff = 300*time.Millisecond, 10*time.Millisecond
-	t.Cleanup(func() { eventPublishAckWait, eventPublishBackoff = ackWait, backoff })
+	ackWait, backoff, backoffCap, budget := eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget
+	eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget = 300*time.Millisecond, 10*time.Millisecond, 20*time.Millisecond, time.Second
+	t.Cleanup(func() {
+		eventPublishAckWait, eventPublishBackoff, eventPublishBackoffCap, eventPublishBudget = ackWait, backoff, backoffCap, budget
+	})
 	edge := startFakeEdge(t, nc, successResponse)
 	protocol := runEventsProtocol()
 	err := RunProtocol(&protocol, nil, nil)
@@ -365,5 +367,19 @@ func TestProtocolRunStartPublishFailureSendsNoMachineCommand(t *testing.T) {
 	}
 	if status != db.RunFailed || !strings.Contains(errText, RunEventsStream) {
 		t.Fatalf("local run %s %q", status, errText)
+	}
+}
+
+func TestJitteredBackoffStaysWithinItsCap(t *testing.T) {
+	for attempt := 1; attempt <= 40; attempt++ {
+		limit := eventPublishBackoffCap
+		if attempt < 6 && eventPublishBackoff<<(attempt-1) < limit {
+			limit = eventPublishBackoff << (attempt - 1)
+		}
+		for i := 0; i < 50; i++ {
+			if wait := jitteredBackoff(attempt); wait < 0 || wait > limit {
+				t.Fatalf("attempt %d: wait %s outside [0, %s]", attempt, wait, limit)
+			}
+		}
 	}
 }
