@@ -105,9 +105,9 @@ var rootCmd = &cobra.Command{
 		// The `update` command already performs its own fresh version check
 		// and prints its own result, so skip the background notifier to
 		// avoid printing a stale "update available" notice right after the
-		// update has just been applied. Healthcheck is a self-contained machine
-		// report: do not add unrelated network delays or stderr notices.
-		if cmd.Name() == "update" || cmd == healthcheckCmd {
+		// update has just been applied. Healthcheck and entity commands print
+		// one JSON result: do not add unrelated network delays or stderr notices.
+		if cmd.Name() == "update" || cmd == healthcheckCmd || cmd.Parent() == entityCmd {
 			return
 		}
 		update.CheckForUpdateInBackground(Version, &notifyWg, &noticeOutput)
@@ -127,7 +127,7 @@ func Execute() error {
 		fmt.Fprint(os.Stderr, noticeOutput)
 	}
 	if err != nil {
-		var reported *healthcheckReportedError
+		var reported *reportedError
 		if errors.As(err, &reported) {
 			return err
 		}
@@ -212,4 +212,5 @@ func init() {
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(dbCmd)
 	rootCmd.AddCommand(healthcheckCmd)
+	rootCmd.AddCommand(entityCmd)
 }

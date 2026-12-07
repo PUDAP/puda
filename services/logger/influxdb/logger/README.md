@@ -16,6 +16,8 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | `commands` | `puda.*.cmd.queue` (queued requests), `puda.*.cmd.response.*` (responses) | Command/response log |
 | `telemetry` | `puda.*.tlm.health` | Machine health metrics (`cpu`, `mem`, `temp`), stored as a **60s mean** per machine |
 | `telemetry_stream` | `puda.*.tlm.stream.>` | Driver telemetry samples, stored individually without averaging |
+| `entity_link` | `puda.entity.link` | Append-only links between entities and runs (spec §12.1) |
+| `entity` | `puda.entity.add` | Append-only `puda:` registry versions (spec §12.1) |
 
 ### `commands` fields and tags
 
@@ -67,6 +69,49 @@ historical rows. New samples populate `data`, leaving those old columns null;
 historical rows are not backfilled. No table deletion is needed, provided an
 existing `data` column is absent or already a string field (not a tag).
 
+### `entity_link` and `entity` fields and tags
+
+Entity events (spec §12.1) arrive from the `ENTITY_EVENTS` stream. A payload that
+fails the schema (missing key, bad ID, UUID or timestamp, unknown `role`/`source`,
+non-`puda:` registry ID) is terminated and not stored.
+
+| Measurement | Kind | Name | Source |
+|---|---|---|---|
+| `entity_link` | time | | `linked_at` (ns) |
+| `entity_link` | tag | `link_id`, `entity_id`, `role`, `run_id`, `source` | same-named keys |
+| `entity_link` | tag | `machine_id` | `machine_id` (when set) |
+| `entity_link` | field | `retracts` | retracted `link_id`, `""` when null |
+| `entity_link` | field | `command_id`, `username` | same-named keys (when set) |
+| `entity` | time | | `created_at` (ns) |
+| `entity` | tag | `entity_id`, `kind` | same-named keys |
+| `entity` | field | `version` | integer |
+| `entity` | field | `attributes` | JSON string of the `attributes` object |
+| `entity` | field | `label`, `username` | same-named keys (when set) |
+
+An InfluxDB point with the same measurement, tags and time overwrites the earlier
+one, and the conversion is deterministic, so redelivered or republished events are
+stored once. `link_id` is a tag, like `command_id` in `commands`: two different
+links with the same `linked_at` and context (for example two scans in the same
+second, or a retraction with the original's time) stay separate rows. Every link is
+then its own series; InfluxDB 3 handles this, and link volume is small compared to
+telemetry. A registry version is identified by `entity_id` and `created_at`.
+
+A link is active when its `retracts` is `""` and no other row retracts its
+`link_id`. Active links of an entity (SQL):
+
+```sql
+SELECT l.time, l.link_id, l.role, l.run_id, l.machine_id, l.command_id, l.source, l.username
+FROM entity_link l
+WHERE l.entity_id = 'puda:S-0412'
+  AND l.retracts = ''
+  AND l.link_id NOT IN (
+    SELECT retracts FROM entity_link WHERE entity_id = 'puda:S-0412' AND retracts <> ''
+  )
+ORDER BY l.time
+```
+
+The current registry version is the row with the highest `version` for an `entity_id`.
+
 ### `telemetry` fields and tags
 
 The current SDK publishes host health every 5 seconds by default. Telegraf keeps that live subscription but **writes one aggregated point per machine per 60s** (`aggregators.basicstats` with `stats = ["mean"]` and `drop_original = true`). A rename processor removes the `_mean` suffix so field names stay `cpu` / `mem` / `temp`. Grafana queries do not need to change, but resolution is 1 minute and points appear shortly after each window closes.
@@ -101,11 +146,16 @@ machines' WorkQueue consumers. Health and driver telemetry also use core NATS.
 Command **responses** use shared durable push queue consumers on `RESPONSE_QUEUE`
 and `RESPONSE_IMMEDIATE`. Durable names and queue groups remain
 `puda_logger_cmd_responses_queue` and `puda_logger_cmd_responses_immediate`.
+**Entity events** use `puda_logger_entity_events` on `ENTITY_EVENTS` (filter
+`puda.entity.*`, both `link` and `add`), with the same acknowledgment, E2E and
+termination handling.
 The subscriber never subscribes to `cmd.immediate`, `cmd.ping` or `update` subjects.
 
-The response streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`,
-§5): interest retention, file storage, 24h max age. The subscriber never updates or
-deletes a stream. On startup it checks both streams with `STREAM.INFO`:
+The streams belong to the provisioner (`infra/nats/jetstream/setup_streams.sh`,
+§5): the response streams use interest retention, file storage and a 24h max age;
+`ENTITY_EVENTS` uses interest retention, file storage, a 30-day max age and a 2-minute
+duplicate window. The subscriber never updates or deletes a stream. On startup it
+checks all three streams with `STREAM.INFO`:
 
 - Missing: creates it with those settings and logs that the broker is unprovisioned.
 - Wrong subject or workqueue retention: refuses to start (acknowledging would delete
@@ -115,7 +165,8 @@ deletes a stream. On startup it checks both streams with `STREAM.INFO`:
 It creates or updates only its own consumers, preserving existing delivery subjects
 and acknowledgment positions, and sets the configurable acknowledgment window.
 
-Responses published while the logger is offline are replayed within the 24h max age.
+Responses published while the logger is offline are replayed within the 24h max age;
+entity events within 30 days.
 Acknowledgment follows stdout handoff, **not confirmation of an InfluxDB write**.
 Crashes or exhausted Telegraf buffers can still lose data, and redelivery can produce
 duplicates. Core command requests, health, and driver telemetry remain live-only.

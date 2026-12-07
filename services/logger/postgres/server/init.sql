@@ -29,3 +29,34 @@ CREATE INDEX IF NOT EXISTS idx_command_log_run_id ON command_log(run_id);
 CREATE INDEX IF NOT EXISTS idx_command_log_step_number ON command_log(step_number);
 CREATE INDEX IF NOT EXISTS idx_command_log_created_at ON command_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_command_log_command_id ON command_log(command_id);
+
+-- 3. ENTITY EVENTS (Edge Protocol 1.0 §12.1), append-only
+-- Registry versions from puda.entity.add; the highest version is current.
+CREATE TABLE IF NOT EXISTS entity (
+    entity_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT,
+    attributes JSONB NOT NULL,
+    username TEXT,
+    created_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (entity_id, version)
+);
+
+-- Links from puda.entity.link. A row with retracts set cancels the link it names
+-- (no FK on retracts: events can arrive out of order).
+CREATE TABLE IF NOT EXISTS entity_link (
+    link_id UUID PRIMARY KEY,
+    entity_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('input', 'output', 'subject', 'context')),
+    run_id TEXT NOT NULL REFERENCES run(run_id),
+    machine_id TEXT,
+    command_id TEXT,
+    source TEXT NOT NULL CHECK (source IN ('cli', 'edge', 'external')),
+    username TEXT,
+    retracts UUID,
+    linked_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_link_entity ON entity_link(entity_id, linked_at);
+CREATE INDEX IF NOT EXISTS idx_entity_link_run ON entity_link(run_id);

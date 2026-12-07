@@ -24,6 +24,11 @@ RESPONSE_STREAMS = {
     "RESPONSE_IMMEDIATE": "puda.*.cmd.response.immediate",
 }
 RESPONSE_MAX_AGE = 86400  # seconds; spec setting, used only when creating a missing stream
+# Provisioner-owned entity stream (§5, §12.1); same ownership rules as above.
+ENTITY_STREAM = "ENTITY_EVENTS"
+ENTITY_SUBJECTS = ["puda.entity.link", "puda.entity.add"]
+ENTITY_MAX_AGE = 30 * 86400  # seconds
+ENTITY_DUPLICATE_WINDOW = 120  # seconds
 
 
 @dataclass(repr=False)
@@ -35,6 +40,8 @@ class Config:
     database: str = "puda"
     command_table: str = "command_logs"
     telemetry_table: str = "telemetry"
+    entity_link_table: str = "entity_links"
+    entity_table: str = "entities"
     encrypted: bool = False
     connect_options: dict = field(default_factory=dict)
     max_ack_pending: int = 4096
@@ -145,13 +152,15 @@ class Config:
             ("DATABASE", "puda"),
             ("COMMAND_TABLE", "command_logs"),
             ("TELEMETRY_TABLE", "telemetry"),
+            ("ENTITY_LINK_TABLE", "entity_links"),
+            ("ENTITY_TABLE", "entities"),
         ):
             value = os.getenv("CLICKHOUSE_" + name, default)
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value):
                 raise ValueError(f"CLICKHOUSE_{name} must be a SQL identifier")
             identifiers[name.lower()] = value
-        if identifiers["command_table"] == identifiers["telemetry_table"]:
-            raise ValueError("Command and telemetry tables must differ")
+        if len({v for k, v in identifiers.items() if k != "database"}) != 4:
+            raise ValueError("ClickHouse tables must differ")
         return cls(
             servers=servers,
             url=url,
@@ -202,13 +211,18 @@ class ClickHouse:
             raise RuntimeError("ClickHouse request failed") from None
 
     def write(self, rows):
-        groups = {self.config.command_table: [], self.config.telemetry_table: []}
+        c = self.config
+        groups = {c.command_table: [], c.telemetry_table: [], c.entity_link_table: [], c.entity_table: []}
         for row in rows:
             kind = row["msg_type"]
             if kind in ("command", "response"):
-                groups[self.config.command_table].append(row)
+                groups[c.command_table].append(row)
             elif kind in ("telemetry", "telemetry_stream"):
-                groups[self.config.telemetry_table].append(row)
+                groups[c.telemetry_table].append(row)
+            elif kind in ("entity_link", "entity"):
+                # Routing key only; the entity tables have no msg_type column.
+                table = c.entity_link_table if kind == "entity_link" else c.entity_table
+                groups[table].append({k: v for k, v in row.items() if k != "msg_type"})
             else:
                 raise ValueError("Unsupported row type")
         for table, batch in groups.items():
@@ -240,6 +254,9 @@ class ClickHouse:
             (self.config.command_table, "protocol_version"),
             (self.config.command_table, "command_id"),
             (self.config.telemetry_table, ""),
+            # Added by server/initdb/003-entities.sql.
+            (self.config.entity_link_table, ""),
+            (self.config.entity_table, ""),
         ):
             if self.request(
                 f"SELECT count({column}) FROM `{self.config.database}`.`{table}` WHERE 0"
@@ -248,52 +265,66 @@ class ClickHouse:
 
 
 async def ensure_response_streams(js, log):
-    """Check provisioner-owned response streams; create only missing ones (§5).
-
-    Never calls STREAM.UPDATE or STREAM.DELETE. A missing stream is created with
-    the spec settings and a warning; an existing stream must carry the expected
-    subject and must not be a WorkQueue, other differences are only logged.
-    """
+    """Check provisioner-owned response streams; create only missing ones (§5)."""
     for stream, subject in RESPONSE_STREAMS.items():
-        try:
-            info = await js.stream_info(stream)
-        except NotFoundError:
-            log.warning(
-                "Response stream %s missing: broker is unprovisioned; creating it "
-                "with Edge Protocol 1.0 settings (run setup_streams.sh)",
-                stream,
-            )
-            try:
-                await js.add_stream(
-                    config=StreamConfig(
-                        name=stream,
-                        subjects=[subject],
-                        retention=RetentionPolicy.INTEREST,
-                        storage=StorageType.FILE,
-                        max_age=RESPONSE_MAX_AGE,
-                    )
-                )
-                continue
-            except Exception:
-                # Created concurrently by another process: validate it instead.
-                info = await js.stream_info(stream)
-        config = info.config
-        if subject not in (config.subjects or []):
-            raise ValueError(f"Response stream {stream} lacks subject {subject}")
-        if config.retention == RetentionPolicy.WORK_QUEUE:
-            raise ValueError(f"Response stream {stream} uses WorkQueue retention; refusing")
-        if (
-            config.retention != RetentionPolicy.INTEREST
-            or config.storage not in (None, StorageType.FILE)
-            or not config.max_age
-            or round(config.max_age) != RESPONSE_MAX_AGE
-        ):
-            log.warning(
-                "Response stream %s differs from Edge Protocol 1.0 provisioning "
-                "(interest, file, 24h max_age); leaving it unchanged",
-                stream,
-            )
+        await ensure_stream(
+            js, log, stream, [subject], RetentionPolicy.INTEREST, RESPONSE_MAX_AGE
+        )
 
+
+async def ensure_entity_stream(js, log):
+    """Check the provisioner-owned ENTITY_EVENTS stream (§5, §12.1)."""
+    await ensure_stream(
+        js, log, ENTITY_STREAM, ENTITY_SUBJECTS, RetentionPolicy.INTEREST,
+        ENTITY_MAX_AGE, ENTITY_DUPLICATE_WINDOW,
+    )
+
+
+async def ensure_stream(js, log, stream, subjects, retention, max_age, duplicate_window=0):
+    """Never calls STREAM.UPDATE or STREAM.DELETE. A missing stream is created
+    with the spec settings and a warning; an existing stream must carry the
+    expected subjects and must not be a WorkQueue, other differences are only
+    logged.
+    """
+    try:
+        info = await js.stream_info(stream)
+    except NotFoundError:
+        log.warning(
+            "Stream %s missing: broker is unprovisioned; creating it "
+            "with Edge Protocol 1.0 settings (run setup_streams.sh)",
+            stream,
+        )
+        try:
+            await js.add_stream(
+                config=StreamConfig(
+                    name=stream,
+                    subjects=list(subjects),
+                    retention=retention,
+                    storage=StorageType.FILE,
+                    max_age=max_age,
+                    duplicate_window=duplicate_window,
+                )
+            )
+            return
+        except Exception:
+            # Created concurrently by another process: validate it instead.
+            info = await js.stream_info(stream)
+    config = info.config
+    if not set(subjects) <= set(config.subjects or []):
+        raise ValueError(f"Stream {stream} lacks subjects {subjects}")
+    if config.retention == RetentionPolicy.WORK_QUEUE:
+        raise ValueError(f"Stream {stream} uses WorkQueue retention; refusing")
+    if (
+        config.retention != retention
+        or config.storage not in (None, StorageType.FILE)
+        or not config.max_age
+        or round(config.max_age) != max_age
+        or (duplicate_window and round(config.duplicate_window or 0) != duplicate_window)
+    ):
+        log.warning(
+            "Stream %s differs from Edge Protocol 1.0 provisioning; leaving it unchanged",
+            stream,
+        )
 
 
 def valid_command_id(value):
@@ -332,6 +363,70 @@ def timestamp_ns(value):
     return result
 
 
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+ENTITY_ID = r"[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}"
+
+
+def utc_datetime64(value):
+    """§12.1 UTC timestamp as ClickHouse DateTime64(9) text."""
+    match = isinstance(value, str) and re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z",
+        value,
+    )
+    if not match:
+        raise ValueError("timestamp must be UTC ISO 8601")
+    timestamp_ns(value)  # calendar and range check
+    return f"{match[1]} {match[2]}.{(match[3] or '').ljust(9, '0')}"
+
+
+def entity_row(subject, data):
+    """Validate a §12.1 entity link or registry event and map it to its table."""
+
+    def text(key, pattern=r"(?s).*", nullable=False):
+        value = data[key]
+        if value is None and nullable:
+            return ""
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            raise ValueError(f"invalid entity field {key}")
+        return value
+
+    if subject == "puda.entity.link":
+        if data["role"] not in ("input", "output", "subject", "context"):
+            raise ValueError("invalid entity role")
+        if data["source"] not in ("cli", "edge", "external"):
+            raise ValueError("invalid entity source")
+        return dict(
+            msg_type="entity_link",
+            link_id=text("link_id", UUID),
+            linked_at=utc_datetime64(data["linked_at"]),
+            entity_id=text("entity_id", ENTITY_ID),
+            role=data["role"],
+            run_id=text("run_id", r"(?s).{1,128}"),
+            machine_id=text("machine_id", r"[A-Za-z0-9_-]+", nullable=True),
+            command_id=text("command_id", r"[!-~]{1,128}", nullable=True),
+            source=data["source"],
+            username=text("username", nullable=True),
+            retracts=text("retracts", UUID, nullable=True),
+        )
+    version = data["version"]
+    if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version < 2**32:
+        raise ValueError("invalid entity version")
+    if not isinstance(data["attributes"], dict):
+        raise ValueError("entity attributes must be an object")
+    return dict(
+        msg_type="entity",
+        entity_id=text("entity_id", r"puda:[!-~]{1,128}"),
+        version=version,
+        kind=text("kind", r"(?s).{1,64}"),
+        label=text("label", r"(?s).{0,256}", nullable=True),
+        attributes=json.dumps(
+            data["attributes"], ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        ),
+        username=text("username", nullable=True),
+        created_at=utc_datetime64(data["created_at"]),
+    )
+
+
 def to_row(subject, payload):
     def reject_constant(_):
         raise ValueError("non-finite JSON number")
@@ -341,6 +436,8 @@ def to_row(subject, payload):
         raise ValueError("payload must be an object")
     # Also reject overflowing JSON numbers (1e999) and invalid UTF-8/surrogates.
     json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    if subject in ENTITY_SUBJECTS:
+        return entity_row(subject, data)
     parts = subject.split(".")
     if (
         len(parts) < 4

@@ -18,6 +18,11 @@ puda
 ├── encryption               Check or rotate payload encryption on an encrypted profile
 │   ├── rotate               Install a new lab key
 │   └── status               Show which edges have the current lab key
+├── entity                   Entity registry and run links (JSON)
+│   ├── add                  Add or update puda: registry entities (--json or --kind; --update, --dry-run)
+│   ├── link                 Link entities to a run as input/output/subject/context (--run, --json; --dry-run)
+│   ├── show <entity_id>     Show an entity, its active links, runs and one-hop lineage
+│   └── unlink               Retract a link (--link)
 ├── healthcheck              Check NATS server/cluster/gateway health (JSON; --human for text)
 ├── help                     Help about any command
 ├── init [path]              Initialize a new PUDA project (requires --name)
@@ -45,7 +50,7 @@ puda
 │   │   ├── get <key>        Read a project config value
 │   │   ├── list             List project config
 │   │   └── set <key> <value>  Set a project config value
-│   └── hash                 SHA-256 hash of project-linked DB rows (--id)
+│   └── hash                 SHA-256 hash of the project database file (--id)
 ├── protocol
 │   ├── note                 Append a UTC-stamped note (--run, --text) to a protocol run
 │   ├── run                  Run a protocol on machines via NATS

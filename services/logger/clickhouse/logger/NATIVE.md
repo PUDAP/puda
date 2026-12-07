@@ -163,6 +163,10 @@ persisted even after another backend acknowledges its own copy.
 
 ## Remaining deployment gates
 
+- Entity events (`ENTITY_EVENTS`, Edge Protocol 1.0 §12.1) are **not** ingested
+  natively; only the Python logger stores `entity_links`/`entities`. Keep it
+  running for them (or add native sources/views) before any cutover.
+
 - Native TLS chain validation and encrypted ingestion have been exercised, but
   hostname rejection FAILED on 26.10.2.103. TLS installation is blocked. Optional
   NATS authentication/ACLs and production least-privilege background MV execution

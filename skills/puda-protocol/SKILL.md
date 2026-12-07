@@ -32,6 +32,12 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 - Note timestamps are recording times, not execution times. `run.steps` stores the requested `--steps` selector, not proof of completion. For new unrestricted runs, `steps=NULL` means no selection was requested; legacy rows migrated with NULL have unknown selection. Use command logs to establish what ran.
 - Keep project-level context and legacy history in `project.md`, updating durable context when it meaningfully changes. Do not automatically import, delete, or rewrite old history.
 
+## Entities
+
+- After `puda protocol run`, link the things the run acted on (samples, parts, lots, work orders) to the returned run ID: `puda entity link --run <run_id> --json '[{"entity_id":"puda:S-0412","role":"input"},{"entity_id":"puda:S-0413","role":"output"}]'`. Roles: `input` (used or consumed), `output` (produced), `subject` (processed or measured, not consumed), `context` (work order, fixture, batch record). Add `--machine` or `--command` only when the entity was handled by one machine or command.
+- Entity IDs are `prefix:value`. Use the site's system prefix (`lims:`, `mes:`) for IDs owned elsewhere; for sites with no such system, register entities with `puda entity add --json '{"kind":"sample","label":"...","attributes":{...}}'` (the result returns a `puda:` ID). Generate `puda:<uuidv7>` IDs yourself before a call you may retry, since an omitted ID is new on every call.
+- Links are append-only: fix a wrong one with `puda entity unlink --link <link_id>`, then link again. Every entity command prints one JSON result; check `ok` and per-item `status`. `published: false` means the local write succeeded but central loggers did not get it.
+
 ## Invariants
 
 - Commands sharing a `step_number` run in parallel; never repeat a `machine_id` in that group.

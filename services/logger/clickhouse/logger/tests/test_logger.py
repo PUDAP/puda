@@ -142,7 +142,9 @@ def test_config_requires_credentials_and_validates_identifiers(monkeypatch):
     config = Config.from_env()
     assert config.database == "puda"
     assert config.command_table == "command_logs" and config.telemetry_table == "telemetry"
-    for name in ("CLICKHOUSE_COMMAND_TABLE", "CLICKHOUSE_TELEMETRY_TABLE"):
+    assert config.entity_link_table == "entity_links" and config.entity_table == "entities"
+    for name in ("CLICKHOUSE_COMMAND_TABLE", "CLICKHOUSE_TELEMETRY_TABLE",
+                 "CLICKHOUSE_ENTITY_LINK_TABLE", "CLICKHOUSE_ENTITY_TABLE"):
         with monkeypatch.context() as local:
             local.setenv(name, "bad;sql")
             with pytest.raises(ValueError):
@@ -154,6 +156,10 @@ def test_config_requires_credentials_and_validates_identifiers(monkeypatch):
     with monkeypatch.context() as local:
         local.setenv("CLICKHOUSE_COMMAND_TABLE", "same")
         local.setenv("CLICKHOUSE_TELEMETRY_TABLE", "same")
+        with pytest.raises(ValueError):
+            Config.from_env()
+    with monkeypatch.context() as local:
+        local.setenv("CLICKHOUSE_ENTITY_TABLE", "entity_links")
         with pytest.raises(ValueError):
             Config.from_env()
     for key, value in [

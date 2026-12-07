@@ -14,10 +14,11 @@ from puda import e2e
 from puda.models import NATSMessage
 
 import main
-from db_client import SCHEMA_MIGRATIONS, DatabaseClient
+from db_client import SCHEMA_MIGRATIONS, DatabaseClient, parse_entity, parse_entity_link
 from main import LoggerService, NatsConfig
 
 INIT_SQL = Path(__file__).resolve().parents[2] / "server" / "init.sql"
+EXAMPLES = Path(__file__).resolve().parents[5] / "docs" / "edge-protocol" / "v1.0" / "examples"
 SUBJECT = "puda.m1.cmd.response.queue"
 
 
@@ -290,7 +291,7 @@ async def test_connect_db_applies_migrations_before_inserts():
 
 
 def test_init_sql_has_protocol_version_and_no_legacy_version_columns():
-    sql = INIT_SQL.read_text()
+    sql = INIT_SQL.read_text().split("CREATE TABLE IF NOT EXISTS command_log")[1].split(");")[0]
     assert "protocol_version TEXT NOT NULL" in sql
     for line in sql.splitlines():
         token = line.strip().split(" ")[0]
@@ -324,11 +325,18 @@ def assert_streams_untouched(js):
     js.delete_consumer.assert_not_called()
 
 
+def all_streams(retention=RetentionPolicy.INTEREST, entity_retention=RetentionPolicy.INTEREST):
+    streams = {s: stream_info(sub, retention) for s, (sub, _, _) in main.SUBSCRIPTIONS.items()}
+    streams["ENTITY_EVENTS"] = SimpleNamespace(config=SimpleNamespace(
+        subjects=["puda.entity.link", "puda.entity.add"], retention=entity_retention))
+    return streams
+
+
 async def test_check_streams_ok_uses_stream_info_only():
     svc = service()
-    svc.js = mock_js({s: stream_info(sub) for s, (sub, _, _) in main.SUBSCRIPTIONS.items()})
+    svc.js = mock_js(all_streams())
     await svc.check_streams()
-    assert svc.js.stream_info.await_count == 2
+    assert svc.js.stream_info.await_count == 3
     assert_streams_untouched(svc.js)
 
 
@@ -352,12 +360,30 @@ async def test_check_streams_wrong_subject_is_error():
 
 async def test_check_streams_retention_mismatch_is_logged_and_left(caplog):
     svc = service()
-    svc.js = mock_js({
-        s: stream_info(sub, RetentionPolicy.LIMITS) for s, (sub, _, _) in main.SUBSCRIPTIONS.items()
-    })
+    svc.js = mock_js(all_streams(RetentionPolicy.LIMITS, RetentionPolicy.LIMITS))
     await svc.check_streams()
-    assert "expected interest" in caplog.text
+    assert "RESPONSE_QUEUE retention is" in caplog.text and "expected interest" in caplog.text
+    assert "ENTITY_EVENTS retention is" in caplog.text and "expected interest" in caplog.text
     assert_streams_untouched(svc.js)
+
+
+async def test_check_streams_missing_entity_stream_is_error_not_created():
+    svc = service()
+    streams = all_streams()
+    del streams["ENTITY_EVENTS"]
+    svc.js = mock_js(streams)
+    with pytest.raises(RuntimeError, match="ENTITY_EVENTS"):
+        await svc.check_streams()
+    assert_streams_untouched(svc.js)
+
+
+async def test_check_streams_entity_stream_missing_subject_is_error():
+    svc = service()
+    streams = all_streams()
+    streams["ENTITY_EVENTS"].config.subjects = ["puda.entity.link"]
+    svc.js = mock_js(streams)
+    with pytest.raises(RuntimeError, match="puda.entity.add"):
+        await svc.check_streams()
 
 
 async def test_subscribe_creates_durable_with_manual_ack():
@@ -489,3 +515,246 @@ def test_malformed_command_id_is_stored_as_null(bad):
     client.insert_command_log(message=NATSMessage.model_validate_json(command(command_id=bad)), command_type="queue")
     params = cursor.execute.call_args_list[-1].args[1]
     assert params["command_id"] is None and params["command_name"]
+
+
+# ---------------- Entity events (§12.1) ----------------
+
+LINK_ID = "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10"
+
+
+def example(name):
+    return json.loads((EXAMPLES / name).read_text())
+
+
+def link(**fields):
+    return json.dumps({**example("entity-link.json"), **fields}).encode()
+
+
+def entity(**fields):
+    return json.dumps({**example("entity.json"), **fields}).encode()
+
+
+@pytest.mark.parametrize("name", ["entity-link.json", "entity-link-edge.json", "entity-link-retract.json"])
+def test_spec_link_examples_are_valid(name):
+    assert parse_entity_link((EXAMPLES / name).read_bytes()) == example(name)
+
+
+def test_spec_entity_example_is_valid():
+    assert parse_entity((EXAMPLES / "entity.json").read_bytes()) == example("entity.json")
+
+
+@pytest.mark.parametrize("fields", [
+    {"link_id": "0193A8F2-7C4E-7B3A-9D1E-5F2A8C6B4E10"},
+    {"link_id": "not-a-uuid"},
+    {"linked_at": "2026-12-03 10:00:01Z"},
+    {"linked_at": "2026-12-03T10:00:01.1234567890Z"},
+    {"linked_at": "2026-12-03T10:00:01+08:00"},
+    {"linked_at": "2026-13-03T10:00:01Z"},
+    {"entity_id": "PUDA:S-1"},
+    {"entity_id": "puda:"},
+    {"entity_id": "nocolon"},
+    {"entity_id": "puda:has space"},
+    {"entity_id": "puda:S-1\n"},
+    {"entity_id": "p" * 33 + ":x"},
+    {"entity_id": "puda:" + "x" * 129},
+    {"role": "consumed"},
+    {"role": None},
+    {"run_id": ""},
+    {"run_id": None},
+    {"run_id": "r" * 129},
+    {"machine_id": "bad id"},
+    {"command_id": ""},
+    {"source": "api"},
+    {"username": 7},
+    {"retracts": "nope"},
+])
+def test_invalid_link_is_rejected(fields):
+    with pytest.raises(ValueError):
+        parse_entity_link(link(**fields))
+
+
+@pytest.mark.parametrize("key", ["link_id", "linked_at", "entity_id", "role", "run_id", "machine_id",
+                                 "command_id", "source", "username", "retracts"])
+def test_link_missing_required_key_is_rejected(key):
+    body = example("entity-link.json")
+    del body[key]
+    with pytest.raises(ValueError, match=key):
+        parse_entity_link(json.dumps(body).encode())
+
+
+@pytest.mark.parametrize("fields", [
+    {"linked_at": "2026-12-03T10:00:01Z"},
+    {"entity_id": "lims:a:b/c#1", "machine_id": "scanner-line2", "command_id": LINK_ID},
+    {"source": "external", "username": None},
+])
+def test_valid_link_variants(fields):
+    assert parse_entity_link(link(**fields))["link_id"] == LINK_ID
+
+
+@pytest.mark.parametrize("fields", [
+    {"entity_id": "lims:S-1"},
+    {"version": 0},
+    {"version": True},
+    {"version": 1.0},
+    {"version": 2**31},
+    {"kind": ""},
+    {"kind": "k" * 65},
+    {"label": "l" * 257},
+    {"attributes": None},
+    {"attributes": []},
+    {"created_at": "yesterday"},
+])
+def test_invalid_entity_is_rejected(fields):
+    with pytest.raises(ValueError):
+        parse_entity(entity(**fields))
+
+
+@pytest.mark.parametrize("payload", [b"not json", b"[]", b"\xff", b"null"])
+def test_garbage_entity_payloads_are_rejected(payload):
+    with pytest.raises(ValueError):
+        parse_entity_link(payload)
+    with pytest.raises(ValueError):
+        parse_entity(payload)
+
+
+def test_insert_entity_link_creates_run_and_dedups_on_link_id():
+    client, conn, cursor = mock_client()
+    body = parse_entity_link(link())
+    client.insert_entity_link(body)
+    (run_sql, run_params), (sql, params) = [c.args for c in cursor.execute.call_args_list]
+    assert run_sql.startswith("INSERT INTO run") and "ON CONFLICT (run_id) DO NOTHING" in run_sql
+    assert run_params == {"run_id": body["run_id"]}
+    assert "INSERT INTO entity_link" in sql and "ON CONFLICT (link_id) DO NOTHING" in sql
+    assert params == body
+    for column in params:
+        assert f"%({column})s" in sql
+    conn.commit.assert_called_once()
+
+
+def test_insert_entity_dedups_on_entity_id_and_version():
+    client, conn, cursor = mock_client()
+    body = parse_entity(entity())
+    client.insert_entity(body)
+    (sql, params), = [c.args for c in cursor.execute.call_args_list]
+    assert "INSERT INTO entity " in sql and "ON CONFLICT (entity_id, version) DO NOTHING" in sql
+    assert "%(attributes)s::jsonb" in sql
+    assert json.loads(params["attributes"]) == body["attributes"]
+    assert {k: v for k, v in params.items() if k != "attributes"} == \
+        {k: v for k, v in body.items() if k != "attributes"}
+    conn.commit.assert_called_once()
+
+
+def test_entity_insert_failure_rolls_back_and_raises():
+    client, conn, cursor = mock_client()
+    cursor.execute.side_effect = RuntimeError("db down")
+    with pytest.raises(RuntimeError):
+        client.insert_entity_link(parse_entity_link(link()))
+    conn.rollback.assert_called_once()
+    conn.commit.assert_not_called()
+
+
+async def test_entity_link_is_stored_and_acked():
+    svc = service()
+    msg = fake_msg(link(), "puda.entity.link")
+    await svc.handle_entity_event(msg)
+    svc.db_client.insert_entity_link.assert_called_once_with(example("entity-link.json"))
+    svc.db_client.insert_entity.assert_not_called()
+    msg.ack.assert_awaited_once()
+
+
+async def test_entity_add_is_stored_and_acked():
+    svc = service()
+    msg = fake_msg(entity(), "puda.entity.add")
+    await svc.handle_entity_event(msg)
+    svc.db_client.insert_entity.assert_called_once_with(example("entity.json"))
+    svc.db_client.insert_entity_link.assert_not_called()
+    msg.ack.assert_awaited_once()
+
+
+@pytest.mark.parametrize("subject, data", [
+    ("puda.entity.link", b"not json"),
+    ("puda.entity.link", link(role="consumed")),
+    ("puda.entity.link", entity()),
+    ("puda.entity.add", link()),
+    ("puda.entity.add", entity(entity_id="mes:SN-1")),
+    ("puda.entity.other", link()),
+])
+async def test_invalid_entity_event_is_terminated(subject, data):
+    svc = service()
+    msg = fake_msg(data, subject)
+    await svc.handle_entity_event(msg)
+    svc.db_client.insert_entity_link.assert_not_called()
+    svc.db_client.insert_entity.assert_not_called()
+    msg.term.assert_awaited_once()
+    msg.ack.assert_not_awaited()
+    msg.nak.assert_not_awaited()
+
+
+async def test_entity_database_failure_naks_for_redelivery():
+    svc = service()
+    svc.db_client.insert_entity_link.side_effect = RuntimeError("db down")
+    msg = fake_msg(link(), "puda.entity.link")
+    await svc.handle_entity_event(msg)
+    msg.nak.assert_awaited_once()
+    msg.ack.assert_not_awaited()
+    msg.term.assert_not_awaited()
+
+
+async def test_entity_e2e_sealed_with_subject_as_aad(tmp_path):
+    key = key_file(tmp_path)
+    svc = service(key=str(key))
+    sealed = e2e.Context(str(key)).seal("puda.entity.link", link())
+    msg = fake_msg(sealed, "puda.entity.link")
+    await svc.handle_entity_event(msg)
+    svc.db_client.insert_entity_link.assert_called_once()
+    msg.ack.assert_awaited_once()
+
+
+async def test_entity_plaintext_refused_when_keyed(tmp_path):
+    svc = service(key=str(key_file(tmp_path)))
+    svc.js = MagicMock()
+    svc.js.key_value = AsyncMock(side_effect=NotFoundError)
+    msg = fake_msg(link(), "puda.entity.link")
+    await svc.handle_entity_event(msg)
+    svc.db_client.insert_entity_link.assert_not_called()
+    msg.nak.assert_awaited_once()
+
+
+async def test_subscribe_entity_events_creates_durable_with_manual_ack():
+    svc = service()
+    svc.js = mock_js({})
+    svc.js.consumer_info = AsyncMock(side_effect=NotFoundError)
+    svc.js.subscribe = AsyncMock(return_value=MagicMock())
+    await svc.subscribe_stream("ENTITY_EVENTS")
+    call = svc.js.subscribe.await_args
+    assert call.args[0] == "puda.entity.*"
+    assert call.kwargs["stream"] == "ENTITY_EVENTS" and call.kwargs["durable"] == "logger_entity_events"
+    assert call.kwargs["manual_ack"] is True
+    cfg = call.kwargs["config"]
+    assert cfg.durable_name == "logger_entity_events" and cfg.filter_subject == "puda.entity.*"
+    assert cfg.ack_policy == AckPolicy.EXPLICIT
+    svc.handle_entity_event = AsyncMock()
+    msg = fake_msg(link(), "puda.entity.link")
+    await call.kwargs["cb"](msg)
+    svc.handle_entity_event.assert_awaited_once_with(msg)
+    assert_streams_untouched(svc.js)
+
+
+def normalize_sql(sql):
+    lines = [line.split("--")[0] for line in sql.splitlines()]
+    return " ".join(" ".join(lines).replace("(", " ( ").replace(")", " ) ").replace(",", " , ").split())
+
+
+def test_entity_migrations_match_init_sql():
+    init = normalize_sql(INIT_SQL.read_text())
+    entity_statements = [s for s in SCHEMA_MIGRATIONS if " entity" in s]
+    assert len(entity_statements) == 4
+    for statement in entity_statements:
+        assert normalize_sql(statement) in init, statement
+    assert "retracts UUID ," in init and "REFERENCES run ( run_id )" in init
+    assert "linked_at TIMESTAMP NOT NULL" in init and "created_at TIMESTAMP NOT NULL" in init
+
+
+def test_legacy_sample_and_measurement_methods_are_gone():
+    assert not hasattr(DatabaseClient, "insert_sample")
+    assert not hasattr(DatabaseClient, "insert_measurement")

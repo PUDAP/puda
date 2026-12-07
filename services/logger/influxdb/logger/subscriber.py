@@ -26,19 +26,51 @@ from nats.js.errors import NotFoundError
 from puda import e2e
 
 log = logging.getLogger("subscriber")
-# Provisioned by the operator (Edge Protocol 1.0 §5); the logger only checks them.
-RESPONSE_STREAMS = {
-    "RESPONSE_QUEUE": "puda.*.cmd.response.queue",
-    "RESPONSE_IMMEDIATE": "puda.*.cmd.response.immediate",
+# Provisioned by the operator (Edge Protocol 1.0 §5, infra/nats/jetstream/streams);
+# the logger only checks them and creates a missing one with these settings.
+STREAMS = {
+    name: StreamConfig(
+        name=name,
+        subjects=[f"puda.*.cmd.response.{name[9:].lower()}"],
+        retention=RetentionPolicy.INTEREST,
+        storage=StorageType.FILE,
+        max_age=86400.0,
+    )
+    for name in ("RESPONSE_QUEUE", "RESPONSE_IMMEDIATE")
 }
-RESPONSE_CONSUMERS = {
-    "RESPONSE_QUEUE": "puda_logger_cmd_responses_queue",
-    "RESPONSE_IMMEDIATE": "puda_logger_cmd_responses_immediate",
+STREAMS["ENTITY_EVENTS"] = StreamConfig(
+    name="ENTITY_EVENTS",
+    subjects=["puda.entity.link", "puda.entity.add"],
+    retention=RetentionPolicy.INTEREST,
+    storage=StorageType.FILE,
+    max_age=2592000.0,
+    duplicate_window=120.0,
+)
+# Durable push queue consumer and its filter subject per stream.
+CONSUMERS = {
+    "RESPONSE_QUEUE": ("puda_logger_cmd_responses_queue", "puda.*.cmd.response.queue"),
+    "RESPONSE_IMMEDIATE": (
+        "puda_logger_cmd_responses_immediate",
+        "puda.*.cmd.response.immediate",
+    ),
+    "ENTITY_EVENTS": ("puda_logger_entity_events", "puda.entity.*"),
 }
-RESPONSE_RETENTION = RetentionPolicy.INTEREST
-RESPONSE_STORAGE = StorageType.FILE
-RESPONSE_MAX_AGE = 86400.0
 PROTOCOL_VERSION = re.compile(r"\d+\.\d+")
+# Entity events (spec §12.1, docs/edge-protocol/v1.0/schemas/entity*.schema.json).
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+ENTITY_ID = re.compile(r"[a-z][a-z0-9_-]{0,31}:[!-~]{1,128}")
+UTC_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z"
+)
+MACHINE_ID = re.compile(r"[A-Za-z0-9_-]+")
+COMMAND_ID = re.compile(r"[!-~]{1,128}")
+LINK_KEYS = {
+    "link_id", "linked_at", "entity_id", "role", "run_id",
+    "machine_id", "command_id", "source", "username", "retracts",
+}
+ENTITY_KEYS = {
+    "entity_id", "version", "kind", "label", "attributes", "username", "created_at",
+}
 
 
 @dataclass
@@ -155,11 +187,93 @@ def valid_command_id(value):
     return None
 
 
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def optional_text(value, max_length=None):
+    return value is None or (
+        isinstance(value, str) and (max_length is None or len(value) <= max_length)
+    )
+
+
+def entity_point(subject, data):
+    """Validate an entity event (§12.1); return measurement, tags, fields, time."""
+    if subject == "puda.entity.link":
+        if not LINK_KEYS <= data.keys() or not (
+            matches(UUID, data["link_id"])
+            and matches(UTC_TIME, data["linked_at"])
+            and matches(ENTITY_ID, data["entity_id"])
+            and data["role"] in ("input", "output", "subject", "context")
+            and isinstance(data["run_id"], str)
+            and 0 < len(data["run_id"]) <= 128
+            and (data["machine_id"] is None or matches(MACHINE_ID, data["machine_id"]))
+            and (data["command_id"] is None or matches(COMMAND_ID, data["command_id"]))
+            and data["source"] in ("cli", "edge", "external")
+            and optional_text(data["username"])
+            and (data["retracts"] is None or matches(UUID, data["retracts"]))
+        ):
+            raise ValueError("invalid entity link")
+        # link_id is a tag: it keeps links with equal time and context distinct.
+        tags = {
+            name: data[name]
+            for name in ("link_id", "entity_id", "role", "run_id", "source", "machine_id")
+            if data[name] is not None
+        }
+        fields = {"retracts": field_value(data["retracts"] or "")}
+        for name in ("command_id", "username"):
+            if data[name] is not None:
+                fields[name] = field_value(data[name])
+        return "entity_link", tags, fields, timestamp_ns(data["linked_at"])
+    if subject == "puda.entity.add":
+        version = data.get("version")
+        if not ENTITY_KEYS <= data.keys() or not (
+            matches(ENTITY_ID, data["entity_id"])
+            and data["entity_id"].startswith("puda:")
+            and isinstance(version, int)
+            and not isinstance(version, bool)
+            and 1 <= version < 2**63
+            and isinstance(data["kind"], str)
+            and 0 < len(data["kind"]) <= 64
+            and optional_text(data["label"], 256)
+            and isinstance(data["attributes"], dict)
+            and optional_text(data["username"])
+            and matches(UTC_TIME, data["created_at"])
+        ):
+            raise ValueError("invalid entity")
+        tags = {"entity_id": data["entity_id"], "kind": data["kind"]}
+        fields = {
+            "version": f"{version}i",
+            "attributes": field_value(
+                json.dumps(data["attributes"], separators=(",", ":"), allow_nan=False)
+            ),
+        }
+        for name in ("label", "username"):
+            if data[name] is not None:
+                fields[name] = field_value(data[name])
+        return "entity", tags, fields, timestamp_ns(data["created_at"])
+    raise ValueError("unsupported entity subject")
+
+
+def format_line(measurement, tags, fields, timestamp):
+    tag_text = ",".join(
+        f"{key}={tag_value(value)}"
+        for key, value in sorted(tags.items())
+        if value != ""
+    )
+    field_text = ",".join(
+        f"{tag_value(key)}={value}" for key, value in sorted(fields.items())
+    )
+    return f"{measurement},{tag_text} {field_text} {timestamp}"
+
+
 def to_line(subject: str, payload: bytes) -> str:
     """Map raw PUDA wire payloads to Influx measurements."""
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError("payload must be an object")
+    if subject.startswith("puda.entity."):
+        return format_line(*entity_point(subject, data))
     parts = subject.split(".")
     if len(parts) < 4 or parts[0] != "puda":
         raise ValueError("unsupported subject")
@@ -271,15 +385,7 @@ def to_line(subject: str, payload: bytes) -> str:
         else:
             tags["status"] = "sent"
         timestamp = timestamp_ns(header["timestamp"])
-    tag_text = ",".join(
-        f"{key}={tag_value(value)}"
-        for key, value in sorted(tags.items())
-        if value != ""
-    )
-    field_text = ",".join(
-        f"{tag_value(key)}={value}" for key, value in sorted(fields.items())
-    )
-    return f"{measurement},{tag_text} {field_text} {timestamp}"
+    return format_line(measurement, tags, fields, timestamp)
 
 
 class Subscriber:
@@ -321,8 +427,8 @@ class Subscriber:
                 await asyncio.sleep(8)
 
     async def ensure_streams(self):
-        """Check the provisioned response streams; never update or delete them."""
-        for name, subject in RESPONSE_STREAMS.items():
+        """Check the provisioned streams; never update or delete them."""
+        for name, spec in STREAMS.items():
             try:
                 info = await self.js.stream_info(name)
             except NotFoundError:
@@ -331,27 +437,17 @@ class Subscriber:
                     "the protocol settings",
                     name,
                 )
-                await self.js.add_stream(
-                    config=StreamConfig(
-                        name=name,
-                        subjects=[subject],
-                        retention=RESPONSE_RETENTION,
-                        storage=RESPONSE_STORAGE,
-                        max_age=RESPONSE_MAX_AGE,
-                    )
-                )
+                await self.js.add_stream(config=replace(spec))
             else:
-                if subject not in (info.config.subjects or []):
-                    raise ValueError(
-                        f"{name} does not include the expected response subject"
-                    )
+                if not set(spec.subjects) <= set(info.config.subjects or []):
+                    raise ValueError(f"{name} does not include the expected subjects")
                 if info.config.retention == RetentionPolicy.WORK_QUEUE:
                     # Acking from a WorkQueue stream would delete other readers' data.
                     raise ValueError(f"{name} uses workqueue retention; refusing to consume")
                 if (
-                    info.config.retention != RESPONSE_RETENTION
-                    or info.config.storage != RESPONSE_STORAGE
-                    or info.config.max_age != RESPONSE_MAX_AGE
+                    info.config.retention != spec.retention
+                    or info.config.storage != spec.storage
+                    or info.config.max_age != spec.max_age
                 ):
                     log.warning(
                         "Stream %s does not match the provisioning spec "
@@ -361,7 +457,7 @@ class Subscriber:
                         getattr(info.config.storage, "value", info.config.storage),
                         info.config.max_age,
                     )
-            consumer = RESPONSE_CONSUMERS[name]
+            consumer, subject = CONSUMERS[name]
             try:
                 info = await self.js.consumer_info(name, consumer)
             except NotFoundError:
@@ -384,9 +480,7 @@ class Subscriber:
                     or not config.deliver_subject
                     or config.ack_policy != AckPolicy.EXPLICIT
                 ):
-                    raise ValueError(
-                        f"Incompatible existing response consumer {consumer}"
-                    )
+                    raise ValueError(f"Incompatible existing consumer {consumer}")
                 config = replace(
                     config,
                     ack_wait=60,
@@ -403,14 +497,14 @@ class Subscriber:
             self.nc = nc
             self.js = nc.jetstream()
             if healthcheck:
-                for stream, consumer in RESPONSE_CONSUMERS.items():
+                for stream, (consumer, _) in CONSUMERS.items():
                     info = await self.js.consumer_info(stream, consumer)
                     if (
                         info.config.max_ack_pending > 0
                         and info.num_ack_pending >= info.config.max_ack_pending
                     ):
                         raise ValueError(
-                            f"Response consumer {consumer} acknowledgment window saturated"
+                            f"Consumer {consumer} acknowledgment window saturated"
                         )
             else:
                 await self.ensure_streams()
@@ -418,7 +512,7 @@ class Subscriber:
     async def receive(self, msg):
         await self.queue.put((msg, False))
 
-    async def receive_response(self, msg):
+    async def receive_jetstream(self, msg):
         await self.queue.put((msg, True))
 
     async def process(self, msg, jetstream=False):
@@ -513,14 +607,14 @@ class Subscriber:
                         subject, queue=group, cb=self.receive, **limits
                     )
                 )
-            for stream, subject in RESPONSE_STREAMS.items():
+            for stream, (consumer, subject) in CONSUMERS.items():
                 subscriptions.append(
                     await self.js.subscribe(
                         subject,
                         stream=stream,
-                        durable=RESPONSE_CONSUMERS[stream],
-                        queue=RESPONSE_CONSUMERS[stream],
-                        cb=self.receive_response,
+                        durable=consumer,
+                        queue=consumer,
+                        cb=self.receive_jetstream,
                         manual_ack=True,
                         **limits,
                     )

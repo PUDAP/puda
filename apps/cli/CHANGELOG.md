@@ -5,6 +5,11 @@
 ### Added
 
 - `puda machine data <machine_id> [--command <names>]` lists what each command produces, as declared with `@data` in the driver: `summary`, `format` and `uses`. Commands without `@data`, and edges older than the SDK that adds it, show no entries.
+- `puda entity` records which samples, parts, lots or work orders a run acted on (Edge Protocol §12.1). `entity add` writes versions of `puda:` registry entities (`--update` for a changed one, else `CONFLICT`); `entity link --run <run_id>` links any `prefix:value` ID to an existing run as `input`, `output`, `subject` or `context`; `entity unlink --link <link_id>` appends a retraction; `entity show <entity_id>` lists the active links, their runs and the entities one run upstream (`derived_from`) and downstream (`used_in`). `add` and `link` take one item or a batch of up to 10000 as `--json` (or `--json -` for stdin), validate the whole batch and write it all or nothing, and support `--dry-run`. Repeating an identical item is `unchanged`. New rows go to the new `entity` and `entity_link` tables, then are published to `puda.entity.add` / `puda.entity.link` (`ENTITY_EVENTS`, sealed when E2E is on); if NATS is not configured or the publish fails, the local write is kept and the result shows `"published": false` with `publish_error`. `"published": true` means the broker accepted the rows; `ENTITY_EVENTS` uses interest retention, so without a logger consuming it nothing is kept. Every `entity` command prints one JSON object and exits non-zero when `ok` is false.
+
+### Changed
+
+- `puda project hash` help describes what it hashes: the whole project database file, now including entities and links. It no longer mentions the removed sample and measurement data.
 
 ### Removed
 

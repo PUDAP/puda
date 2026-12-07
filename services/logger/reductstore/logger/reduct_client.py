@@ -13,6 +13,17 @@ logger = logging.getLogger(__name__)
 
 ENTRY_COMMANDS = "commands"
 ENTRY_TELEMETRY = "telemetry"
+ENTRY_ENTITY_LINKS = "entity_links"
+ENTRY_ENTITIES = "entities"
+
+
+def string_labels(labels: dict[str, Any]) -> dict[str, str]:
+    """Labels as strings; missing, null and empty values are not written."""
+    return {
+        key: str(value)
+        for key, value in labels.items()
+        if value is not None and value != ""
+    }
 
 
 def to_microseconds(timestamp: datetime) -> int:
@@ -54,9 +65,12 @@ class ReductClient:
         )
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Drop the HTTP client.
+
+        reduct-py's Client has no close(): outside ``async with`` it opens a
+        session per request, so there is nothing left to release.
+        """
         if self._client is not None:
-            await self._client.close()
             self._client = None
             self._bucket = None
             logger.info("Closed ReductStore connection")
@@ -72,11 +86,7 @@ class ReductClient:
         if self._bucket is None:
             raise RuntimeError("ReductStore client is not connected")
 
-        string_labels = {
-            key: str(value)
-            for key, value in labels.items()
-            if value is not None and value != ""
-        }
+        record_labels = string_labels(labels)
         ts = to_microseconds(timestamp)
         lock = self._locks.setdefault(entry, asyncio.Lock())
 
@@ -91,7 +101,7 @@ class ReductClient:
                         entry,
                         data,
                         timestamp=ts,
-                        labels=string_labels,
+                        labels=record_labels,
                         content_type="application/json",
                     )
                     self._last_ts[entry] = ts
@@ -100,6 +110,52 @@ class ReductClient:
                     if exc.status_code != 409:
                         raise
                     ts += 1
+
+            raise RuntimeError(
+                f"Could not find a unique timestamp for entry '{entry}'"
+            )
+
+
+    async def write_once(
+        self,
+        entry: str,
+        data: bytes,
+        timestamp: datetime,
+        labels: dict[str, Any],
+        key: tuple[str, ...],
+    ) -> bool:
+        """Write a record unless one with the same `key` labels is stored.
+
+        Starts at the event's own timestamp (no bump past the last write), so a
+        redelivered event meets its earlier record. On 409 the record at that
+        timestamp is read: same key labels means already stored (returns
+        False); otherwise another event holds that microsecond, so try +1 µs.
+        """
+        if self._bucket is None:
+            raise RuntimeError("ReductStore client is not connected")
+
+        record_labels = string_labels(labels)
+        ts = to_microseconds(timestamp)
+        lock = self._locks.setdefault(entry, asyncio.Lock())
+
+        async with lock:
+            for _ in range(100):
+                try:
+                    await self._bucket.write(
+                        entry,
+                        data,
+                        timestamp=ts,
+                        labels=record_labels,
+                        content_type="application/json",
+                    )
+                    return True
+                except ReductError as exc:
+                    if exc.status_code != 409:
+                        raise
+                async with self._bucket.read(entry, timestamp=ts, head=True) as record:
+                    if all(record.labels.get(k) == record_labels.get(k) for k in key):
+                        return False
+                ts += 1
 
             raise RuntimeError(
                 f"Could not find a unique timestamp for entry '{entry}'"

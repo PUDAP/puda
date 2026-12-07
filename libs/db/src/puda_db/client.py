@@ -90,21 +90,6 @@ class DatabaseClient:
             cur.execute(sql, params)
             return cur.fetchall()
 
-
-    def insert_measurement(self, measurement: dict) -> None:
-        """Insert a measurement into the database."""
-        self.query(
-            "INSERT INTO measurements (measurement_id, measurement_name, measurement_value) VALUES (%(measurement_id)s, %(measurement_name)s, %(measurement_value)s)",
-            measurement
-        )
-
-    def insert_sample(self, sample: dict) -> None:
-        """Insert a sample into the database."""
-        self.query(
-            "INSERT INTO samples (sample_id, sample_name, sample_value) VALUES (%(sample_id)s, %(sample_name)s, %(sample_value)s)",
-            sample
-        )
-    
     def insert_command_log(self, message: NATSMessage, command_type: str) -> None:
         """Insert a command log entry into the database.
         

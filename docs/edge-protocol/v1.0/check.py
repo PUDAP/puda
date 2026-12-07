@@ -27,6 +27,8 @@ EXAMPLES = {
     "machine-commands": ["machine-commands.json"],
     "telemetry": ["tlm-*.json"],
     "events": ["evt-*.json"],
+    "entity-link": ["entity-link*.json"],
+    "entity": ["entity.json"],
 }
 failures: list[str] = []
 
