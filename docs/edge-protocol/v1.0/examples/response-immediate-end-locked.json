@@ -9,7 +9,7 @@
     "timestamp": "2026-11-24T03:58:37Z"
   },
   "command": {
-    "name": "complete",
+    "name": "end",
     "params": {},
     "kwargs": {},
     "step_number": 3,
@@ -19,7 +19,7 @@
     "status": "error",
     "completed_at": "2026-11-24T03:58:37Z",
     "code": "EXECUTION_LOCKED",
-    "message": "Command hold (step 1) is running; wait for it to finish, or complete with abort to stop it",
+    "message": "Command hold (step 1) is running; wait for it to finish, or end with abort to stop it",
     "data": {
       "running": {
         "name": "hold",

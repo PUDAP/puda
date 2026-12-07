@@ -9,7 +9,7 @@
     "timestamp": "2026-11-24T03:58:37Z"
   },
   "command": {
-    "name": "complete",
+    "name": "end",
     "params": {},
     "kwargs": {},
     "step_number": 5,
@@ -21,7 +21,7 @@
     "code": null,
     "message": null,
     "data": {
-      "already_completed": true
+      "already_ended": true
     }
   }
 }
