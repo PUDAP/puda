@@ -16,9 +16,11 @@ from storage import (
     RUN_STREAM,
     ClickHouse,
     Config,
+    MissingStream,
     ensure_entity_stream,
     ensure_response_streams,
     ensure_run_stream,
+    is_e2e_frame,
     to_row,
     timestamp_ns as timestamp_ns,
 )
@@ -159,6 +161,12 @@ class Subscriber:
     async def process_batch(self, batch):
         rows, responses = [], []
         for msg, jetstream in batch:
+            if self.config.encrypted and not is_e2e_frame(msg.data):
+                # §13.4: plaintext is rejected while keyed; it never becomes readable.
+                log.error("Plaintext payload dropped: E2EE is enabled (Edge Protocol §13.4)")
+                if jetstream:
+                    await self.finish(msg, "term")
+                continue
             try:
                 try:
                     plain = self.config.context.open_payload(msg.subject, msg.data)
@@ -280,6 +288,9 @@ def main():
             subscriber.sink.check()
         else:
             asyncio.run(subscriber.run())
+    except MissingStream as exc:
+        log.error("ClickHouse logger stopped: %s", exc)
+        return 1
     except Exception:
         log.error(
             "ClickHouse logger stopped; check environment, credentials, schema and broker configuration"

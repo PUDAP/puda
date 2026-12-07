@@ -108,7 +108,7 @@ async def test_e2ee_rotation_refresh_retry_and_retirement(tmp_path):
     assert sub.config.context.current().previous is None
     msg.data = b"plaintext rejected in E2EE"
     await sub.process_batch([(msg, True)])
-    msg.nak.assert_awaited_once_with(delay=5)
+    msg.term.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -221,52 +221,17 @@ def stream_js(configs):
 
 
 @pytest.mark.asyncio
-async def test_missing_streams_created_with_spec_settings_and_warning(caplog):
-    from subscriber import RESPONSE_CONSUMERS, RESPONSE_STREAMS
+async def test_missing_stream_refuses_to_start_without_creating(caplog):
+    from storage import MissingStream
 
     sub = service()
     sub.js = stream_js({})
-    await sub.ensure_streams()
-    created = [call.kwargs["config"] for call in sub.js.add_stream.call_args_list]
-    assert [c.name for c in created] == [*RESPONSE_STREAMS, "ENTITY_EVENTS", "RUN_EVENTS"]
-    for config in created[:2]:
-        assert config.subjects == [RESPONSE_STREAMS[config.name]]
-        assert config.retention == RetentionPolicy.INTEREST
-        assert config.storage == StorageType.FILE
-        assert config.max_age == 86400
-    # infra/nats/jetstream/streams/ENTITY_EVENTS.json
-    entity = created[2]
-    assert entity.subjects == ["puda.entity.link", "puda.entity.add"]
-    assert entity.retention == RetentionPolicy.INTEREST
-    assert entity.storage == StorageType.FILE
-    assert entity.max_age == 30 * 86400 and entity.duplicate_window == 120
-    # infra/nats/jetstream/streams/RUN_EVENTS.json
-    run = created[3]
-    assert run.subjects == ["puda.run.start", "puda.run.note", "puda.run.end"]
-    assert run.retention == RetentionPolicy.INTEREST
-    assert run.storage == StorageType.FILE
-    assert run.max_age == 30 * 86400 and run.duplicate_window == 120
-    assert caplog.text.count("unprovisioned") == 4
+    with pytest.raises(MissingStream, match="setup_streams.sh"):
+        await sub.ensure_streams()
+    assert "RESPONSE_QUEUE" in caplog.text
+    sub.js.add_stream.assert_not_called()
     sub.js.update_stream.assert_not_called()
     sub.js.delete_stream.assert_not_called()
-    for call in sub.js.add_consumer.call_args_list:
-        config = call.kwargs["config"]
-        assert config.ack_policy == AckPolicy.EXPLICIT
-        assert config.durable_name.startswith("clickhouse_")
-        assert config.deliver_group == config.durable_name
-        assert config.max_deliver == -1
-    durables = {c.kwargs["config"].durable_name: c for c in sub.js.add_consumer.call_args_list}
-    entity = durables["clickhouse_logger_entity_events"]
-    assert entity.args[0] == "ENTITY_EVENTS"
-    assert entity.kwargs["config"].filter_subject == "puda.entity.>"
-    run = durables["clickhouse_logger_run_events"]
-    assert run.args[0] == "RUN_EVENTS"
-    assert run.kwargs["config"].filter_subject == "puda.run.>"
-    assert run.kwargs["config"].deliver_subject == "puda.logger.clickhouse.deliver.run_events"
-    assert len(durables) == 4
-    assert not any(
-        name.startswith("puda_logger") for name in RESPONSE_CONSUMERS.values()
-    )
 
 
 @pytest.mark.asyncio

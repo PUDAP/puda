@@ -43,14 +43,13 @@ def test_command_keeps_raw_json_and_nanoseconds():
     assert "cmd_version" not in row and "version" not in row
 
 
-def test_missing_protocol_version_is_stored_empty():
-    # An edge echoes a malformed command in its EXECUTION_ERROR response (§8.4).
+def test_missing_protocol_version_is_rejected():
     from subscriber import to_row
 
     payload = command()
     del payload["header"]["protocol_version"]
-    row = to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())
-    assert row["protocol_version"] == ""
+    with pytest.raises(ValueError):
+        to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())
     payload["header"]["protocol_version"] = 1
     with pytest.raises(ValueError):
         to_row("puda.robot.cmd.response.queue", json.dumps(payload).encode())

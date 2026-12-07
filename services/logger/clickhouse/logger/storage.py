@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from nats.js.api import RetentionPolicy, StorageType, StreamConfig
+from nats.js.api import RetentionPolicy, StorageType
 from nats.js.errors import NotFoundError
 from puda import e2e
 
@@ -23,7 +23,7 @@ RESPONSE_STREAMS = {
     "RESPONSE_QUEUE": "puda.*.cmd.response.queue",
     "RESPONSE_IMMEDIATE": "puda.*.cmd.response.immediate",
 }
-RESPONSE_MAX_AGE = 86400  # seconds; spec setting, used only when creating a missing stream
+RESPONSE_MAX_AGE = 86400  # seconds; spec setting, used to report a mismatch
 # Provisioner-owned entity stream (§5, §12.1); same ownership rules as above.
 ENTITY_STREAM = "ENTITY_EVENTS"
 ENTITY_SUBJECTS = ["puda.entity.link", "puda.entity.add"]
@@ -324,35 +324,32 @@ async def ensure_run_stream(js, log):
     )
 
 
+class MissingStream(RuntimeError):
+    """A required stream is absent: the logger refuses to start."""
+
+
+def missing_stream_error(stream):
+    return MissingStream(
+        f"Stream {stream} does not exist. The logger never creates or updates streams; "
+        "provision them with infra/nats/jetstream/setup_streams.sh (run it against this "
+        "broker, for example by restarting the NATS deployment that runs it), then "
+        "restart the logger."
+    )
+
+
 async def ensure_stream(js, log, stream, subjects, retention, max_age, duplicate_window=0):
-    """Never calls STREAM.UPDATE or STREAM.DELETE. A missing stream is created
-    with the spec settings and a warning; an existing stream must carry the
-    expected subjects and must not be a WorkQueue, other differences are only
-    logged.
+    """Check a provisioner-owned stream with STREAM.INFO only.
+
+    Never creates, updates or deletes a stream. A missing stream is a startup
+    error; an existing stream must carry the expected subjects and must not be
+    a WorkQueue; other differences are only logged.
     """
     try:
         info = await js.stream_info(stream)
     except NotFoundError:
-        log.warning(
-            "Stream %s missing: broker is unprovisioned; creating it "
-            "with Edge Protocol 1.0 settings (run setup_streams.sh)",
-            stream,
-        )
-        try:
-            await js.add_stream(
-                config=StreamConfig(
-                    name=stream,
-                    subjects=list(subjects),
-                    retention=retention,
-                    storage=StorageType.FILE,
-                    max_age=max_age,
-                    duplicate_window=duplicate_window,
-                )
-            )
-            return
-        except Exception:
-            # Created concurrently by another process: validate it instead.
-            info = await js.stream_info(stream)
+        error = missing_stream_error(stream)
+        log.error("%s", error)
+        raise error from None
     config = info.config
     if not set(subjects) <= set(config.subjects or []):
         raise ValueError(f"Stream {stream} lacks subjects {subjects}")
@@ -369,6 +366,11 @@ async def ensure_stream(js, log, stream, subjects, retention, max_age, duplicate
             "Stream %s differs from Edge Protocol 1.0 provisioning; leaving it unchanged",
             stream,
         )
+
+
+def is_e2e_frame(data):
+    """True if data has the §13.1 E2E frame header (format 0x01)."""
+    return len(data) >= 34 and data[0] == 0xE2 and data[1] == 0x01
 
 
 def valid_command_id(value):
@@ -634,13 +636,18 @@ def to_row(subject, payload):
     header, command = data["header"], data["command"]
     if not isinstance(header, dict) or not isinstance(command, dict):
         raise ValueError("invalid command")
+    # Required on every command and response (§2): a message without a
+    # MAJOR.MINOR header.protocol_version is invalid and dropped. Any major is
+    # stored, so an edge's refusal of another major's command is recorded.
+    version = header.get("protocol_version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", version):
+        raise ValueError("header.protocol_version must be MAJOR.MINOR")
+    row["protocol_version"] = version
     for key, source, source_field in (
         ("machine_id", header, "machine_id"),
         ("run_id", header, "run_id"),
         ("username", header, "username"),
         ("user_id", header, "user_id"),
-        # Required by 1.0 edges; an echoed malformed command may lack it ("").
-        ("protocol_version", header, "protocol_version"),
         ("cmd_name", command, "name"),
     ):
         value = source.get(source_field)

@@ -74,11 +74,10 @@ response delivery subjects (`puda.logger.clickhouse.deliver.*`) are independent
 of InfluxDB/ReductStore, so other backends still receive their own copies.
 Replicas of this backend share its groups/durables to balance work.
 `RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE`, `ENTITY_EVENTS` and `RUN_EVENTS` belong to the provisioner
-(`infra/nats/jetstream/setup_streams.sh`); the logger never updates or deletes a
-stream. A missing stream is created with the spec settings (responses: interest
-retention, file storage, 24-hour max age; `ENTITY_EVENTS` and `RUN_EVENTS`: interest
-retention, file storage, 30-day max age, 2-minute duplicate window) and a warning that the broker
-is unprovisioned.
+(`infra/nats/jetstream/setup_streams.sh`); the logger never creates, updates or
+deletes a stream. If one is missing the logger refuses to start and logs which
+stream and how to provision it (run `setup_streams.sh` against the broker, for
+example by restarting the NATS deployment that runs it).
 An existing stream must carry the expected subject and must not be WorkQueue
 (fails closed: logging must not compete with machine consumers); any other
 difference is logged as a mismatch and left unchanged. Interest retention preserves messages only while matching consumer
@@ -107,8 +106,12 @@ incompatible ClickHouse consumers fail closed rather than resetting their cursor
   TERM (not a success ACK), preventing poison-message retry storms. No raw
   payloads, subjects, exception bodies or credentials are logged. Invalid payloads
   are **not** retained in a dead-letter store. Monitor error counts/logs.
-- Decryption errors attempt an immediate keyring refresh and retry once; durable
-  failures get NAK, never TERM, since the keyring may recover.
+- A plaintext payload while the logger has a key is rejected (Edge Protocol
+  §13.4): logged and dropped, durable messages get TERM. Decryption errors on a
+  sealed frame attempt an immediate keyring refresh and retry once; durable
+  failures get NAK, since the keyring may recover.
+- Commands and responses must carry `header.protocol_version` (`MAJOR.MINOR`);
+  one without it is logged and dropped (TERM).
 - Long processing/backlogs can exceed ACK wait and redeliver. Duplicate rows are
   possible; `event_id` is SHA-256 of subject + NUL + decrypted payload. It is a
   content fingerprint, **not** a unique publisher event ID. Identical legitimate
@@ -157,8 +160,8 @@ for "everything about run X" and "all runs of these exact commands".
 
 `puda.command_logs` keeps commands and responses together, exposing
 machine/run/user/command/step/status/topic metadata, including `user_id`,
-`username`, `protocol_version` (`header.protocol_version`; empty only for an
-edge's echo of a malformed command) and `command_id` (`header.command_id`,
+`username`, `protocol_version` (`header.protocol_version`, required; any major
+is stored, so an edge's refusal of another major's command is kept) and `command_id` (`header.command_id`,
 Edge Protocol 1.0 erratum E-11). `command_id` is optional: absent or `null`
 stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`.
 Clients set it on queued commands and edges echo
@@ -221,7 +224,7 @@ The SDK validates AES-GCM subject AAD. The logger reads encrypted
 the previous key during the rotation window and drops it when the KV key is
 removed. A missing KV bucket leaves the existing keyring untouched. NATS
 permissions must allow these KV reads, response, `ENTITY_EVENTS` and `RUN_EVENTS` `STREAM.INFO` and consumer
-management (stream creation only on an unprovisioned broker).
+management (never stream creation).
 
 ## Tests (no production connections)
 

@@ -317,6 +317,7 @@ async def test_sealed_and_plaintext_run_events(tmp_path):
     assert [{**r, "received_at": None} for r in rows] == [
         {**row("puda.run.start", START), "received_at": None}]
     good.ack.assert_awaited_once()
+    wrong_aad.nak.assert_awaited_once_with(delay=5)
+    unsealed.term.assert_awaited_once()
     for msg in (wrong_aad, unsealed):
-        msg.nak.assert_awaited_once_with(delay=5)
         msg.ack.assert_not_called()
