@@ -259,7 +259,7 @@ func TestManualRunEvents(t *testing.T) {
 // on every start, before the run row and the start command; when it fails,
 // no row and no command.
 func TestMachineStartPublishesRunStartFirst(t *testing.T) {
-	url, _, _ := healthcheckTestBroker(t, false)
+	url, _, _ := testBroker(t, false)
 	store, published := runProject(t)
 	config := strings.Replace(testGlobalConfigWithProfile, "nats://127.0.0.1:4222", url, 1)
 	if err := os.WriteFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "puda", "config.json"), []byte(config), 0600); err != nil {

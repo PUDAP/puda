@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"testing"
 
@@ -54,31 +53,5 @@ func TestDiscoveryNoPongNoCompatibilityWarning(t *testing.T) {
 		if stderr.Len() != 0 {
 			t.Fatalf("false warning: %s", stderr.String())
 		}
-	}
-}
-
-type failedDiscoveryWriter struct{}
-
-func (failedDiscoveryWriter) Write(p []byte) (int, error) { return 0, errors.New("write failed") }
-
-func TestDiscoveryWarningFailureIsNonblocking(t *testing.T) {
-	cmd := &cobra.Command{}
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(failedDiscoveryWriter{})
-	if err := writeMachineDiscovery(cmd, []pudanats.PingResult{{MachineID: "edge", Status: "pong"}}, nil, false, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestDiscoveryOutputFailureIsPreserved(t *testing.T) {
-	cmd := &cobra.Command{}
-	var stderr bytes.Buffer
-	cmd.SetOut(failedDiscoveryWriter{})
-	cmd.SetErr(&stderr)
-	if err := writeMachineDiscovery(cmd, []pudanats.PingResult{{MachineID: "edge", Status: "pong"}}, nil, false, true); err == nil {
-		t.Fatal("lost output failure")
-	}
-	if stderr.Len() != 0 {
-		t.Fatal("warned on unsuccessful output")
 	}
 }

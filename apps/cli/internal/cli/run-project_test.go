@@ -70,7 +70,7 @@ func TestRunStartingCommandsRequireAProject(t *testing.T) {
 // TestMachineEndPublishesRunEndOnlyInAProject covers puda machine end: it
 // sends end anywhere, and publishes run.end only inside a project.
 func TestMachineEndPublishesRunEndOnlyInAProject(t *testing.T) {
-	url, _, _ := healthcheckTestBroker(t, false)
+	url, _, _ := testBroker(t, false)
 	_, published := runProject(t)
 	useBroker(t, url)
 	end := func() *runEventResult {
