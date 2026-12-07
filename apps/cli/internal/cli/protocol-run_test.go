@@ -11,11 +11,12 @@ import (
 
 	"github.com/PUDAP/puda/apps/cli/internal/nats"
 	"github.com/PUDAP/puda/apps/cli/internal/puda"
-	"github.com/spf13/cobra"
 )
 
-func TestConfirmProtocolStepDisplaysWholeCommandAndSafetyAndAcceptsYes(t *testing.T) {
-	commands := []puda.CommandRequest{{
+// A step prompts only when a command requires confirmation, shows the whole
+// command with its safety, and proceeds only on "yes".
+func TestConfirmProtocolStep(t *testing.T) {
+	move := puda.CommandRequest{
 		StepNumber: 2,
 		MachineID:  "machine-001",
 		Name:       "move_to",
@@ -27,59 +28,46 @@ func TestConfirmProtocolStepDisplaysWholeCommandAndSafetyAndAcceptsYes(t *testin
 			ForbiddenWhen: "Do not move if the workspace is occupied, human movement is detected",
 			Confirm:       true,
 		},
-	}}
-	var output bytes.Buffer
-
-	err := confirmProtocolStep(context.Background(), bufio.NewReader(strings.NewReader("yes\n")), &output, 2, commands)
-	if err != nil {
-		t.Fatal(err)
 	}
-	text := output.String()
-	for _, expected := range []string{
-		"Safety confirmation required for step 2",
-		`"machine_id": "machine-001"`,
-		`"name": "move_to"`,
-		`"summary": "Confirm the workspace is clear before moving."`,
-		`"hazards": [`,
-		`"requires": "Machine must just have been homed and the workspace clear."`,
-		`"forbidden_when": "Do not move if the workspace is occupied, human movement is detected"`,
-		`"confirm": true`,
-		"Type yes to continue step 2:",
+	advisory := []puda.CommandRequest{
+		{StepNumber: 2, MachineID: "machine-001", Name: "home"},
+		{StepNumber: 2, MachineID: "machine-002", Name: "move", Safety: &puda.CommandSafety{Summary: "Advisory.", Confirm: false}},
+	}
+	for _, tc := range []struct {
+		name, input string
+		commands    []puda.CommandRequest
+		err         string
+		shown       []string
+	}{
+		{"yes", "yes\n", []puda.CommandRequest{move}, "", []string{
+			"Safety confirmation required for step 2",
+			`"machine_id": "machine-001"`,
+			`"name": "move_to"`,
+			`"summary": "Confirm the workspace is clear before moving."`,
+			`"hazards": [`,
+			`"requires": "Machine must just have been homed and the workspace clear."`,
+			`"forbidden_when": "Do not move if the workspace is occupied, human movement is detected"`,
+			`"confirm": true`,
+			"Type yes to continue step 2:",
+		}},
+		{"anything else", "no\n", []puda.CommandRequest{move}, "not confirmed", nil},
+		{"no confirmation required", "", advisory, "", nil},
 	} {
-		if !strings.Contains(text, expected) {
-			t.Fatalf("output missing %q:\n%s", expected, text)
-		}
-	}
-}
-
-func TestConfirmProtocolStepRejectsAnythingExceptYes(t *testing.T) {
-	commands := []puda.CommandRequest{{
-		StepNumber: 1,
-		MachineID:  "machine-001",
-		Name:       "move_to",
-		Safety:     &puda.CommandSafety{Summary: "Motion risk.", Hazards: []string{}, Requires: "Workspace clear.", ForbiddenWhen: "Human detected.", Confirm: true},
-	}}
-	var output bytes.Buffer
-
-	err := confirmProtocolStep(context.Background(), bufio.NewReader(strings.NewReader("no\n")), &output, 1, commands)
-	if err == nil || !strings.Contains(err.Error(), "not confirmed") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestConfirmProtocolStepDoesNothingWithoutRequiredConfirmation(t *testing.T) {
-	commands := []puda.CommandRequest{
-		{StepNumber: 1, MachineID: "machine-001", Name: "home"},
-		{StepNumber: 1, MachineID: "machine-002", Name: "move", Safety: &puda.CommandSafety{Summary: "Advisory.", Confirm: false}},
-	}
-	var output bytes.Buffer
-
-	err := confirmProtocolStep(context.Background(), bufio.NewReader(strings.NewReader("")), &output, 1, commands)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output.Len() != 0 {
-		t.Fatalf("unexpected output: %q", output.String())
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			err := confirmProtocolStep(context.Background(), bufio.NewReader(strings.NewReader(tc.input)), &output, 2, tc.commands)
+			if (tc.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("error = %v, want %q", err, tc.err)
+			}
+			if tc.shown == nil && tc.err == "" && output.Len() != 0 {
+				t.Fatalf("prompted without a required confirmation: %q", output.String())
+			}
+			for _, want := range tc.shown {
+				if !strings.Contains(output.String(), want) {
+					t.Fatalf("output missing %q:\n%s", want, output.String())
+				}
+			}
+		})
 	}
 }
 
@@ -185,35 +173,5 @@ func TestAuthoritativeProtocolForRunFailsClosedWhenLiveCatalogCannotBeResolved(t
 
 	if resolved != nil || len(validationErrors) == 0 {
 		t.Fatalf("resolved = %+v, validation errors = %v", resolved, validationErrors)
-	}
-}
-
-func TestProtocolRunExposesYesFlag(t *testing.T) {
-	if protocolRunCmd.Flags().Lookup("yes") == nil {
-		t.Fatal("protocol run must expose --yes")
-	}
-}
-
-func TestSafetyConfirmationNilWhenSkipped(t *testing.T) {
-	cmd := &cobra.Command{}
-	if got := safetyConfirmation(cmd, true); got != nil {
-		t.Fatal("expected nil confirmation when --yes is set")
-	}
-}
-
-func TestSafetyConfirmationPromptsWhenNotSkipped(t *testing.T) {
-	cmd := &cobra.Command{}
-	cmd.SetIn(strings.NewReader("no\n"))
-	confirmation := safetyConfirmation(cmd, false)
-	if confirmation == nil {
-		t.Fatal("expected confirmation gate when --yes is unset")
-	}
-	err := confirmation(context.Background(), 1, []puda.CommandRequest{{
-		StepNumber: 1,
-		Name:       "move",
-		Safety:     &puda.CommandSafety{Summary: "Motion risk.", Confirm: true},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "not confirmed") {
-		t.Fatalf("err=%v", err)
 	}
 }

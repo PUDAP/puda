@@ -677,7 +677,7 @@ wheels = [
 [[package]]
 name = "test-edge"
 version = "0.1.0"
-source = { virtual = "test-edge" }
+source = { virtual = "tests/edge" }
 dependencies = [
     { name = "puda" },
     { name = "pydantic" },

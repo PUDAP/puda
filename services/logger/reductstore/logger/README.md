@@ -11,9 +11,8 @@ compatibility with 0.1.x setups (CLI 0.1.x, SDK 0.0.x).
 - Upgrade edges (SDK 0.1.0rc1) and the CLI (0.2.0-rc1) first; older envelopes
   and telemetry are now dropped as invalid.
 - The `nats-stream-init` compose service is gone. Provision streams with
-  `infra/nats/jetstream/setup_streams.sh`; the logger never updates or deletes
-  them (it only creates a missing response, `ENTITY_EVENTS` or `RUN_EVENTS` stream,
-  with a warning).
+  `infra/nats/jetstream/setup_streams.sh`; the logger never creates, updates or
+  deletes them, and refuses to start while one is missing.
 - Immediate commands are recorded from `RESPONSE_IMMEDIATE` only; the logger no
   longer subscribes to `puda.*.cmd.*`. The `version` handling is replaced by the
   `protocol_version` label.
@@ -34,7 +33,19 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `runs` | `puda.run.start` | Run starts (§12.2), one record per `run_id` (the first start wins) |
 | `protocols` | `puda.run.start` | Exact protocol command lists (`commands_json`), one record per `sha256` |
 | `run_notes` | `puda.run.note` | Run notes (§12.2), one record per `note_id` |
-| `run_ends` | `puda.run.end` | Run ends (§12.2), one record per `(run_id, ended_at)` |
+| `run_ends` | `puda.run.end` | Run ends (§12.2), one record per `(run_id, event_ns)` |
+
+### Timestamps
+
+ReductStore record timestamps are microseconds. Every record also carries an
+`event_ns` label: the exact event time in nanoseconds since the Unix epoch
+(`header.timestamp`, the telemetry wrapper `timestamp`, or the event's
+`linked_at`/`created_at`/`started_at`/`noted_at`/`ended_at`). The record
+timestamp is `event_ns // 1000`, moved on by 1 µs when another record holds that
+microsecond, so use `event_ns` for the exact time and for ordering events less
+than a microsecond apart. `when` compares numeric-looking labels as numbers
+(floating point), so do not filter on `event_ns` with `$eq`; read it from
+`record.labels`. Records written before this label existed have no `event_ns`.
 
 ### `commands` labels
 
@@ -52,6 +63,7 @@ Each NATS message is stored as a timestamped JSON record with InfluxDB-style lab
 | `subject` | NATS subject |
 | `user_id` | `header.user_id` |
 | `step_number` | `command.step_number` |
+| `event_ns` | `header.timestamp` in nanoseconds (every entry has it) |
 | `response_code` | `response.code` (responses only) |
 | `completed_at` | `response.completed_at` (responses only) |
 | `response` | `response.message`, or `response.data` when message is empty, or `response.code` (responses only; truncated at 4000 chars). Commas are stored as `;` so Grafana's batch label parser does not split the value. |
@@ -122,7 +134,7 @@ like any invalid payload, is terminated and nothing is stored.
 | `runs` | `started_at` | the start event JSON | `run_id`, `project_id`, `protocol_id`, `protocol_sha256` (protocol labels absent for manual runs) | `run_id` |
 | `protocols` | `started_at` of the first run that carried it | `commands_json`, the exact bytes that were hashed | `sha256`, `run_id` (that first run) | `sha256` |
 | `run_notes` | `noted_at` | the note event JSON | `run_id`, `note_id` | `note_id` |
-| `run_ends` | `ended_at` | the end event JSON | `run_id`, `ended_at` (exact string), `status`, `last_step` | `(run_id, ended_at)` |
+| `run_ends` | `ended_at` | the end event JSON | `run_id`, `ended_at` (exact string), `status`, `last_step`, `event_ns` | `(run_id, event_ns)` |
 
 `project_id` and `protocol_id` labels store commas as `;`. `runs` and
 `protocols` are written only if no record in the entry has the same `run_id` /
@@ -131,8 +143,8 @@ redelivered start, a protocol used by many runs and the `manual` run ID reused b
 every manual session are stored once; the first start received wins. (Two
 replicas of this logger racing on the same new run could each write it once.)
 `run_notes` and `run_ends` use the same 409 read-back de-duplication as entity
-events; `ended_at` is a label so two ends in the same microsecond stay distinct,
-and every manual session's end is kept. Events are accepted in any order: a note
+events, keyed on `(run_id, event_ns)`, so two ends in the same microsecond (even
+1 ns apart) stay distinct and every manual session's end is kept. Events are accepted in any order: a note
 or end may be stored before its start.
 
 ReductStore has no joins: read the entries and combine them in the client.
@@ -182,11 +194,12 @@ async def main():
 ```
 
 Commands and responses must be protocol 1.0 envelopes (`header` and `command`
-objects; responses also `response`). Telemetry must use the `{timestamp, data:
+objects, and `header.protocol_version` as `MAJOR.MINOR`; responses also
+`response`). Telemetry must use the `{timestamp, data:
 {...}}` wrapper (§12). Anything else is logged and dropped (JetStream
 deliveries are terminated). The opened JSON body is stored unchanged.
 
-Record timestamps come from `header.timestamp` (commands) or the outer `timestamp` (telemetry). ReductStore requires unique timestamps per entry; collisions increment by 1 µs.
+Record timestamps come from `header.timestamp` (commands, required) or the outer `timestamp` (telemetry), see [Timestamps](#timestamps). ReductStore requires unique timestamps per entry; collisions increment by 1 µs.
 
 Labels whose value is missing, `null` or `""` are not written.
 
@@ -204,11 +217,11 @@ Queued command **requests** (`puda.*.cmd.queue`) use a plain core NATS subscript
 
 The logger never subscribes to `puda.*.cmd.immediate` (§8.3: any subscriber creates interest, so the broker stops answering "no responders" for offline machines), `cmd.ping` or `update`. Immediate commands are recorded from their responses on `RESPONSE_IMMEDIATE`, which carry the full header and command.
 
-Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on the provisioned `RESPONSE_QUEUE` / `RESPONSE_IMMEDIATE` streams (interest retention, so messages are kept while the logger is down). At startup the logger checks each stream with `STREAM.INFO`: a missing stream is created with the spec settings (interest, file storage, 24 h `max_age`) and a warning; a `workqueue` stream is a startup error; any other mismatch is logged and left unchanged. The durables are created explicitly if missing and bound with `subscribe_bind`, so no stream or consumer is created implicitly.
+Command **responses** (`puda.*.cmd.response.*`) use durable push consumers on the provisioned `RESPONSE_QUEUE` / `RESPONSE_IMMEDIATE` streams (interest retention, so messages are kept while the logger is down). At startup the logger checks each stream with `STREAM.INFO`: a missing stream stops startup with an error naming the stream and how to provision it (run `setup_streams.sh` against the broker, for example by restarting the NATS deployment that runs it); a `workqueue` stream is a startup error; any other mismatch is logged and left unchanged. The durables are created explicitly if missing and bound with `subscribe_bind`, so no stream or consumer is created implicitly.
 
-Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way; a missing one is created with the settings of `infra/nats/jetstream/streams/ENTITY_EVENTS.json` (interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and a warning. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
+Entity events (`puda.entity.link`, `puda.entity.add`) use the durable push consumer `reductstore_logger_entity_events` (filter `puda.entity.*`, explicit ack, deliver all) on the provisioned `ENTITY_EVENTS` stream. The stream is checked the same way (`infra/nats/jetstream/streams/ENTITY_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`); a missing one stops startup. Payloads are opened with the subject as AAD when E2E is on. Valid events are acked after the write (or when already stored), invalid ones terminated, and failed writes nak'd for redelivery.
 
-Run events (`puda.run.start`, `puda.run.note`, `puda.run.end`) use the durable push consumer `reductstore_logger_run_events` (filter `puda.run.*`) on the provisioned `RUN_EVENTS` stream, checked and created (from `infra/nats/jetstream/streams/RUN_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and handled exactly like entity events.
+Run events (`puda.run.start`, `puda.run.note`, `puda.run.end`) use the durable push consumer `reductstore_logger_run_events` (filter `puda.run.*`) on the provisioned `RUN_EVENTS` stream, checked the same way (`infra/nats/jetstream/streams/RUN_EVENTS.json`: interest retention, file storage, 30 days `max_age`, 2 min `duplicate_window`) and handled exactly like entity events.
 
 Durable names are `reductstore_logger_resp_queue`, `reductstore_logger_resp_immediate`, `reductstore_logger_entity_events` and `reductstore_logger_run_events` so this logger does not share consumers with the InfluxDB or PostgreSQL loggers.
 
@@ -228,10 +241,12 @@ Telemetry (`puda.*.tlm.health`, `puda.*.tlm.stream.>`) uses core NATS subscripti
 ### E2EE
 
 If both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` are unset, the logger runs in
-plaintext and rejects sealed payloads. If both are set, it connects over TLS,
+plaintext and rejects sealed payloads: a sealed payload is logged and dropped
+(terminated, never retried). If both are set, it connects over TLS,
 opens every payload with `puda.e2e.Context`, follows key rotation from KV
 `E2E_KEYRING/current` (polled every 2 s, persisted to the key file) and rejects
-plaintext. Setting only one is a startup error. In compose, set them to host
+plaintext (§13.4): a plaintext payload is logged and dropped (terminated, never
+retried). Setting only one is a startup error. In compose, set them to host
 paths in `.env`; they are mounted into the container.
 
 ## Running
@@ -259,5 +274,11 @@ uv run python main.py
 ### Tests
 
 ```bash
-uv run pytest
+uv run pytest -q
 ```
+
+Unit tests cover the ReductStore client details (empty labels, the `event_ns`
+label, error propagation), never replying to core messages, and configuration.
+Storage, validation, de-duplication, delivery, E2EE and stream behaviour is
+tested against a real `nats-server` and ReductStore binary by
+[the contract suite](../../contract/README.md).

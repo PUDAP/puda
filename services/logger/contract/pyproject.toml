@@ -1,0 +1,27 @@
+[project]
+name = "puda-logger-contract"
+version = "0.1.0"
+description = "Shared behaviour tests for the four PUDA logger templates, against real NATS and databases"
+requires-python = ">=3.12,<3.13"  # pgserver ships PostgreSQL wheels up to CPython 3.12
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "nats-py==2.17.0",
+    "puda==0.1.0rc3",
+    "pgserver>=0.1.4",
+    "psycopg[binary]>=3.2",
+    "reduct-py>=1.15",
+    "trustme>=1.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["."]
+python_files = ["test_*.py"]

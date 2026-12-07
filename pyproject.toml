@@ -11,6 +11,6 @@ dependencies = [
 [tool.uv.workspace]
 members = [
     "libs/*",
-    "test-edge",
+    "tests/edge",
 ]
 

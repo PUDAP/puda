@@ -1,23 +1,17 @@
 package fleet
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestIDsAreDeterministicAndNonOverlapping(t *testing.T) {
-	got := IDs("load", 10001, 3)
-	want := []string{"load-10001", "load-10002", "load-10003"}
-	if len(got) != len(want) {
-		t.Fatalf("len=%d want=%d", len(got), len(want))
+// IDs are deterministic, consecutive from the start index, and use a
+// sanitized lowercase prefix.
+func TestIDs(t *testing.T) {
+	if got := strings.Join(IDs("load", 10001, 3), ","); got != "load-10001,load-10002,load-10003" {
+		t.Fatalf("got %s", got)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("IDs[%d]=%q want=%q", i, got[i], want[i])
-		}
-	}
-}
-
-func TestIDsSanitizePrefix(t *testing.T) {
-	got := IDs("Lab.Edge", 1, 1)
-	if got[0] != "lab-edge-1" {
+	if got := IDs("Lab.Edge", 1, 1); got[0] != "lab-edge-1" {
 		t.Fatalf("got %q", got[0])
 	}
 }

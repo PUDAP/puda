@@ -1,8 +1,7 @@
 services:
-  # Response streams are created by the provisioner
-  # (infra/nats/jetstream/setup_streams.sh). On an unprovisioned broker the
-  # logger creates missing ones with the protocol 1.0 settings; it never
-  # updates or deletes existing streams.
+  # Response, entity and run streams are created by the provisioner
+  # (infra/nats/jetstream/setup_streams.sh). The logger never creates, updates
+  # or deletes a stream, and refuses to start while one is missing.
   reductstore-logger:
     build: .
     image: pudap/reductstore-logger:local

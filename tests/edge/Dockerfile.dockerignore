@@ -1,0 +1,13 @@
+# The build context is the repository root; send only what the image copies.
+*
+!pyproject.toml
+!uv.lock
+!libs/python-sdk
+!tests/edge
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+tests/edge/.env
+tests/edge/.env.*
+!tests/edge/.env.example

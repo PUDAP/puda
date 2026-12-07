@@ -1,149 +1,106 @@
-"""Run metadata retrieval against disposable SQLite databases (no CLI required)."""
+"""Run metadata and protocol lookup against databases built from the CLI's real
+schemas: apps/cli/internal/db/init.sql (current) and the legacy schemas in
+apps/cli/internal/db/testdata. Run from the repository root:
+
+    uv run --no-project --with pandas --with pytest pytest -q skills/puda-data/tests
+"""
 import hashlib
+import json
 import sqlite3
 import sys
-import tempfile
-import unittest
 from pathlib import Path
-from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import extractor
+import extractor  # noqa: E402
 
-
-class RunMetadataTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.db = Path(self.temp.name) / "puda.db"
-        self.path_patch = patch.object(extractor, "get_db_path", return_value=self.db)
-        self.path_patch.start()
-        self.addCleanup(self.path_patch.stop)
-
-    def create_db(self, columns=("steps", "notes")):
-        with sqlite3.connect(self.db) as conn:
-            extras = "".join(f", {column} TEXT" for column in columns)
-            conn.execute("CREATE TABLE run (run_id TEXT PRIMARY KEY, protocol_id TEXT, created_at TEXT" + extras + ")")
-            conn.execute("CREATE TABLE command_log (run_id TEXT, step_number INTEGER, command_name TEXT, machine_id TEXT, created_at TEXT)")
-            conn.executemany("INSERT INTO run (run_id, protocol_id, created_at) VALUES (?, ?, ?)", [
-                ("partial", "protocol", "2026-01-01T00:00:00Z"),
-                ("full", "protocol", "2026-01-02T00:00:00Z"),
-            ])
-            conn.executemany("INSERT INTO command_log VALUES (?, ?, ?, ?, ?)", [
-                ("partial", 3, "OCV", "device", "2026-01-01T00:00:02Z"),
-                ("partial", 1, "CV", None, "2026-01-01T00:00:01Z"),
-            ])
-            values = {"steps": "1,3-4", "notes": "[2026-01-01T00:01:00Z] Observed drift. [plot](reports/plot.png)\n[2026-01-01T00:02:00Z] Follow-up: Δ stable."}
-            for column in columns:
-                conn.execute(f"UPDATE run SET {column}=? WHERE run_id='partial'", (values[column],))
-        return values
-
-    def test_run_info_returns_text_and_preserves_command_shape(self):
-        values = self.create_db()
-        info = extractor.get_run_info("partial")
-        absent = {name: None for name in extractor.RUN_METADATA_COLUMNS}
-        self.assertEqual(info, {
-            "run_id": "partial", "protocol_id": "protocol", "created_at": "2026-01-01T00:00:00Z",
-            **absent, **values,
-            "commands": [{"step": 1, "name": "CV", "device": "unknown"}, {"step": 3, "name": "OCV", "device": "device"}],
-        })
-        full = extractor.get_run_info("full")
-        self.assertIsNone(full["steps"])
-        self.assertIsNone(full["notes"])
-        self.assertEqual(full["commands"], [])
-        self.assertEqual(extractor.get_run_info("missing"), {})
-
-    def test_listing_returns_metadata_without_changing_commands_or_limits(self):
-        values = self.create_db()
-        runs = extractor.list_all_runs()
-        self.assertEqual([r["run_id"] for r in runs], ["full", "partial"])
-        self.assertEqual(runs[1]["steps"], values["steps"])
-        self.assertEqual(runs[1]["notes"], values["notes"])
-        self.assertCountEqual(runs[1]["commands"], ["CV", "OCV"])
-        self.assertEqual(runs[0]["commands"], [])
-        self.assertIsNone(runs[0]["steps"])
-        self.assertIsNone(runs[0]["notes"])
-        self.assertEqual(extractor.list_all_runs(limit=1), runs[:1])
-        self.assertEqual(extractor.list_all_runs(limit=0), [])
-        self.assertEqual(extractor.get_runs_by_type("CV"), [("partial", 1, "2026-01-01T00:00:01Z")])
-
-    def test_legacy_and_partially_upgraded_schemas_are_read_without_migration(self):
-        for columns in ((), ("notes",), ("steps",)):
-            with self.subTest(columns=columns):
-                self.db.unlink(missing_ok=True)
-                values = self.create_db(columns)
-                before = self.db.read_bytes()
-                info = extractor.get_run_info("partial")
-                summary = extractor.list_all_runs()[1]
-                for column in ("steps", "notes"):
-                    expected = values[column] if column in columns else None
-                    self.assertEqual(info[column], expected)
-                    self.assertEqual(summary[column], expected)
-                self.assertEqual(extractor.get_run_info("missing"), {})
-                self.assertEqual(self.db.read_bytes(), before)
-
+CLI_DB = Path(__file__).resolve().parents[3] / "apps/cli/internal/db"
+CURRENT = CLI_DB / "init.sql"
+LEGACY = sorted((CLI_DB / "testdata").glob("*.sql"))  # protocol keyed by protocol_id
+if not CURRENT.exists():
+    pytest.skip("needs the PUDA repository (apps/cli/internal/db)", allow_module_level=True)
 
 COMMANDS = '[{"name":"CV","params":{"cycles":1},"step_number":1,"machine_id":"biologic"}]'
 EDITED = '[{"name":"CV","params":{"cycles":2},"step_number":1,"machine_id":"biologic"}]'
+SHA, EDITED_SHA = (hashlib.sha256(c.encode()).hexdigest() for c in (COMMANDS, EDITED))
+NOTES = "[2026-01-01T00:01:00Z] Observed drift. [plot](reports/plot.png)\n[2026-01-01T00:02:00Z] Δ stable."
+RUN_COLUMNS = ("run_id, protocol_id, protocol_sha256, protocol_description, username, user_id, steps, notes, "
+               "status, ended_at, error, created_at")
 
 
-class RunProtocolTests(unittest.TestCase):
-    """Protocol lookup on the hash-keyed schema and on unmigrated databases."""
+@pytest.fixture
+def database(tmp_path, monkeypatch):
+    """Build puda.db from a CLI schema file, then insert rows: [(sql, params), ...]."""
+    path = tmp_path / "puda.db"
+    monkeypatch.setattr(extractor, "get_db_path", lambda: path)
 
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.db = Path(self.temp.name) / "puda.db"
-        self.path_patch = patch.object(extractor, "get_db_path", return_value=self.db)
-        self.path_patch.start()
-        self.addCleanup(self.path_patch.stop)
+    def build(schema: Path, rows):
+        with sqlite3.connect(path) as conn:
+            conn.executescript(schema.read_text())
+            for sql, params in rows:
+                conn.execute(sql, params)
+            conn.executemany(
+                "INSERT INTO command_log (run_id, step_number, command_name, payload, machine_id, created_at) "
+                "VALUES (?, ?, ?, '{}', ?, ?)",
+                [("r1", 3, "OCV", "first", "2026-01-01T00:00:02Z"), ("r1", 1, "CV", None, "2026-01-01T00:00:01Z")],
+            )
+        return path
 
-    def test_commands_come_through_protocol_sha256_and_label_from_run(self):
-        sha, edited = hashlib.sha256(COMMANDS.encode()).hexdigest(), hashlib.sha256(EDITED.encode()).hexdigest()
-        with sqlite3.connect(self.db) as conn:
-            conn.executescript("""
-                CREATE TABLE protocol (sha256 TEXT PRIMARY KEY, commands TEXT NOT NULL, created_at TIMESTAMP);
-                CREATE TABLE run (run_id TEXT PRIMARY KEY, protocol_id TEXT, protocol_sha256 TEXT, protocol_description TEXT,
-                    username TEXT, user_id TEXT, steps TEXT, notes TEXT, status TEXT, ended_at TEXT, error TEXT, created_at TIMESTAMP);
-                CREATE TABLE command_log (run_id TEXT, step_number INTEGER, command_name TEXT, machine_id TEXT, created_at TEXT);
-            """)
-            conn.executemany("INSERT INTO protocol VALUES (?, ?, ?)", [(sha, COMMANDS, "2026-01-01"), (edited, EDITED, "2026-01-02")])
-            conn.executemany("INSERT INTO run VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
-                ("r1", "cv", sha, "first", "zhao", "u1", None, None, "completed", "2026-01-01T00:10:00.000000000Z", None, "2026-01-01"),
-                ("r2", "cv", edited, "two cycles", "lee", "u2", "1", None, "failed", "2026-01-02T00:10:00.000000000Z", "boom", "2026-01-02"),
-                ("manual", None, None, None, "zhao", "u1", None, None, "running", None, None, "2026-01-03"),
-            ])
-        self.assertEqual(extractor.get_run_protocol("r1"), {
-            "protocol_id": "cv", "description": "first", "sha256": sha,
-            "commands": [{"name": "CV", "params": {"cycles": 1}, "step_number": 1, "machine_id": "biologic"}],
-            "created_at": "2026-01-01", "username": "zhao", "user_id": "u1",
-        })
-        self.assertEqual(extractor.get_run_protocol("r2")["commands"][0]["params"], {"cycles": 2})
-        self.assertEqual(extractor.get_protocol("cv")["sha256"], edited)  # latest run with the label
-        self.assertEqual(extractor.get_run_protocol("manual"), {})
-        self.assertEqual(extractor.get_run_protocol("missing"), {})
-        info = extractor.get_run_info("r2")
-        self.assertEqual((info["status"], info["error"], info["protocol_sha256"]), ("failed", "boom", edited))
-        self.assertEqual([r["status"] for r in extractor.list_all_runs()], ["running", "failed", "completed"])
-
-    def test_unmigrated_database_falls_back_to_protocol_id(self):
-        with sqlite3.connect(self.db) as conn:
-            conn.executescript("""
-                CREATE TABLE protocol (protocol_id TEXT PRIMARY KEY, project_id TEXT, user_id TEXT, username TEXT,
-                    description TEXT, commands TEXT, created_at TIMESTAMP);
-                CREATE TABLE run (run_id TEXT PRIMARY KEY, protocol_id TEXT, steps TEXT, notes TEXT, created_at TIMESTAMP);
-                CREATE TABLE command_log (run_id TEXT, step_number INTEGER, command_name TEXT, machine_id TEXT, created_at TEXT);
-            """)
-            conn.execute("INSERT INTO protocol VALUES ('cv', NULL, 'u1', 'zhao', 'old', ?, '2026-01-01')", (COMMANDS,))
-            conn.execute("INSERT INTO run VALUES ('r1', 'cv', NULL, NULL, '2026-01-01')")
-        before = self.db.read_bytes()
-        protocol = extractor.get_run_protocol("r1")
-        self.assertEqual((protocol["protocol_id"], protocol["description"], protocol["username"]), ("cv", "old", "zhao"))
-        self.assertEqual(protocol["sha256"], hashlib.sha256(COMMANDS.encode()).hexdigest())
-        self.assertEqual(extractor.get_protocol("cv"), protocol)
-        self.assertIsNone(extractor.get_run_info("r1")["status"])
-        self.assertEqual(self.db.read_bytes(), before)
+    return build
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_current_schema_run_info_listing_and_protocol(database):
+    protocol = "INSERT INTO protocol (sha256, commands, created_at) VALUES (?, ?, ?)"
+    run = f"INSERT INTO run ({RUN_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+    database(CURRENT, [
+        (protocol, (SHA, COMMANDS, "2026-01-01")),
+        (protocol, (EDITED_SHA, EDITED, "2026-01-02")),
+        (run, ("r1", "cv", SHA, "first", "zhao", "u1", "1,3-4", NOTES, "completed",
+               "2026-01-01T00:10:00.000000000Z", None, "2026-01-01")),
+        (run, ("r2", "cv", EDITED_SHA, "two cycles", "lee", "u2", None, None, "failed",
+               "2026-01-02T00:10:00.000000000Z", "boom", "2026-01-02")),
+        ("INSERT INTO run (run_id, username, user_id, status, created_at) VALUES (?,?,?,?,?)",
+         ("manual", "zhao", "u1", "running", "2026-01-03")),
+    ])
+    assert extractor.get_run_info("r1") == {
+        "run_id": "r1", "protocol_id": "cv", "created_at": "2026-01-01", "steps": "1,3-4", "notes": NOTES,
+        "protocol_sha256": SHA, "protocol_description": "first", "username": "zhao", "user_id": "u1",
+        "status": "completed", "ended_at": "2026-01-01T00:10:00.000000000Z", "error": None,
+        "commands": [{"step": 1, "name": "CV", "device": "unknown"}, {"step": 3, "name": "OCV", "device": "first"}],
+    }
+    assert extractor.get_run_info("missing") == {}
+    runs = extractor.list_all_runs()
+    assert [(r["run_id"], r["status"]) for r in runs] == [("manual", "running"), ("r2", "failed"), ("r1", "completed")]
+    assert sorted(runs[2]["commands"]) == ["CV", "OCV"] and runs[0]["commands"] == []
+    assert extractor.list_all_runs(limit=1) == runs[:1] and extractor.list_all_runs(limit=0) == []
+    assert extractor.get_runs_by_type("CV") == [("r1", 1, "2026-01-01T00:00:01Z")]
+    # Commands come through protocol_sha256; label and description from the run.
+    assert extractor.get_run_protocol("r1") == {
+        "protocol_id": "cv", "description": "first", "sha256": SHA, "commands": json.loads(COMMANDS),
+        "created_at": "2026-01-01", "username": "zhao", "user_id": "u1",
+    }
+    assert extractor.get_run_protocol("r2")["commands"] == json.loads(EDITED)
+    assert extractor.get_protocol("cv")["sha256"] == EDITED_SHA  # the latest run with the label
+    assert extractor.get_run_protocol("manual") == {} and extractor.get_run_protocol("missing") == {}
+
+
+@pytest.mark.parametrize("schema", LEGACY, ids=lambda p: p.stem)
+def test_legacy_schema_is_read_without_migration(database, schema):
+    path = database(schema, [
+        ("INSERT INTO protocol (protocol_id, user_id, username, description, commands, created_at) "
+         "VALUES (?, ?, ?, ?, ?, ?)", ("cv", "u1", "zhao", "old", COMMANDS, "2026-01-01")),
+        ("INSERT INTO run (run_id, protocol_id, steps, notes, created_at) VALUES (?, ?, ?, ?, ?)",
+         ("r1", "cv", "1", NOTES, "2026-01-01")),
+    ])
+    before = path.read_bytes()
+    info = extractor.get_run_info("r1")
+    assert (info["steps"], info["notes"]) == ("1", NOTES)
+    assert all(info[c] is None for c in ("protocol_sha256", "username", "status", "ended_at", "error"))
+    assert extractor.list_all_runs()[0]["notes"] == NOTES
+    # Protocol keyed by protocol_id: the commands stored under the label, hashed here.
+    protocol = extractor.get_run_protocol("r1")
+    assert (protocol["protocol_id"], protocol["description"], protocol["username"]) == ("cv", "old", "zhao")
+    assert protocol["sha256"] == SHA and protocol["commands"] == json.loads(COMMANDS)
+    assert extractor.get_protocol("cv") == protocol
+    assert path.read_bytes() == before

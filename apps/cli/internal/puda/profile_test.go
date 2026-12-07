@@ -2,41 +2,35 @@ package puda
 
 import "testing"
 
-func TestValidatePlainProfile(t *testing.T) {
-	profile := Profile{NATSServers: "nats://bears:4222, nats://bears:4223"}
-	if err := profile.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	profile.NATSServers = "tls://bears:4222"
-	if err := profile.Validate(); err == nil {
-		t.Fatal("expected plaintext profile to reject tls://")
-	}
-	profile = Profile{NATSServers: "nats://bears:4222", CA: "ca.pem"}
-	if err := profile.Validate(); err == nil {
-		t.Fatal("expected plaintext profile to reject a CA")
-	}
-}
-
-func TestValidateEncryptedProfile(t *testing.T) {
-	profile := Profile{NATSServers: "tls://imre:4222", E2E: true, CA: "ca.pem", KeyFile: "e2e.key"}
-	if err := profile.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	profile.NATSServers = "nats://imre:4222"
-	if err := profile.Validate(); err == nil {
-		t.Fatal("expected encrypted profile to reject nats://")
-	}
-	profile.NATSServers = "tls://a:4222, nats://b:4222"
-	if err := profile.Validate(); err == nil {
-		t.Fatal("expected mixed schemes to be rejected")
-	}
-	profile = Profile{NATSServers: "tls://imre:4222", E2E: true}
-	if err := profile.Validate(); err == nil {
-		t.Fatal("expected encrypted profile to require a CA and key")
+// A plaintext profile uses nats:// only and no encryption material; an
+// encrypted one uses tls:// with both a CA and a lab key. Schemes never mix.
+func TestValidateProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile Profile
+		ok      bool
+	}{
+		{"plain", Profile{NATSServers: "nats://bears:4222, nats://bears:4223"}, true},
+		{"plain with tls://", Profile{NATSServers: "tls://bears:4222"}, false},
+		{"plain with a CA", Profile{NATSServers: "nats://bears:4222", CA: "ca.pem"}, false},
+		{"plain with a key", Profile{NATSServers: "nats://bears:4222", KeyFile: "e2e.key"}, false},
+		{"encrypted", Profile{NATSServers: "tls://imre:4222", GatewayServers: "tls://other:4222", E2E: true, CA: "ca.pem", KeyFile: "e2e.key"}, true},
+		{"encrypted with nats://", Profile{NATSServers: "nats://imre:4222", E2E: true, CA: "ca.pem", KeyFile: "e2e.key"}, false},
+		{"mixed schemes", Profile{NATSServers: "tls://a:4222, nats://b:4222", E2E: true, CA: "ca.pem", KeyFile: "e2e.key"}, false},
+		{"gateway scheme differs", Profile{NATSServers: "tls://imre:4222", GatewayServers: "nats://other:4222", E2E: true, CA: "ca.pem", KeyFile: "e2e.key"}, false},
+		{"encrypted without material", Profile{NATSServers: "tls://imre:4222", E2E: true}, false},
+		{"encrypted without a key", Profile{NATSServers: "tls://imre:4222", E2E: true, CA: "ca.pem"}, false},
+	} {
+		if err := tc.profile.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: err=%v, want ok=%t", tc.name, err, tc.ok)
+		}
 	}
 }
 
 func TestResolveConnectionUsesActiveProfile(t *testing.T) {
+	if _, err := ResolveConnection(&GlobalConfig{}); err == nil {
+		t.Fatal("expected missing profile to be rejected")
+	}
 	cfg := &GlobalConfig{
 		ActiveProfile: "imre",
 		Profiles: map[string]Profile{
@@ -50,12 +44,6 @@ func TestResolveConnectionUsesActiveProfile(t *testing.T) {
 	}
 	if conn.Servers != "tls://imre:4222" || !conn.ExplicitE2E || !conn.E2E || conn.CA != "ca.pem" || conn.KeyFile != "e2e.key" {
 		t.Fatalf("conn=%+v", conn)
-	}
-}
-
-func TestResolveConnectionRequiresProfile(t *testing.T) {
-	if _, err := ResolveConnection(&GlobalConfig{}); err == nil {
-		t.Fatal("expected missing profile to be rejected")
 	}
 }
 

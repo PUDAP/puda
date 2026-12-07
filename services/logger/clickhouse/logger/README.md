@@ -1,10 +1,5 @@
 # PUDA NATS → ClickHouse logger
 
-An opt-in **direct native NATS-engine + SQL E2EE ingestion path** is implemented
-and tested locally; see [NATIVE.md](NATIVE.md) for control-plane commands,
-acceptance coverage and deployment gates. The Python logger below remains the
-unchanged rollback path; native ingestion is not enabled by this Compose file.
-
 Requires **PUDA Edge Protocol 1.0** (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+); see
 [Upgrading to 0.2.x](../README.md#upgrading-to-02x) for breaking changes.
 Python 3.11+ and `puda==0.1.0rc3`, matching the existing InfluxDB logger's E2EE
@@ -15,22 +10,12 @@ INSERT response body before acknowledging any response messages.
 
 ## Python file roles
 
-All top-level Python files are used; they are not competing workers:
-
-| File | Purpose / when used |
+| File | Purpose |
 |---|---|
-| `subscriber.py` | **Default Docker entrypoint and rollback data path**: Python subscriptions, E2EE/keyring handling, batching and response ACKs. |
-| `storage.py` | Shared configuration, HTTP client, response-stream checks and Python wire normalization; used by the subscriber and native control CLI. |
-| `native_control.py` | **Opt-in native control CLI**: private-key bootstrap, installation and one-shot encrypted KV key sync. Never subscribes to data messages. |
-| `native_ingest.py` | Native control helpers: private key files, historical-key synchronization and separate pull-consumer provisioning. Retains existing SQL imports as compatibility exports. |
-| `native_sql.py` | Pure native DDL and directly reusable SELECT builders, including SQL E2EE/normalization and endpoint/path validation. No filesystem or network I/O. |
+| `subscriber.py` | Docker entrypoint: NATS subscriptions, E2EE/keyring handling, batching and ACKs. |
+| `storage.py` | Configuration, HTTP client, stream checks and wire normalization. |
 
-Docker still copies only `subscriber.py` and `storage.py` and starts the Python
-subscriber. Native ingestion requires explicit operator installation; it is not
-a default-path replacement. Keep the Python deployment for rollback, and avoid
-running both into the same destination unless duplicate rows are intentional.
-See [NATIVE.md](NATIVE.md) for local-only acceptance and unresolved production
-gates, and [MIGRATION.md](../server/MIGRATION.md) for the 1.0 schema.
+See [MIGRATION.md](../server/MIGRATION.md) for the 1.0 schema.
 
 ## Configure and run
 
@@ -89,11 +74,10 @@ response delivery subjects (`puda.logger.clickhouse.deliver.*`) are independent
 of InfluxDB/ReductStore, so other backends still receive their own copies.
 Replicas of this backend share its groups/durables to balance work.
 `RESPONSE_QUEUE`/`RESPONSE_IMMEDIATE`, `ENTITY_EVENTS` and `RUN_EVENTS` belong to the provisioner
-(`infra/nats/jetstream/setup_streams.sh`); the logger never updates or deletes a
-stream. A missing stream is created with the spec settings (responses: interest
-retention, file storage, 24-hour max age; `ENTITY_EVENTS` and `RUN_EVENTS`: interest
-retention, file storage, 30-day max age, 2-minute duplicate window) and a warning that the broker
-is unprovisioned.
+(`infra/nats/jetstream/setup_streams.sh`); the logger never creates, updates or
+deletes a stream. If one is missing the logger refuses to start and logs which
+stream and how to provision it (run `setup_streams.sh` against the broker, for
+example by restarting the NATS deployment that runs it).
 An existing stream must carry the expected subject and must not be WorkQueue
 (fails closed: logging must not compete with machine consumers); any other
 difference is logged as a mismatch and left unchanged. Interest retention preserves messages only while matching consumer
@@ -122,8 +106,14 @@ incompatible ClickHouse consumers fail closed rather than resetting their cursor
   TERM (not a success ACK), preventing poison-message retry storms. No raw
   payloads, subjects, exception bodies or credentials are logged. Invalid payloads
   are **not** retained in a dead-letter store. Monitor error counts/logs.
-- Decryption errors attempt an immediate keyring refresh and retry once; durable
-  failures get NAK, never TERM, since the keyring may recover.
+- A plaintext payload while the logger has a key is rejected (Edge Protocol
+  §13.4): logged and dropped, durable messages get TERM. So is a sealed payload
+  while the logger has no key: it can never be opened, so it is never retried.
+  Decryption errors on a
+  sealed frame attempt an immediate keyring refresh and retry once; durable
+  failures get NAK, since the keyring may recover.
+- Commands and responses must carry `header.protocol_version` (`MAJOR.MINOR`);
+  one without it is logged and dropped (TERM).
 - Long processing/backlogs can exceed ACK wait and redeliver. Duplicate rows are
   possible; `event_id` is SHA-256 of subject + NUL + decrypted payload. It is a
   content fingerprint, **not** a unique publisher event ID. Identical legitimate
@@ -172,11 +162,11 @@ for "everything about run X" and "all runs of these exact commands".
 
 `puda.command_logs` keeps commands and responses together, exposing
 machine/run/user/command/step/status/topic metadata, including `user_id`,
-`username`, `protocol_version` (`header.protocol_version`; empty only for an
-edge's echo of a malformed command) and `command_id` (`header.command_id`,
+`username`, `protocol_version` (`header.protocol_version`, required; any major
+is stored, so an edge's refusal of another major's command is kept) and `command_id` (`header.command_id`,
 Edge Protocol 1.0 erratum E-11). `command_id` is optional: absent or `null`
-stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`
-(native ingestion applies the same rule). Clients set it on queued commands and edges echo
+stores `''` and the message is still logged. A malformed value (not a string, empty, or not 1-128 printable ASCII characters without spaces) is ignored with a warning and the message is still stored, with `''`.
+Clients set it on queued commands and edges echo
 it, so `command_id` joins a command row to its response row exactly. `puda.telemetry` exposes machine/time/msg_type/topic
 and `stream` (`health` for health; the complete suffix for named streams).
 Telemetry `data` is **JSON text in a String**, not ClickHouse native JSON, and has
@@ -236,34 +226,21 @@ The SDK validates AES-GCM subject AAD. The logger reads encrypted
 the previous key during the rotation window and drops it when the KV key is
 removed. A missing KV bucket leaves the existing keyring untouched. NATS
 permissions must allow these KV reads, response, `ENTITY_EVENTS` and `RUN_EVENTS` `STREAM.INFO` and consumer
-management (stream creation only on an unprovisioned broker).
+management (never stream creation).
 
 ## Tests (no production connections)
 
 ```sh
 uv sync --locked
 uv run --locked pytest -q
-# Opt-in: needs access to a local Docker daemon. Starts isolated temporary
-# containers with random loopback ports; removes only its own containers/network.
-RUN_DOCKER_INTEGRATION=1 uv run --locked pytest tests/test_integration.py -q
-# Native fallback: use checksum-verified official ClickHouse/NATS executables.
-# All service ports are random loopback ports; data is disposable. No .env read.
-RUN_NATIVE_INTEGRATION=1 \
-  CLICKHOUSE_TEST_BINARY=/absolute/path/to/clickhouse \
-  NATS_TEST_BINARY=/absolute/path/to/nats-server \
-  uv run --locked pytest tests/test_integration.py -q
 ```
 
-Unit tests use real loopback HTTP transport, real SDK AES-GCM/rotation and
-controlled NATS boundaries. Integration exercises real ClickHouse/NATS, all five
-subject shapes, command WorkQueue isolation, backend consumer independence,
-nanosecond/raw-text preservation, the telemetry wrapper, the 1.0 DDL and query
-examples, and response retry across a database failure. Both Limits and
-Interest response retention are tested without changing the broker policy. The
-native mode runs the same assertions, not a simulation; it does not verify the
-Docker image/build/entrypoint. Use only downloaded, checksum-verified test
-binaries, not a live service path/config. `pytest` temporary data defaults to
-`TMPDIR`; native child processes are terminated by fixture cleanup.
+These unit tests cover what is specific to this logger: configuration and
+identifier validation, the HTTP transport (confirmed inserts, credentials in
+headers, no redirects), the schema check and batching. Storage, delivery,
+E2EE, stream and schema behaviour shared by all loggers is tested against a
+real `nats-server` and a real ClickHouse binary by
+[the contract suite](../../contract/README.md).
 
 References: [HTTP](https://clickhouse.com/docs/interfaces/http),
 [JSONEachRow](https://clickhouse.com/docs/interfaces/formats/JSONEachRow),
