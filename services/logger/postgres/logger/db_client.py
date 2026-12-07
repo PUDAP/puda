@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import Optional
 import psycopg
 from psycopg.rows import dict_row
-from puda.models import NATSMessage
 
 
 logger = logging.getLogger(__name__)
@@ -216,6 +215,66 @@ def parse_run_end(payload: bytes) -> dict:
     return end
 
 
+PROTOCOL_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+$")
+RFC3339_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$")
+# subject suffix after puda.<machine_id> -> (command_type, message_type)
+COMMAND_SUBJECTS = {
+    ("cmd", "queue"): ("queue", "command"),
+    ("cmd", "response", "queue"): ("queue", "response"),
+    ("cmd", "response", "immediate"): ("immediate", "response"),
+}
+
+
+def _reject_constant(_):
+    raise ValueError("non-finite JSON number")
+
+
+def _json_object(payload: bytes) -> dict:
+    data = json.loads(payload, parse_constant=_reject_constant)
+    _check(isinstance(data, dict), "payload")
+    return data
+
+
+def parse_command(subject: str, payload: bytes) -> dict:
+    """Parse a queued command or a response (§8.1, §8.4) into a command_log row.
+
+    header.protocol_version is required on every command and response (§2) and
+    must be MAJOR.MINOR; any major is stored, so an edge's refusal of another
+    major's command is recorded. Raise ValueError if invalid.
+    """
+    parts = subject.split(".")
+    kind = COMMAND_SUBJECTS.get(tuple(parts[2:]))
+    _check(len(parts) >= 4 and parts[0] == "puda" and kind is not None, "subject")
+    command_type, message_type = kind
+    data = _json_object(payload)
+    header, command = data.get("header"), data.get("command")
+    _check(isinstance(header, dict) and isinstance(command, dict), "envelope")
+    _check(_is_str(header.get("protocol_version"), PROTOCOL_VERSION_RE), "header.protocol_version")
+    _check(_is_str(header.get("machine_id")), "header.machine_id")
+    _check(_is_str(header.get("run_id"), nullable=True), "header.run_id")
+    _check(_is_str(header.get("timestamp"), RFC3339_RE), "header.timestamp")
+    _check(_is_str(command.get("name")), "command.name")
+    step = command.get("step_number")
+    _check(isinstance(step, int) and not isinstance(step, bool) and -MAX_INTEGER - 1 <= step <= MAX_INTEGER,
+           "command.step_number")
+    if message_type == "response":
+        response = data.get("response")
+        _check(isinstance(response, dict) and isinstance(response.get("status"), str), "response")
+    return {
+        # An empty run_id (pause, resume, reset) is stored as NULL; the payload keeps it.
+        "run_id": header["run_id"] or None,
+        "machine_id": header["machine_id"],
+        "created_at": header["timestamp"],
+        "step_number": step,
+        "command_name": command["name"],
+        "protocol_version": header["protocol_version"],
+        "command_id": valid_command_id(header.get("command_id")),  # optional (erratum E-11)
+        "message_type": message_type,
+        "command_type": command_type,
+        "payload": payload.decode("utf-8"),
+    }
+
+
 def valid_command_id(value):
     """header.command_id if usable, else None (erratum E-11).
 
@@ -230,12 +289,6 @@ def valid_command_id(value):
         return value
     logging.getLogger(__name__).warning("Ignoring malformed header.command_id %r", value)
     return None
-
-
-def header_command_id(message: NATSMessage) -> Optional[str]:
-    """Return the optional header.command_id (extra field on MessageHeader), else None."""
-    extra = message.header.model_extra or {}
-    return valid_command_id(extra.get("command_id", getattr(message.header, "command_id", None)))
 
 
 class DatabaseClient:
@@ -335,72 +388,26 @@ class DatabaseClient:
             cur.execute(sql, params)
             return cur.fetchall()
 
-    def insert_command_log(self, message: NATSMessage, command_type: str) -> None:
-        """Insert a command log entry into the database.
-        
-        Args:
-            message: NATSMessage to store in the database
-            command_type: Type of command being logged
-        """
-        if self._conn is None:
-            self.connect()
-        elif getattr(self._conn, 'closed', False):
-            self.connect()
+    def insert_command_log(self, row: dict) -> None:
+        """Insert a parsed command or response (parse_command).
 
-        if self._conn is None or getattr(self._conn, 'closed', False):
-            raise RuntimeError("Failed to establish database connection")
-        
-        # Extract fields from NATSMessage. An empty run_id (pause, resume, reset)
-        # is stored as NULL; the payload keeps the original.
-        run_id = message.header.run_id or None
-        machine_id = message.header.machine_id
-        created_at = message.header.timestamp
-        step_number = message.command.step_number if message.command else None
-        command_name = message.command.name if message.command else None
-        protocol_version = message.header.protocol_version
-        command_id = header_command_id(message)  # optional (erratum E-11); absent -> NULL
-        message_type = getattr(message.header.message_type, "value", message.header.message_type)
-        payload = message.model_dump_json()
-        
-        conn = self._conn
-        if conn is None:
-            raise RuntimeError("Failed to establish database connection")
-        
-        try:
-            with conn.cursor() as cur:  # type: ignore[attr-defined]  # pylint: disable=no-member
-                if run_id is not None:
-                    # command_log.run_id references run; nothing else creates runs.
-                    cur.execute(
-                        "INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
-                        {'run_id': run_id},
-                    )
-                cur.execute(
-                    """
-                    INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, command_id, message_type, payload, machine_id, command_type)
-                    VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(command_id)s, %(message_type)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
-                    """,
-                    {
-                        'run_id': run_id,
-                        'machine_id': machine_id,
-                        'command_type': command_type,
-                        'created_at': created_at,
-                        'step_number': step_number,
-                        'command_name': command_name,
-                        'protocol_version': protocol_version,
-                        'command_id': command_id,
-                        'message_type': message_type,
-                        'payload': payload
-                    }
-                )
-            conn.commit()  # type: ignore[attr-defined]  # pylint: disable=no-member
-            logger.info("Inserted command log entry into the database")
-        except psycopg.errors.ForeignKeyViolation:
-            conn.rollback()  # type: ignore[attr-defined]  # pylint: disable=no-member
-            logger.warning("Skipping command log for unknown run_id=%s", run_id)
-        except Exception:
-            conn.rollback()  # type: ignore[attr-defined]  # pylint: disable=no-member
-            logger.exception("Failed to insert command log for run_id=%s; transaction rolled back", run_id)
-            raise
+        command_log.run_id references run, so the run is created first.
+        """
+        statements = []
+        if row['run_id'] is not None:
+            statements.append((
+                "INSERT INTO run (run_id) VALUES (%(run_id)s) ON CONFLICT (run_id) DO NOTHING",
+                {'run_id': row['run_id']},
+            ))
+        statements.append((
+            """
+            INSERT INTO command_log (run_id, created_at, step_number, command_name, protocol_version, command_id, message_type, payload, machine_id, command_type)
+            VALUES (%(run_id)s, %(created_at)s, %(step_number)s, %(command_name)s, %(protocol_version)s, %(command_id)s, %(message_type)s, %(payload)s::jsonb, %(machine_id)s, %(command_type)s)
+            """,
+            row,
+        ))
+        self._write(statements)
+        logger.info("Inserted %s on %s", row['message_type'], row['machine_id'])
 
     def _write(self, statements: list[tuple[str, dict]]) -> None:
         """Execute (sql, params) statements in one transaction; roll back and raise on failure."""

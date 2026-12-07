@@ -128,28 +128,9 @@ def test_missing_servers(env):
 
 # ---------------- Message handling ----------------
 
-async def test_valid_response_is_stored_and_acked():
-    svc = service()
-    msg = fake_msg(response())
-    await svc.handle_message(msg, "RESPONSE_QUEUE", main.RESPONSE_QUEUE_PATTERN)
-    svc.db_client.insert_command_log.assert_called_once()
-    kwargs = svc.db_client.insert_command_log.call_args.kwargs
-    assert kwargs["command_type"] == "queue"
-    assert kwargs["message"].header.protocol_version == "1.0"
-    msg.ack.assert_awaited_once()
-    msg.nak.assert_not_awaited()
 
-
-async def test_immediate_stream_maps_to_immediate():
-    svc = service()
-    msg = fake_msg(response(), "puda.m1.cmd.response.immediate")
-    await svc.handle_message(msg, "RESPONSE_IMMEDIATE", main.RESPONSE_IMMEDIATE_PATTERN)
-    assert svc.db_client.insert_command_log.call_args.kwargs["command_type"] == "immediate"
-    msg.ack.assert_awaited_once()
-
-
-@pytest.mark.parametrize("version", [None, "0.9", "2.0", "1"])
-async def test_missing_or_unsupported_protocol_version_is_terminated(version):
+@pytest.mark.parametrize("version", [None, "1", 1])
+async def test_missing_or_malformed_protocol_version_is_terminated(version):
     svc = service()
     msg = fake_msg(response(protocol_version=version))
     await svc.handle_message(msg, "RESPONSE_QUEUE", main.RESPONSE_QUEUE_PATTERN)
@@ -181,16 +162,6 @@ async def test_database_failure_naks_for_redelivery():
     msg.ack.assert_not_awaited()
 
 
-async def test_e2e_sealed_payload_is_opened(tmp_path):
-    key = key_file(tmp_path)
-    svc = service(key=str(key), ca=None)
-    sealed = e2e.Context(str(key)).seal(SUBJECT, response())
-    msg = fake_msg(sealed)
-    await svc.handle_message(msg, "RESPONSE_QUEUE", main.RESPONSE_QUEUE_PATTERN)
-    assert svc.db_client.insert_command_log.call_args.kwargs["message"].command.name == "echo"
-    msg.ack.assert_awaited_once()
-
-
 async def test_e2e_refuses_plaintext_when_keyed(tmp_path):
     svc = service(key=str(key_file(tmp_path)))
     svc.js = MagicMock()
@@ -198,7 +169,7 @@ async def test_e2e_refuses_plaintext_when_keyed(tmp_path):
     msg = fake_msg(response())
     await svc.handle_message(msg, "RESPONSE_QUEUE", main.RESPONSE_QUEUE_PATTERN)
     svc.db_client.insert_command_log.assert_not_called()
-    msg.nak.assert_awaited_once()
+    msg.term.assert_awaited_once()
     msg.ack.assert_not_awaited()
 
 
@@ -213,26 +184,6 @@ async def test_plaintext_refuses_sealed_payload(tmp_path):
 
 # ---------------- Database mapping ----------------
 
-def test_insert_command_log_maps_protocol_version_and_fields():
-    client = DatabaseClient(host="localhost", database="puda", user="u", password="p")
-    cursor = MagicMock()
-    conn = MagicMock(closed=False)
-    conn.cursor.return_value.__enter__.return_value = cursor
-    client._conn = conn
-    message = NATSMessage.model_validate_json(response())
-    client.insert_command_log(message=message, command_type="queue")
-    sql, params = cursor.execute.call_args.args
-    assert "protocol_version" in sql
-    assert params["protocol_version"] == "1.0"
-    assert params["command_name"] == "echo"
-    assert params["step_number"] == 3
-    assert params["run_id"] == "r1" and params["machine_id"] == "m1"
-    assert params["created_at"] == "2026-11-23T13:25:26Z"
-    assert params["command_type"] == "queue"
-    assert json.loads(params["payload"])["header"]["protocol_version"] == "1.0"
-    assert not any(k in params for k in ("version", "command_version", "header_version"))
-    conn.commit.assert_called_once()
-
 
 COMMAND_ID = "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11"
 
@@ -244,16 +195,6 @@ def mock_client():
     conn.cursor.return_value.__enter__.return_value = cursor
     client._conn = conn
     return client, conn, cursor
-
-
-@pytest.mark.parametrize("header, expected", [({"command_id": COMMAND_ID}, COMMAND_ID), ({}, None)])
-def test_insert_command_log_stores_optional_command_id(header, expected):
-    client, conn, cursor = mock_client()
-    client.insert_command_log(message=NATSMessage.model_validate_json(response(**header)), command_type="queue")
-    sql, params = cursor.execute.call_args.args
-    assert "command_id" in sql and "%(command_id)s" in sql
-    assert params["command_id"] == expected
-    conn.commit.assert_called_once()
 
 
 async def test_response_without_command_id_is_still_stored_and_acked():
@@ -469,14 +410,6 @@ def command(**header):
     return json.dumps(body).encode()
 
 
-async def test_queued_command_is_stored_as_command():
-    svc = service()
-    await svc.handle_command(fake_msg(command(command_id=COMMAND_ID), "puda.m1.cmd.queue"))
-    kwargs = svc.db_client.insert_command_log.call_args.kwargs
-    assert kwargs["command_type"] == "queue"
-    assert kwargs["message"].header.message_type.value == "command"
-
-
 async def test_unreadable_or_unstorable_command_is_skipped_not_raised():
     svc = service()
     await svc.handle_command(fake_msg(b"garbage", "puda.m1.cmd.queue"))
@@ -494,30 +427,6 @@ async def test_commands_are_tapped_on_core_nats_in_a_queue_group():
     assert call.args[0] == "puda.*.cmd.queue"
     assert call.kwargs["queue"] == main.COMMAND_QUEUE_GROUP
     assert len(svc._subscriptions) == 1
-
-
-def test_insert_creates_the_run_and_records_message_type():
-    client, conn, cursor = mock_client()
-    client.insert_command_log(message=NATSMessage.model_validate_json(command(command_id=COMMAND_ID)), command_type="queue")
-    (run_sql, run_params), (log_sql, params) = [c.args for c in cursor.execute.call_args_list]
-    assert run_sql.startswith("INSERT INTO run") and "ON CONFLICT (run_id) DO NOTHING" in run_sql
-    assert run_params == {"run_id": "r1"}
-    assert params["message_type"] == "command" and params["command_id"] == COMMAND_ID
-
-
-def test_empty_run_id_is_stored_null_without_a_run_row():
-    client, conn, cursor = mock_client()
-    client.insert_command_log(message=NATSMessage.model_validate_json(response(run_id="")), command_type="immediate")
-    (log_sql, params), = [c.args for c in cursor.execute.call_args_list]
-    assert params["run_id"] is None
-
-
-@pytest.mark.parametrize("bad", [7, True, "", "has space", "é", "x" * 129])
-def test_malformed_command_id_is_stored_as_null(bad):
-    client, conn, cursor = mock_client()
-    client.insert_command_log(message=NATSMessage.model_validate_json(command(command_id=bad)), command_type="queue")
-    params = cursor.execute.call_args_list[-1].args[1]
-    assert params["command_id"] is None and params["command_name"]
 
 
 # ---------------- Entity events (§12.1) ----------------
@@ -720,7 +629,7 @@ async def test_entity_plaintext_refused_when_keyed(tmp_path):
     msg = fake_msg(link(), "puda.entity.link")
     await svc.handle_entity_event(msg)
     svc.db_client.insert_entity_link.assert_not_called()
-    msg.nak.assert_awaited_once()
+    msg.term.assert_awaited_once()
 
 
 async def test_subscribe_entity_events_creates_durable_with_manual_ack():

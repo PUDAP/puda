@@ -20,12 +20,11 @@ from dotenv import load_dotenv
 from nats.aio.msg import Msg
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy, RetentionPolicy
 from nats.js.errors import NotFoundError
-from pydantic import ValidationError
 from puda import StreamSubscriber, e2e
-from puda.models import NATSMessage
 from db_client import (
     DatabaseClient,
     ProtocolHashMismatch,
+    parse_command,
     parse_entity,
     parse_entity_link,
     parse_run_end,
@@ -96,6 +95,24 @@ class NatsConfig:
                 raise ValueError("Key file and its directory must be writable for key rotation")
             return cls(servers, ca, key)
         return cls(servers)
+
+
+def is_e2e_frame(data: bytes) -> bool:
+    """True if data has the §13.1 E2E frame header (format 0x01)."""
+    return len(data) >= 34 and data[0] == 0xE2 and data[1] == 0x01
+
+
+class MissingStream(RuntimeError):
+    """A required stream is absent: the logger refuses to start."""
+
+
+def missing_stream_error(stream: str) -> MissingStream:
+    return MissingStream(
+        f"Stream {stream} does not exist. The logger never creates or updates streams; "
+        "provision them with infra/nats/jetstream/setup_streams.sh (run it against this "
+        "broker, for example by restarting the NATS deployment that runs it), then "
+        "restart the logger."
+    )
 
 
 # NATS stream names
@@ -205,9 +222,9 @@ class LoggerService(StreamSubscriber):
             try:
                 info = await self.js.stream_info(stream)
             except NotFoundError:
-                raise RuntimeError(
-                    f"Stream {stream} not found; provision it with infra/nats/jetstream/setup_streams.sh"
-                ) from None
+                error = missing_stream_error(stream)
+                logger.error("%s", error)
+                raise error from None
             for subject in subjects:
                 if subject not in (info.config.subjects or []):
                     raise RuntimeError(f"Stream {stream} does not include subject {subject}")
@@ -296,6 +313,14 @@ class LoggerService(StreamSubscriber):
             except Exception as exc:
                 logger.error("Keyring refresh failed (%s); retaining current keys", type(exc).__name__)
 
+    def plaintext_when_keyed(self, msg: Msg) -> bool:
+        """§13.4: a plaintext payload while keyed is rejected and never retried."""
+        if self.encryption.enabled() and not is_e2e_frame(msg.data):
+            logger.error("Dropping plaintext payload on %s: E2EE is enabled (Edge Protocol §13.4)",
+                         msg.subject)
+            return True
+        return False
+
     async def open_payload(self, msg: Msg) -> bytes:
         """Open a payload; plaintext is refused when keyed and frames when unkeyed."""
         try:
@@ -313,13 +338,15 @@ class LoggerService(StreamSubscriber):
         """
         Handle an incoming message from any subscribed stream.
 
-        Determines command_type from stream name and stores the response.
-        Ack on success, nak (redeliver) on decrypt/database failure,
-        term on an invalid envelope.
+        Ack on success, nak (redeliver) on decrypt/database failure, term on
+        plaintext while keyed or an invalid envelope (including a missing
+        header.protocol_version).
         """
-        command_type = SUBSCRIPTIONS.get(stream, (None, None, None))[2]
-        if command_type is None:
+        if stream not in SUBSCRIPTIONS:
             logger.error("Unknown stream: %s", stream)
+            await msg.term()
+            return
+        if self.plaintext_when_keyed(msg):
             await msg.term()
             return
         try:
@@ -328,15 +355,14 @@ class LoggerService(StreamSubscriber):
             logger.error("Cannot decrypt message on %s (%s)", msg.subject, type(exc).__name__)
             await msg.nak(delay=NAK_DELAY_SECONDS)
             return
-        # Parse bytes to NATSMessage object (rejects missing/unsupported header.protocol_version)
         try:
-            nats_message = NATSMessage.model_validate_json(payload)
-        except (ValidationError, ValueError) as e:
+            row = parse_command(msg.subject, payload)
+        except (ValueError, UnicodeDecodeError) as e:
             logger.error("Invalid message on %s: %s", msg.subject, e)
             await msg.term()
             return
         try:
-            self.db_client.insert_command_log(message=nats_message, command_type=command_type)
+            self.db_client.insert_command_log(row)
         except Exception:
             logger.exception("Database insert failed; message will be redelivered")
             await msg.nak(delay=NAK_DELAY_SECONDS)
@@ -366,6 +392,9 @@ class LoggerService(StreamSubscriber):
             await msg.term()
             return
         parse, insert = handler
+        if self.plaintext_when_keyed(msg):
+            await msg.term()
+            return
         try:
             payload = await self.open_payload(msg)
         except Exception as exc:
@@ -397,14 +426,16 @@ class LoggerService(StreamSubscriber):
         stored is logged and skipped. Its response is still recorded from
         RESPONSE_QUEUE (malformed commands are answered there when correlatable).
         """
+        if self.plaintext_when_keyed(msg):
+            return
         try:
             payload = await self.open_payload(msg)
-            nats_message = NATSMessage.model_validate_json(payload)
+            row = parse_command(msg.subject, payload)
         except Exception as exc:
             logger.error("Skipping unreadable command on %s (%s)", msg.subject, type(exc).__name__)
             return
         try:
-            self.db_client.insert_command_log(message=nats_message, command_type="queue")
+            self.db_client.insert_command_log(row)
         except Exception:
             logger.exception("Database insert failed; command on %s not stored", msg.subject)
 

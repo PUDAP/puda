@@ -298,10 +298,12 @@ async def test_run_event_sealed_with_subject_as_aad(tmp_path):
     await svc.handle_run_event(good)
     svc.db_client.insert_run_start.assert_called_once()
     good.ack.assert_awaited_once()
-    for data in (context.seal("puda.run.end", raw(START)), raw(START)):  # wrong AAD, plaintext
-        msg = fake_msg(data, "puda.run.start")
-        await svc.handle_run_event(msg)
-        msg.nak.assert_awaited_once()
+    wrong_aad = fake_msg(context.seal("puda.run.end", raw(START)), "puda.run.start")
+    await svc.handle_run_event(wrong_aad)
+    wrong_aad.nak.assert_awaited_once()
+    plaintext = fake_msg(raw(START), "puda.run.start")
+    await svc.handle_run_event(plaintext)
+    plaintext.term.assert_awaited_once()
     svc.db_client.insert_run_start.assert_called_once()
 
 

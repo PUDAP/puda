@@ -2,8 +2,9 @@
 
 Logs queued commands, all command responses, entity events and run events seen on NATS to PostgreSQL.
 
-Requires PUDA Edge Protocol 1.0 (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+). Messages without a
-supported `header.protocol_version` (major `1`) are rejected and not stored.
+Requires PUDA Edge Protocol 1.0 (puda SDK 0.1.0rc1+, CLI 0.2.0-rc1+). Every command and response
+must carry `header.protocol_version` as `MAJOR.MINOR`; one without it is logged and dropped
+(terminated). Any major is stored, so an edge's refusal of another major's command (§8.4) is kept.
 
 ## Overview
 
@@ -31,8 +32,8 @@ on first use (`command_log.run_id` references it).
 | `command_name` | `TEXT` | `command.name` |
 | `protocol_version` | `TEXT NOT NULL` | `header.protocol_version` |
 | `command_id` | `TEXT` (nullable, indexed) | `header.command_id` (UUID, Edge Protocol 1.0 erratum E-11); `NULL` when absent |
-| `message_type` | `TEXT` | `header.message_type`: `command` or `response` (`NULL` on rows written before it was added) |
-| `payload` | `JSONB` | full envelope |
+| `message_type` | `TEXT` | `command` (`puda.*.cmd.queue`) or `response` (`puda.*.cmd.response.*`); `NULL` on rows written before it was added |
+| `payload` | `JSONB` | full envelope, as received (decrypted) |
 | `machine_id` | `TEXT` | `header.machine_id` |
 | `command_type` | `TEXT` (`queue`/`immediate`) | queued command or immediate command |
 | `created_at` | `TIMESTAMP NOT NULL` | `header.timestamp` |
@@ -201,7 +202,7 @@ Copy `.env.example` to `.env` and adjust values as needed.
 ### E2E (TLS + payload encryption)
 
 - Both `PUDA_NATS_CA` and `PUDA_E2E_KEY_FILE` unset: plaintext, all `NATS_SERVERS` must be `nats://`.
-- Both set: TLS + encrypted payloads, all `NATS_SERVERS` must be `tls://` (e.g. the pudadev broker). Plaintext payloads are refused.
+- Both set: TLS + encrypted payloads, all `NATS_SERVERS` must be `tls://` (e.g. the pudadev broker). A plaintext payload is rejected (§13.4): logged and dropped (terminated, never retried).
 - Setting only one, mixing URL schemes, or missing/invalid files is a startup error. Encryption never falls back to plaintext.
 - Key rotation follows KV `E2E_KEYRING/current` (polled every 2 s and on a decrypt failure); the key file and its directory must be writable so rotated keys persist. Give the logger its own copy of the lab key (`chmod 600`).
 - With Docker Compose, set the variables in `.env` to **host** paths; Compose mounts the CA read-only and the key file writable and passes the container paths.
