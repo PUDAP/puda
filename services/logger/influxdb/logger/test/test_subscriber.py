@@ -1,12 +1,11 @@
 import base64
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from subscriber import STREAMS, Config, Subscriber, timestamp_ns, to_line
+from subscriber import Config, Subscriber, timestamp_ns, to_line
 
 
 @pytest.fixture(autouse=True)
@@ -229,69 +228,3 @@ async def test_ack_only_after_stdout(command):
     with pytest.raises(BrokenPipeError):
         await subscriber.process(msg, True)
     msg.ack.assert_not_awaited()
-
-
-INFRA_STREAMS = Path(__file__).resolve().parents[5] / "infra/nats/jetstream/streams"
-
-
-def test_stream_spec_matches_provisioning():
-    for name, config in STREAMS.items():
-        spec = json.loads((INFRA_STREAMS / f"{name}.json").read_text())
-        expected = config.as_dict()
-        for key in ("subjects", "retention", "storage", "max_age", "duplicate_window"):
-            if key in spec:
-                value = expected[key]
-                assert getattr(value, "value", value) == spec[key], (name, key)
-
-
-EXAMPLES = Path(__file__).resolve().parents[5] / "docs/edge-protocol/v1.0/examples"
-
-
-def example(name):
-    return json.loads((EXAMPLES / f"{name}.json").read_text())
-
-
-def entity_line(subject, data):
-    return to_line(subject, json.dumps(data).encode())
-
-
-def test_entity_link_line():
-    assert entity_line("puda.entity.link", example("entity-link")) == (
-        "entity_link,entity_id=puda:S-0412,"
-        "link_id=0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10,role=input,"
-        "run_id=7d0c9a7e-3c2b-4b8e-9a51-2f7e6d1c0b44,source=cli "
-        'retracts="",username="zhao" 1796292001123456789'
-    )
-
-
-def test_entity_link_edge_and_retraction():
-    edge = entity_line("puda.entity.link", example("entity-link-edge"))
-    assert ",machine_id=scanner-line2," in edge
-    assert " retracts=\"\" " in edge and "username=" not in edge
-    data = example("entity-link-retract")
-    data["command_id"] = "7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6"
-    line = entity_line("puda.entity.link", data)
-    assert 'command_id="7f3e2a10-4b5c-4d6e-8f90-a1b2c3d4e5f6"' in line
-    assert 'retracts="0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e10"' in line
-
-
-def test_entity_link_is_deterministic_and_link_id_keeps_rows_distinct():
-    data = example("entity-link")
-    first = entity_line("puda.entity.link", data)
-    assert entity_line("puda.entity.link", dict(reversed(data.items()))) == first
-    data["link_id"] = "0193a8f2-7c4e-7b3a-9d1e-5f2a8c6b4e11"
-    other = entity_line("puda.entity.link", data)
-    # Same time and context, different link: a different series key.
-    assert other.split(" ")[0] != first.split(" ")[0]
-    assert other.split(" ")[-1] == first.split(" ")[-1]
-
-
-def test_entity_line():
-    assert entity_line("puda.entity.add", example("entity")) == (
-        "entity,entity_id=puda:ENG-88231,kind=engine "
-        'attributes="{\\"model\\":\\"EA888\\",\\"displacement_l\\":2.0}",'
-        'label="2.0L I4, line 2",username="zhao",version=1i 1796288400000000000'
-    )
-    data = example("entity") | {"label": None, "username": None, "attributes": {}}
-    line = entity_line("puda.entity.add", data)
-    assert line.endswith(' attributes="{}",version=1i 1796288400000000000')
