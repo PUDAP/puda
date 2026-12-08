@@ -1,0 +1,23 @@
+diff --git a/src/index.js b/src/index.js
+index 46616e35a4061aeaf04a9a3175cb26245f91300b..4d36a02f77f5e4c70cdd0cd14b5031242bfbd368 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -363,11 +363,16 @@ function collectDocsAndSidebars(allContent) {
+   if (!docsPluginContent) return { docs, sidebars };
+ 
+   for (const pluginInstance of Object.values(docsPluginContent)) {
+-    for (const version of pluginInstance?.loadedVersions ?? []) {
++    // Index only the default (lastVersion) docs: list it last so its docs win
++    // id lookups, and take sidebars from it alone. Other versions still get .md files.
++    const versions = [...(pluginInstance?.loadedVersions ?? [])].sort(
++      (a, b) => Number(Boolean(a?.isLast)) - Number(Boolean(b?.isLast)),
++    );
++    for (const version of versions) {
+       for (const doc of version?.docs ?? []) {
+         docs.push(doc);
+       }
+-      if (version?.sidebars && typeof version.sidebars === 'object') {
++      if (version?.isLast && version?.sidebars && typeof version.sidebars === 'object') {
+         for (const items of Object.values(version.sidebars)) {
+           if (Array.isArray(items)) sidebars.push(/** @type {any[]} */ (items));
+         }
