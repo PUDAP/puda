@@ -37,7 +37,7 @@ const config: Config = {
 
   plugins: [
     [
-      '@writechoice/docusaurus-plugin-llms-txt',
+      './plugins/llms-txt-default-version.js',
       {
         description:
           "Explore guides and tutorials to start building on PUDA's platform",
