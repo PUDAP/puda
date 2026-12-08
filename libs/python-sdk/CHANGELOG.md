@@ -11,6 +11,12 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+## [0.2.0rc1] - 2026-12-08
+
+### Changed
+
+- Renumbered: the SDK release paired with PUDA CLI 0.2.0 is `0.2.0`, so the SDK minor matches the CLI minor (CLI 0.2.x, SDK 0.2.x, Edge Protocol 1.0). The code is unchanged from `0.1.0rc5`; there will be no `0.1.0` final. Package versions still say nothing about compatibility: edges report `protocol_version`, and `0.1.0rc1`–`0.1.0rc5` edges also speak Edge Protocol 1.0.
+
 ## [0.1.0rc5] - 2026-12-07
 
 ### Changed
