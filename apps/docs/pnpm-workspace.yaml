@@ -11,6 +11,3 @@ allowBuilds:
 
 packages:
   - '.'
-
-patchedDependencies:
-  '@writechoice/docusaurus-plugin-llms-txt': patches/@writechoice__docusaurus-plugin-llms-txt.patch
