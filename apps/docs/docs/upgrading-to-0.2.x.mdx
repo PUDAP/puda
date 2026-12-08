@@ -4,7 +4,7 @@ sidebar_position: 1.6
 
 # Upgrading to v0.2.x
 
-These steps take a **0.1.x** setup (CLI **v0.1.x**, Python SDK **0.0.x**) to **0.2.x**. This guide targets **CLI v0.2.0-rc1** and **Python SDK 0.1.0rc1**, both release candidates. If you are still on 0.0.x, follow [Upgrading to v0.1.x](./upgrading-to-0.1.x) first.
+These steps take a **0.1.x** setup (CLI **v0.1.x**, Python SDK **0.0.x**) to **0.2.x**. This guide targets **CLI v0.2.0-rc4** and **Python SDK 0.2.0rc1**, both release candidates. Python SDK 0.2.0rc1 is the same code as 0.1.0rc5, renumbered so the SDK minor matches the CLI. If you are still on 0.0.x, follow [Upgrading to v0.1.x](./upgrading-to-0.1.x) first.
 
 0.2.x is the first release that speaks [PUDA Edge Protocol 1.0](https://github.com/PUDAP/puda/blob/main/docs/edge-protocol/edge-protocol-v1.0.md), the wire contract between edges, the CLI, agents and loggers. Compatibility is now judged by the protocol version, not by package versions. There is no compatibility mode: a 0.2.x CLI does not drive a 0.0.x edge, and a 0.1.0 edge refuses commands from a 0.1.x CLI.
 
@@ -64,17 +64,17 @@ warning: machine <id> speaks edge protocol none; this CLI supports 1.x (update t
 
 Every edge reports `none` until it is upgraded in the next step.
 
-## 3. Upgrade every edge to SDK 0.1.0rc1
+## 3. Upgrade every edge to SDK 0.2.0rc1
 
 On each edge, set the `puda` dependency in `pyproject.toml`:
 
 ```toml title="pyproject.toml"
 dependencies = [
-    "puda==0.1.0rc1",
+    "puda==0.2.0rc1",
 ]
 ```
 
-SDK 0.1.0 requires `nats-py>=2.17.0`. Then lock and install:
+SDK 0.2.0rc1 requires `nats-py>=2.17.0`. Then lock and install:
 
 ```bash
 uv lock
@@ -109,6 +109,10 @@ def abort(self):
 
 Without `abort`, `end --abort` still ends the run, but the running command continues until its driver call returns.
 
+### Optional: describe command data with `@data`
+
+Commands that return measurements, images or files can now declare what that data means with the new [`@data` decorator](./setup/integrating-a-new-machine#data-decorator). Agents read it with `puda machine data <machine_id>`. Nothing breaks without it.
+
 ### Redeploy
 
 Rebuild and restart each edge, or deploy with `puda machine update` after the driver changes. On startup the edge logs its remote commands and lifecycle hooks. Check that every hook you expect is in that line.
@@ -133,7 +137,7 @@ puda protocol validate <protocol.json>
 
 ## 6. PUDA Logger
 
-Upgrade the [PUDA Logger](./observability/logging-service) from [`services/logger`](https://github.com/PUDAP/puda/tree/main/services/logger) to the version released with your CLI and build it locally (`docker compose build`). The 0.2.x loggers pin SDK 0.1.0rc1 and are a breaking release:
+Upgrade the [PUDA Logger](./observability/logging-service) from [`services/logger`](https://github.com/PUDAP/puda/tree/main/services/logger) to the version released with your CLI and build it locally (`docker compose build`). The 0.2.x loggers pin a 0.2.x SDK release candidate and are a breaking release:
 
 - **No stream changes.** The 0.1.x InfluxDB logger switched the response streams to limits retention on startup. The 0.2.x loggers only check the streams; provisioning in step 1 owns them.
 - **`JS_RESPONSE_MAX_AGE` is removed** (InfluxDB). Delete it from `.env`; the max age is part of provisioning.
@@ -165,4 +169,4 @@ puda machine commands <machine_id>
 
 `puda healthcheck` should report no issues. Its `compatibility` section lists each machine's `sdk_version`, `protocol_version` and `status`; every machine should be `supported`. If it reports stream issues, its `next_step` gives the exact `setup_streams.sh` command. `puda machine info` should show `protocol_version` `1.0`, and `puda machine commands` should list the driver's lifecycle hooks under `hooks`.
 
-More detail: [Edge Protocol 1.0](https://github.com/PUDAP/puda/blob/main/docs/edge-protocol/edge-protocol-v1.0.md), the [CLI changelog](https://github.com/PUDAP/puda/blob/main/apps/cli/CHANGELOG.md) and the [Python SDK changelog](https://github.com/PUDAP/puda/blob/main/libs/python-sdk/CHANGELOG.md). SDK package: [Python SDK 0.1.0rc1](https://pypi.org/project/puda/0.1.0rc1/).
+More detail: [Edge Protocol 1.0](https://github.com/PUDAP/puda/blob/main/docs/edge-protocol/edge-protocol-v1.0.md), the [CLI changelog](https://github.com/PUDAP/puda/blob/main/apps/cli/CHANGELOG.md) and the [Python SDK changelog](https://github.com/PUDAP/puda/blob/main/libs/python-sdk/CHANGELOG.md). SDK package: [Python SDK 0.2.0rc1](https://pypi.org/project/puda/0.2.0rc1/).

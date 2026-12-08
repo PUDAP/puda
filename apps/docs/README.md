@@ -22,7 +22,7 @@ This command starts a local development server and opens up a browser window. Mo
 
 The default docs (`/docs/...`) are **v0.1.x** (CLI v0.1.x, Python SDK 0.0.x), frozen in `versioned_docs/version-0.1.6/`. **v0.2.0 (beta)** is at `/docs/0.2.0/` and **v0.0.36** at `/docs/0.0.36/`.
 
-`docs/` is the v0.2.0 source (CLI v0.2.0-rc1, Python SDK 0.1.0rc1). It is labelled beta with the unreleased banner, and `lastVersion` keeps v0.1.x the default. Edit `docs/` for 0.2 changes, and `versioned_docs/version-0.1.6/` for fixes to the v0.1.x docs.
+`docs/` is the v0.2.0 source (CLI v0.2.0-rc4, Python SDK 0.2.0rc1). It is labelled beta with the unreleased banner, and `lastVersion` keeps v0.1.x the default. Edit `docs/` for 0.2 changes, and `versioned_docs/version-0.1.6/` for fixes to the v0.1.x docs.
 
 When v0.2.0 is released, freeze it and make it the default:
 

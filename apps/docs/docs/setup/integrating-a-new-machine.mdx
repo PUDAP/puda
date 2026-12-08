@@ -76,7 +76,10 @@ puda machine commands <machine_id>
 Keep every machine action you want an AI agent to discover, call, and orchestrate on this driver wrapper class, and mark it with `@command`. Methods that live only in lower-level hardware clients or helper classes are not available as machine commands.
 :::
 
-This means the driver method names, docstrings, parameters, and return annotations become part of the command interface that users and agents see. Optional `@safety` metadata is published in the command catalog so agents can prompt the operator before execution; it does not change dispatch. See [`@safety` decorator](#safety-decorator) for an example.
+This means the driver method names, docstrings, parameters, and return annotations become part of the command interface that users and agents see. Two optional decorators add context to a command in the catalog without changing dispatch:
+
+- [`@safety`](#safety-decorator): the risks of running it, so agents check preconditions and can ask the operator first.
+- [`@data`](#data-decorator): what the data it returns means and what it is for, so agents can interpret and use the results.
 
 Put a one-sentence summary on the **Driver class docstring**. PUDA advertises the first paragraph on `puda machine list` and `puda machine info` so agents can tell what the machine does without fetching the command catalog.
 
@@ -158,7 +161,7 @@ class Driver:
 
 ## Lifecycle commands
 
-These lifecycle hooks are optional. Define them when the machine has matching hardware behavior. Hooks are plain methods: **do not decorate them with `@command`**. The edge finds them by name and calls them as part of the matching CLI action, and refuses to start if one is decorated (Python SDK 0.1.0 or later). `home` is different: it is an ordinary `@command`.
+These lifecycle hooks are optional. Define them when the machine has matching hardware behavior. Hooks are plain methods: **do not decorate them with `@command`**. The edge finds them by name and calls them as part of the matching CLI action, and refuses to start if one is decorated (Python SDK 0.2.0rc1 or later). `home` is different: it is an ordinary `@command`.
 
 - `shutdown`: if defined, the edge calls it before the process stops so ports, sockets, and other resources are released.
 - `home`: if defined, triggered by `puda machine home <machine_id>`. Omit it if the machine has no home motion.
@@ -308,28 +311,82 @@ The agent should run the vision analyse skill, confirm the path is clear, then c
 
 ## `@data` decorator
 
-Attach `@data` to a `@command` method to describe the data it produces, so agents know what the machine's output means and what it is for. Agents read it with `puda machine data <machine_id>`. It does not change dispatch, and `@data` without `@command` is ignored.
+Requires PUDA CLI 0.2.0-rc4 and Python SDK 0.2.0rc1 or later (SDK 0.1.0rc4 and 0.1.0rc5 also support it).
+
+Attach `@data` to a `@command` method that produces data, such as a measurement, a spectrum, an image or a file, to say what that data is and what it is for. The docstring tells an agent how to call the command and what it returns; `@data` tells it what the result means. Agents use it to pick the right command for a question ("which machine measures redox potentials?"), to interpret results, and to plan analysis after a run.
+
+`@data` is published in the command catalog as the optional `data` field of that command. It does not change dispatch, and `@data` without `@command` is ignored.
 
 All three fields are keyword-only:
 
 | Field | Type | Required | Role |
 |---|---|---|---|
-| `summary` | `str` | yes | What the data is and means, with units where they matter |
+| `summary` | `str` | yes | What the data is and means. Name the quantities and their units. |
 | `format` | `str` | no | Free-text form of the data, such as `csv`, `png`, `xy`, `mpr` or `json` |
-| `uses` | `list[str]` | no | What the data can be used for |
+| `uses` | `list[str]` | no | What the data can be used for, one short phrase each |
 
 ```python title="driver.py"
 from puda import command, data
 
-@command
-@data(
-    summary="Cyclic voltammogram: current (mA) vs working electrode potential (V vs ref) per cycle.",
-    format="csv",
-    uses=["Redox potentials", "Reversibility (peak separation, peak current ratio)", "ECSA estimation"],
-)
-def run_cv(self, start_v: float, vertex_v: float, scan_rate_mv_s: float, cycles: int) -> dict:
-    ...
+class Driver:
+    """Potentiostat for cyclic voltammetry."""
+
+    @command
+    @data(
+        summary="Cyclic voltammogram: current (mA) vs working electrode potential (V vs ref) per cycle.",
+        format="csv",
+        uses=["Redox potentials", "Reversibility (peak separation, peak current ratio)", "ECSA estimation"],
+    )
+    def run_cv(self, start_v: float, vertex_v: float, scan_rate_mv_s: float, cycles: int) -> dict:
+        """
+        Run a cyclic voltammetry scan.
+
+        Args:
+            start_v: Start potential in V vs reference.
+            vertex_v: Vertex potential in V vs reference.
+            scan_rate_mv_s: Scan rate in mV/s.
+            cycles: Number of cycles.
+
+        Returns:
+            dict: Path of the CSV file and the number of points recorded.
+        """
+        ...
 ```
+
+Agents read every command's `@data` with `puda machine data`, or a few commands with `--command`:
+
+```bash
+puda machine data <machine_id>
+puda machine data <machine_id> --command run_cv
+```
+
+For the test edge's `get_position`, which is a command, a `@data` source and a [telemetry stream](#telemetry-streams):
+
+```json
+{
+  "machine_id": "test-1",
+  "data": [
+    {
+      "command": "get_position",
+      "summary": "Simulated gantry position: x, y and z in mm.",
+      "format": "json",
+      "uses": [
+        "Checking the machine reached a target before the next step"
+      ]
+    }
+  ]
+}
+```
+
+Commands without `@data` are left out, and an edge on an older SDK shows an empty list.
+
+Guidelines:
+
+- Put `@data` on commands whose result is data, not on commands that only act (`home`, `move_to`) or return an acknowledgement.
+- Keep how to call the command and the return shape (keys, file path) in the docstring. `@data` describes the meaning of the data, so do not repeat the parameters there.
+- Write `summary` for someone who has never seen the instrument: the quantities, their units and what one record covers (a scan, a cycle, an image).
+- List concrete `uses`: the analyses or decisions the data supports.
+- `@data` can be combined with `@safety` and `@tlm_stream` on the same method.
 
 ## Configure the edge service
 
