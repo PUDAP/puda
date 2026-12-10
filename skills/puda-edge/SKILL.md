@@ -18,7 +18,7 @@ Build thin Python hardware wrappers that connect to NATS and advertise typed, do
 ## Essential contract
 
 - Inspect the chosen template's dependencies and SDK contract. Keep Python commands atomic, typed, JSON-compatible, and documented with units, defaults, prerequisites, returned evidence, and errors.
-- Only `@command` methods are remote commands. A driver without them fails startup. Put a one-sentence machine description in the Driver class docstring for discovery.
+- Only `@command` methods are remote commands. A driver without them fails startup. Put a one-sentence machine description in the Driver class docstring for discovery; set `MACHINE_DESCRIPTION` in the edge's `.env` only to tell apart units that share a driver.
 - Raise on failure with targets and hardware response; returning `False` is a successful PUDA response. Preserve template lifecycle and cleanup.
 - For GUI edges, expose only `capture_screenshot` as a low-level remote command; implement high-level workflows using inherited helpers internally.
 - Keep identity, NATS, and connection settings configurable. Use placeholder `.env.example` values; do not copy another machine's credentials.
