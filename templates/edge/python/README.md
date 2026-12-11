@@ -2,12 +2,13 @@
 
 Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc1`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
 
-Copy it into your deployment monorepo as plain files, from the repository root:
+Copy it into your deployment monorepo as plain files, from the repository root. The command takes the template from the PUDA release that matches your installed CLI:
 
 ```bash
+V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
 mkdir -p edges/<machine_id>
-curl -fsSL https://github.com/PUDAP/puda/archive/refs/heads/main.tar.gz \
-  | tar -xz --strip-components=4 -C edges/<machine_id> puda-main/templates/edge/python
+curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
+  | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
 ```
 
 ## Repo Structure

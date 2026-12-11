@@ -40,7 +40,7 @@ curl -fsSL https://github.com/<owner>/<template>/archive/refs/heads/main.tar.gz 
 
 | Destination | Source archive | `--strip-components` and member |
 |---|---|---|
-| `edges/<machine_id>` | `PUDAP/edge-python-template` (or `edge-python-gui-template`) | `1` |
+| `edges/<machine_id>` | `PUDAP/puda` at the CLI's release tag (`refs/tags/v$V`, `V=$(puda --version \| head -1)`) | `4`, `puda-$V/templates/edge/python` (or `python-gui`) |
 | `services/nats` | `PUDAP/puda` | `3`, `puda-main/infra/nats/<layout> puda-main/infra/nats/jetstream` |
 | `services/chrony` | `PUDAP/puda` | `3`, `puda-main/infra/chrony` |
 | `services/<database>` | `PUDAP/puda` | `4`, `puda-main/services/logger/<database>` |

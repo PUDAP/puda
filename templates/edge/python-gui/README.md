@@ -195,9 +195,10 @@ Matching considers enabled elements only. Missing or duplicate matches raise bef
 1. **Copy the template** into your deployment monorepo as plain files and install:
 
    ```bash
+   V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
    mkdir -p edges/<machine_id>
-   curl -fsSL https://github.com/PUDAP/puda/archive/refs/heads/main.tar.gz \
-     | tar -xz --strip-components=4 -C edges/<machine_id> puda-main/templates/edge/python-gui
+   curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
+     | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python-gui"
    cd edges/<machine_id> && uv sync
    ```
 

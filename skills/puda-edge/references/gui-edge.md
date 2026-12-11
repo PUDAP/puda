@@ -1,19 +1,20 @@
 # Build a PUDA GUI edge from task instructions
 
-## Start from edge-python-gui-template
+## Start from the Python GUI edge template
 
-Use [PUDAP/edge-python-gui-template](https://github.com/PUDAP/edge-python-gui-template) on GitHub as the scaffold and [PUDAP/opentrons-gui-edge](https://github.com/PUDAP/opentrons-gui-edge) as the worked instrument example. Read the template's `README.md`, `driver.py`, `gui_driver.py`, `cua_client.py`, `main.py`, and tests before adapting it.
+Use the Python GUI edge template (`templates/edge/python-gui` in [PUDAP/puda](https://github.com/PUDAP/puda/tree/main/templates/edge/python-gui)) as the scaffold and [PUDAP/opentrons-gui-edge](https://github.com/PUDAP/opentrons-gui-edge) as the worked instrument example. Read the template's `README.md`, `driver.py`, `gui_driver.py`, `cua_client.py`, `main.py`, and tests before adapting it.
 
 The architecture is `EdgeRunner` → `Driver(GuiDriver)` → `CuaDriverClient` → `cua-driver` MCP → instrument application. The AI interprets a manual or screenshots with task instructions and writes Python workflows. At runtime the driver selects exact accessibility controls and checks results; it does not invoke an LLM to interpret each action.
 
-Use the GitHub repository as the source; no pre-existing local template directory is required.
+Use the PUDA release archive as the source; no pre-existing local template directory is required.
 
-Copy it into the deployment monorepo as a plain folder, without a nested `.git`. From the repository root:
+Copy it into the deployment monorepo as a plain folder, without a nested `.git`, from the release tag matching the installed CLI. From the repository root:
 
 ```bash
+V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
 mkdir -p edges/<machine_id>
-curl -fsSL https://github.com/PUDAP/edge-python-gui-template/archive/refs/heads/main.tar.gz \
-  | tar -xz --strip-components=1 -C edges/<machine_id>
+curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
+  | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python-gui"
 cd edges/<machine_id>
 uv sync
 ```
