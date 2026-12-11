@@ -106,11 +106,29 @@ puda machine list
 }
 ```
 
+### Per-unit description
+
+The docstring describes the machine type, so every edge built from the same driver shows the same description. To tell units apart, set `MACHINE_DESCRIPTION` in that edge's `.env`. The edge adds it after the docstring summary, so agents see both what the machine is and which unit it is:
+
+```bash title=".env"
+MACHINE_ID=pump-2
+MACHINE_DESCRIPTION=Pump 2, bay 3, 5 mL syringe on reagent line A.
+```
+
+```json
+{
+  "machine_id": "pump-2",
+  "description": "Syringe pump with 3-way valve. Pump 2, bay 3, 5 mL syringe on reagent line A."
+}
+```
+
+Keep what the machine is in the docstring, which is versioned and reviewed with the driver. Put only what is specific to the unit in `MACHINE_DESCRIPTION`: which one it is, where it is and what is attached. The [edge-python-template](https://github.com/PUDAP/edge-python-template) builds the combined text in `main.py` and passes it as `EdgeNatsClient(description=...)`. For an edge built from an older copy of the template, copy that `Config` field and the `description=` argument into its `main.py`.
+
 ## Best practices
 
 When writing the driver class:
 
-- Add a class docstring whose first paragraph is a one-sentence summary of what the machine does.
+- Add a class docstring whose first paragraph is a one-sentence summary of what the machine does. Add per-unit context with `MACHINE_DESCRIPTION` in `.env` when several edges share the driver.
 - Mark remotely callable methods with `@command`. Undecorated methods are not advertised.
 - Attach `@safety` to commands that can cause harm so agents check preconditions and optionally confirm with the operator first.
 - Attach `@data` to commands that produce data (measurements, images, files) so agents know what it means and what it is for.
@@ -392,11 +410,12 @@ Guidelines:
 
 After the driver commands work, edit `main.py` so the edge service loads the machine-specific environment variables, and passes them into the driver.
 
-Keep `MACHINE_ID` and `NATS_SERVERS` in `.env`, then add the variables your hardware needs:
+Keep `MACHINE_ID` and `NATS_SERVERS` in `.env`, optionally a [per-unit description](#per-unit-description), then add the variables your hardware needs:
 
 ```bash title=".env"
 MACHINE_ID=my-machine
 NATS_SERVERS=nats://<nats-server-host>:<port>
+# MACHINE_DESCRIPTION=Optional per-unit context, added after the driver docstring summary
 
 # Add variables as needed
 MY_MACHINE_HOST=192.168.1.50
