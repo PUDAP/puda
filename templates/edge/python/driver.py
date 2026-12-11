@@ -9,7 +9,9 @@ returning False still counts as success.
 
 Add ``@safety(...)`` under ``@command`` to publish hazards and preconditions
 with the command. It is advisory for agents and operators and does not block
-dispatch; enforce real preconditions in the method body.
+dispatch; enforce real preconditions in the method body. Add ``@data(...)``
+under ``@command`` on commands that produce data (measurements, images, files)
+to say what the data means and what it is for (``puda machine data``).
 
 Methods marked with ``@tlm_stream(interval=...)`` are polled every ``interval``
 seconds in a separate worker thread and published to
@@ -47,10 +49,14 @@ class Driver:
         """
         return {"homed": self._homed, "position": self._position}
 
-    @command
+    # Lifecycle hooks (shutdown, reset, estop, abort, pause, resume) are plain
+    # methods found by name. Never decorate them with @command: the edge refuses
+    # to start. Delete the ones the machine does not need.
+
     def shutdown(self) -> bool:
         """
-        Shutdown the machine. Releases all resources and connections to the machine.
+        Shutdown the machine. Called before the edge stops; releases all
+        resources and connections to the machine.
 
         Returns:
             bool: True if the shutdown was successful, False otherwise
@@ -68,14 +74,24 @@ class Driver:
         self._homed = True
         return True
 
-    @command
     def reset(self) -> bool:
         """
-        Software reset the machine. Used by PUDA CLI `puda machine reset <machine_id>`
+        Software reset the machine. Called by `puda machine reset <machine_id>`
+        after the run is cleared; a successful reset also clears an estop.
 
         Returns:
             bool: True if the reset was successful, False otherwise
         """
+        self._homed = False
+        return True
+
+    def estop(self) -> bool:
+        """
+        Emergency stop. Called by `puda machine estop <machine_id>` on its own
+        thread, even while a command runs. Send the controller's stop directly,
+        never start motion, and raise if the stop cannot be sent.
+        """
+        # TODO: Send the machine's stop/halt command
         self._homed = False
         return True
 

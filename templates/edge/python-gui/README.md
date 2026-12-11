@@ -1,11 +1,11 @@
-# edge-python-gui-template
+# Python GUI edge template
 
 A template for PUDA edge services that integrate **any desktop instrument software** into PUDA without a hardware SDK. Copy it once per machine, set the window name, and add that machine's commands. It runs on **Windows** and **Linux (X11)**.
 
 | Layer | Technology | Role |
 |---|---|---|
 | GUI automation | [Hermes computer use](https://hermes-agent.nousresearch.com/docs/user-guide/features/computer-use) → `cua-driver` MCP | Capture the app and dispatch accessibility / keyboard / mouse actions |
-| PUDA integration | `puda==0.0.21` `EdgeRunner` + NATS | Expose allowlisted commands and machine state to the PUDA platform |
+| PUDA integration | `puda==0.2.0rc1` `EdgeRunner` + NATS | Expose allowlisted commands and machine state to the PUDA platform |
 
 There is **no LLM**: screens are returned as raw base64 PNG, and the driver selects elements by exact, case-sensitive accessibility labels and optional roles.
 
@@ -14,7 +14,7 @@ There is **no LLM**: screens are returned as raw base64 PNG, and the driver sele
 ## Repo Structure
 
 ```
-edge-python-gui-template/
+edges/<machine_id>/
 ├── pyproject.toml    # dependencies (puda, mcp, pydantic-settings)
 ├── main.py           # Config → Driver → EdgeNatsClient → EdgeRunner
 ├── driver.py         # Driver: machine-specific commands built on GuiDriver
@@ -48,7 +48,7 @@ PUDA CLI / Protocol
                           └──────────────────┘
 ```
 
-This follows the PUDA 0.1.x edge contract:
+This follows the PUDA 0.2.x edge contract (Edge Protocol 1.0):
 
 1. Only methods marked `@command` are remotely callable.
 2. Internal helpers, startup, cached state and telemetry use a leading underscore.
@@ -111,7 +111,7 @@ The key file must be writable to persist key rotations. Leave both empty or
 commented out for plaintext `nats://` connections. Invalid configured files fail
 before connecting.
 
-The template uses SDK 0.0.21 from PyPI. Run `uv sync --locked` to install
+The template pins the PUDA Python SDK released with it (`puda==0.2.0rc1`) from PyPI. Run `uv sync --locked` to install
 the locked dependencies.
 
 ### Finding the TARGET_APP name
@@ -192,8 +192,16 @@ Matching considers enabled elements only. Missing or duplicate matches raise bef
 
 ## Deploying a New Machine
 
-1. **Copy the template** and install: `git clone … my-machine-guidriver && cd my-machine-guidriver && uv sync`.
-2. **Set `.env`**: `MACHINE_ID`, `NATS_SERVERS`, `TARGET_APP`.
+1. **Copy the template** into your deployment monorepo as plain files and install:
+
+   ```bash
+   mkdir -p edges/<machine_id>
+   curl -fsSL https://github.com/PUDAP/puda/archive/refs/heads/main.tar.gz \
+     | tar -xz --strip-components=4 -C edges/<machine_id> puda-main/templates/edge/python-gui
+   cd edges/<machine_id> && uv sync
+   ```
+
+2. **Set `.env`**: `MACHINE_ID`, `NATS_SERVERS`, `TARGET_APP`, and optionally `MACHINE_DESCRIPTION` (per-unit context added after the `Driver` docstring summary).
 3. **Add the machine's commands** to `Driver` in `driver.py` and decorate them with `@command`. It subclasses `GuiDriver`; `capture_screenshot` is the only low-level decorated override. GUI input and file-dialog helpers remain internal Python operations. Build machine commands from these operations:
 
    | Helper | Use |

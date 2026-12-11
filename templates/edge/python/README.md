@@ -1,11 +1,19 @@
-# edge-python-template
+# Python edge template
 
-Template for a machine edge service in Python (PUDA CLI **v0.1.2**, Python SDK **0.0.18**). Use this to scaffold a new machine integration.
+Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc1`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
+
+Copy it into your deployment monorepo as plain files, from the repository root:
+
+```bash
+mkdir -p edges/<machine_id>
+curl -fsSL https://github.com/PUDAP/puda/archive/refs/heads/main.tar.gz \
+  | tar -xz --strip-components=4 -C edges/<machine_id> puda-main/templates/edge/python
+```
 
 ## Repo Structure
 
 ```
-edge-python-template/
+edges/<machine_id>/
 ├── pyproject.toml          # Python project dependencies
 ├── uv.lock                 # Locked dependency versions (uv)
 ├── main.py                 # Main edge service — NATS + driver instance
@@ -34,7 +42,7 @@ Search the repo for every `TODO` marker and resolve each one — typically renam
 
 Add the machine driver source in `driver.py`. The driver must expose a class that `puda.EdgeRunner` can wrap.
 
-- Require `puda>=0.0.21` in `pyproject.toml` (already set in this template). Add other hardware dependencies as needed.
+- `pyproject.toml` pins the PUDA Python SDK released with this template (`puda==0.2.0rc1`). Add other hardware dependencies as needed.
 - Put a one-sentence summary in the **class docstring**. `puda machine list` and `puda machine info` show that first paragraph as `description`, followed by `MACHINE_DESCRIPTION` from `.env` if set.
 - Decorate every remotely callable method with `@command`. Undecorated methods are not advertised or callable. A driver with no `@command` methods fails at startup.
 - Parameters should be JSON primitives (`str`, `int`, `float`, `bool`, `dict`, `list`) rather than custom class instances.
@@ -97,7 +105,7 @@ mounts are used in that case). TLS-only connections use the CA without a key;
 payload encryption can also be configured independently. The SDK validates
 configured files before connecting.
 
-The template passes paths directly into `EdgeNatsClient`, using SDK 0.0.21
+The template passes paths directly into `EdgeNatsClient`, using the pinned SDK
 from PyPI. Run `uv sync --locked` to install the locked dependencies.
 
 Build and start:

@@ -26,6 +26,7 @@ if os.name == "nt" and not sys.flags.utf8_mode:
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 from puda import EdgeNatsClient, EdgeRunner
+from puda.edge_runner import machine_description
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -57,6 +58,13 @@ class Config(BaseSettings):
     )
     nats_servers: str = Field(
         description="Comma-separated NATS server URLs, e.g. nats://bears:4222."
+    )
+    machine_description: str = Field(
+        default="",
+        description=(
+            "Optional per-unit context (which one, where, what is attached), "
+            "added after the Driver class docstring summary in puda machine list/info."
+        ),
     )
 
     # ── GUI driver ─────────────────────────────────────────────────────────
@@ -109,6 +117,7 @@ async def main() -> None:
         edge_nats_client = EdgeNatsClient(
             servers=config.nats_server_list,
             machine_id=config.machine_id,
+            description=" ".join(filter(None, [machine_description(driver), config.machine_description])),
             ca_file=config.puda_nats_ca,
             e2e_key_file=config.puda_e2e_key_file,
         )

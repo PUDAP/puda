@@ -32,7 +32,7 @@ class GuiDriver:
     """
     PUDA GUI driver — controls a desktop instrument application via cua-driver.
 
-    Follows the PUDA 0.1.x edge contract:
+    Follows the PUDA 0.2.x edge contract:
       * This class exposes no remote commands. Subclasses in ``driver.py``
         choose remote operations using ``@command``.
       * Internal helpers, startup, cached state and telemetry use a leading

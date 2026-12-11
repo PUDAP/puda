@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -195,7 +195,7 @@ wheels = [
 ]
 
 [[package]]
-name = "edge-python-gui-template"
+name = "edge-python-gui"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
@@ -209,7 +209,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", specifier = ">=1.0.0" },
-    { name = "puda", specifier = "==0.0.21" },
+    { name = "puda", specifier = "==0.2.0rc1" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pydantic-settings", specifier = ">=2.12.0" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
@@ -339,11 +339,11 @@ wheels = [
 
 [[package]]
 name = "nats-py"
-version = "2.14.0"
+version = "2.17.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c3/f8/b956c4621ba88748ed707c52e69f95b7a50c8914e750edca59a5bef84a76/nats_py-2.14.0.tar.gz", hash = "sha256:4ed02cb8e3b55c68074a063aa2687087115d805d1513297da90cb2068fb07bed", size = 120751, upload-time = "2026-02-23T22:44:58.988Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/81/bb848a2b1a78e65be0a1127c6b3554fb3dffd9106111a21f7a466ef032a6/nats_py-2.17.0.tar.gz", hash = "sha256:d231b0915567777e283b3553dbe6b35df450c9ffaba65c8a6ca11e6a622bcc07", size = 83960, upload-time = "2026-11-17T14:09:21.97Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/39/0e87753df1072254bac190b33ed34b264f28f6aa9bea0f01b7e818071756/nats_py-2.14.0-py3-none-any.whl", hash = "sha256:4116f5d2233ce16e63c3d5538fa40a5e207f75fcf42a741773929ddf1e29d19d", size = 82259, upload-time = "2026-02-23T22:45:00.152Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/5a/dbc821dce27cf8f322f36fc99ad2b5c61d37f0b6a96604077aae892ccffb/nats_py-2.17.0-py3-none-any.whl", hash = "sha256:fc7d01f68957462220d6bdce310cad1707eeb5fbd369903d84217b18ea341c0e", size = 97786, upload-time = "2026-11-17T14:09:20.486Z" },
 ]
 
 [[package]]
@@ -388,7 +388,7 @@ wheels = [
 
 [[package]]
 name = "puda"
-version = "0.0.21"
+version = "0.2.0rc1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -396,9 +396,9 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/54/e3416df93e269db13963347711f319da355e2636700c825bfaf88ba479df/puda-0.0.21.tar.gz", hash = "sha256:5a3cb7976d62a31c96f7bfd5b1ca8c79baf0549170bbcbb46687ea00dd8668ea", size = 48580, upload-time = "2026-10-14T08:01:11.128Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/95/88f21e7dcb33e1f69946c9b47307ac6bdc26c859d251c200c5559c560bca/puda-0.2.0rc1.tar.gz", hash = "sha256:64d01b27ba1a197f57288762125de304e4da27e4df9cf49663a2586ba4c41be3", size = 77641, upload-time = "2026-12-08T06:38:11.569Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/ad/edd799ac789324b6660042f5d1c2c4315367c1affbf15c7d755bdb5abdd3/puda-0.0.21-py3-none-any.whl", hash = "sha256:81f29eadeef0887792ff8edf582638b7d6dec0324ef669ae059fd6b0deac2473", size = 53949, upload-time = "2026-10-14T08:01:09.368Z" },
+    { url = "https://files.pythonhosted.org/packages/66/6b/845b5bdbe560c314a34e66bd4d9724a0fd48a249bf933f35c46c44bc35bd/puda-0.2.0rc1-py3-none-any.whl", hash = "sha256:2766e783a47e0eae864883c37ff2ba8f65e1bdd534b76302e22fc262cfb0054b", size = 68839, upload-time = "2026-12-08T06:38:10.135Z" },
 ]
 
 [[package]]

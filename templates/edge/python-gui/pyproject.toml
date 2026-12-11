@@ -1,5 +1,5 @@
 [project]
-name = "edge-python-gui-template"
+name = "edge-python-gui"
 authors = [{ name = "zhao" }]
 version = "0.1.0"
 description = "PUDA GUI driver template — controls any desktop instrument software via Hermes computer use (cua-driver MCP), on Windows or Linux (X11)"
@@ -7,7 +7,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     # PUDA edge framework
-    "puda==0.0.21",
+    "puda==0.2.0rc1",
     # Settings / config
     "pydantic>=2.12.5",
     "pydantic-settings>=2.12.0",
