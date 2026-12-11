@@ -10,14 +10,18 @@ Each machine in PUDA runs an edge service. The edge service wraps the machine's 
 PUDA edge services currently support Python only, because it is the most commonly used language in the lab automation ecosystem. If you prefer to use another language, [contact us](https://www.puda.co/about) with your needs and we can create a PUDA SDK for it.
 :::
 
-Add each edge service to your [deployment monorepo](./deployment-monorepo) under `edges/<machine_id>/`, replacing `<machine_id>` with your machine ID. Copy the [edge-python-template](https://github.com/PUDAP/edge-python-template) as a plain folder, without a nested `.git`. From the repository root:
+Add each edge service to your [deployment monorepo](./deployment-monorepo) under `edges/<machine_id>/`, replacing `<machine_id>` with your machine ID. Copy the [Python edge template](https://github.com/PUDAP/puda/tree/main/templates/edge/python) as a plain folder, without a nested `.git`. It ships with each PUDA release and pins that release's Python SDK, so take it from the release that matches your installed CLI. From the repository root:
 
 ```bash
+V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
 mkdir -p edges/<machine_id>
-curl -fsSL https://github.com/PUDAP/edge-python-template/archive/refs/heads/main.tar.gz \
-  | tar -xz --strip-components=1 -C edges/<machine_id>
+curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
+  | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
 cd edges/<machine_id>
 ```
+
+For an instrument controlled through its desktop software, copy [`templates/edge/python-gui`](https://github.com/PUDAP/puda/tree/main/templates/edge/python-gui) instead.
+
 
 The template depends on the `puda` Python SDK from PyPI; uv installs it with the rest of the edge dependencies.
 
@@ -60,7 +64,7 @@ members = [
 ]
 ```
 
-Each subdirectory is a standalone edge service from the [edge-python-template](https://github.com/PUDAP/edge-python-template) template. Give each one a unique `MACHINE_ID` in its `.env` file, then start them individually or with a small script that launches every edge process on the PC.
+Each subdirectory is a standalone edge service copied from the [Python edge template](https://github.com/PUDAP/puda/tree/main/templates/edge/python). Give each one a unique `MACHINE_ID` in its `.env` file, then start them individually or with a small script that launches every edge process on the PC.
 
 ## Driver class
 
@@ -122,7 +126,7 @@ MACHINE_DESCRIPTION=Pump 2, bay 3, 5 mL syringe on reagent line A.
 }
 ```
 
-Keep what the machine is in the docstring, which is versioned and reviewed with the driver. Put only what is specific to the unit in `MACHINE_DESCRIPTION`: which one it is, where it is and what is attached. The [edge-python-template](https://github.com/PUDAP/edge-python-template) builds the combined text in `main.py` and passes it as `EdgeNatsClient(description=...)`. For an edge built from an older copy of the template, copy that `Config` field and the `description=` argument into its `main.py`.
+Keep what the machine is in the docstring, which is versioned and reviewed with the driver. Put only what is specific to the unit in `MACHINE_DESCRIPTION`: which one it is, where it is and what is attached. The [Python edge template](https://github.com/PUDAP/puda/tree/main/templates/edge/python) builds the combined text in `main.py` and passes it as `EdgeNatsClient(description=...)`. For an edge built from an older copy of the template, copy that `Config` field and the `description=` argument into its `main.py`.
 
 ## Best practices
 

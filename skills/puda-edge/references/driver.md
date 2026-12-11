@@ -2,11 +2,12 @@
 
 ## Scaffold
 
-1. Copy the template into `edges/<machine_id>/` of the deployment monorepo as a plain folder, without a nested `.git`:
+1. Copy the Python edge template (`templates/edge/python` in PUDAP/puda) into `edges/<machine_id>/` of the deployment monorepo as a plain folder, without a nested `.git`. Take it from the release tag matching the installed CLI, so its pinned SDK matches:
    ```bash
+   V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
    mkdir -p edges/<machine_id>
-   curl -fsSL https://github.com/PUDAP/edge-python-template/archive/refs/heads/main.tar.gz \
-     | tar -xz --strip-components=1 -C edges/<machine_id>
+   curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
+     | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
    ```
    Resolve every `TODO`.
 2. Set a unique lowercase hyphenated `MACHINE_ID` in `.env` with `NATS_SERVERS`.
@@ -19,7 +20,7 @@ Several instruments on one PC can share one uv workspace in `edges/`; each subdi
 
 ## Driver
 
-`driver.py` is a thin wrapper around the hardware API. Method names, docstrings, parameters, and return annotations are the command interface agents see. Put a one-sentence summary on the **Driver class docstring**; `EdgeRunner` advertises the first paragraph on `puda machine list` and `puda machine info` so agents do not need `puda machine commands` just to learn what the machine is. The docstring describes the machine type; when several edges share one driver, set `MACHINE_DESCRIPTION` in each edge's `.env` (which unit, where, what is attached). The edge-python-template `main.py` appends it to the docstring summary (`"<summary> <MACHINE_DESCRIPTION>"`) and passes the result as `EdgeNatsClient(description=...)`; never repeat the machine type there.
+`driver.py` is a thin wrapper around the hardware API. Method names, docstrings, parameters, and return annotations are the command interface agents see. Put a one-sentence summary on the **Driver class docstring**; `EdgeRunner` advertises the first paragraph on `puda machine list` and `puda machine info` so agents do not need `puda machine commands` just to learn what the machine is. The docstring describes the machine type; when several edges share one driver, set `MACHINE_DESCRIPTION` in each edge's `.env` (which unit, where, what is attached). The template's `main.py` appends it to the docstring summary (`"<summary> <MACHINE_DESCRIPTION>"`) and passes the result as `EdgeNatsClient(description=...)`; never repeat the machine type there.
 
 - Decorate every remotely callable method with `@command`. Undecorated public methods are not advertised or callable over NATS. A driver with no `@command` methods fails at startup.
 - **Lifecycle hooks are not commands.** `pause`, `resume`, `reset`, `estop`, `abort` and `shutdown` are plain methods found by name (SDK 0.1.0+). Never put `@command` on them: the edge refuses to start with `LifecycleHookError` naming the decorated methods. Hooks are listed in the catalog's `hooks` field (`puda machine commands`), cannot be queued, and cannot be protocol steps.
