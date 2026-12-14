@@ -10,17 +10,26 @@ Each machine in PUDA runs an edge service. The edge service wraps the machine's 
 PUDA edge services currently support Python only, because it is the most commonly used language in the lab automation ecosystem. If you prefer to use another language, [contact us](https://www.puda.co/about) with your needs and we can create a PUDA SDK for it.
 :::
 
-Add each edge service to your [deployment monorepo](./deployment-monorepo) under `edges/<machine_id>/`, replacing `<machine_id>` with your machine ID. Copy the [Python edge template](https://github.com/PUDAP/puda/tree/main/templates/edge/python) as a plain folder, without a nested `.git`. It ships with each PUDA release and pins that release's Python SDK, so take it from the release that matches your installed CLI. From the repository root:
+Add each edge service to your [deployment monorepo](./deployment-monorepo) under `edges/<machine_id>/`, replacing `<machine_id>` with your machine ID. Copy the Python edge template into it as plain files, without a nested `.git`. The template ships with each PUDA release and pins that release's Python SDK, so take it from the release your deployment runs:
+
+```text
+Folder: https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python
+Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<file>
+Files (12): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, tests/test_config.py, uv.lock
+```
+
+`<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Copy every listed file, including the hidden ones (`.env.example`, `.gitignore`, `.dockerignore`). An AI agent can do this from the links above; you can also download the files from the folder page.
+
+On Linux or macOS you can copy the whole folder in one step instead:
 
 ```bash
 V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
 mkdir -p edges/<machine_id>
 curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
   | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
-cd edges/<machine_id>
 ```
 
-For an instrument controlled through its desktop software, copy [`templates/edge/python-gui`](https://github.com/PUDAP/puda/tree/main/templates/edge/python-gui) instead.
+For an instrument controlled through its desktop software, use the [Python GUI edge template](https://github.com/PUDAP/puda/tree/main/templates/edge/python-gui) (`templates/edge/python-gui`, same links with `python-gui`) instead.
 
 
 The template depends on the `puda` Python SDK from PyPI; uv installs it with the rest of the edge dependencies.

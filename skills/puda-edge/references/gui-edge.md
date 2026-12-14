@@ -6,18 +6,17 @@ Use the Python GUI edge template (`templates/edge/python-gui` in [PUDAP/puda](ht
 
 The architecture is `EdgeRunner` → `Driver(GuiDriver)` → `CuaDriverClient` → `cua-driver` MCP → instrument application. The AI interprets a manual or screenshots with task instructions and writes Python workflows. At runtime the driver selects exact accessibility controls and checks results; it does not invoke an LLM to interpret each action.
 
-Use the PUDA release archive as the source; no pre-existing local template directory is required.
+Use the PUDA release tag as the source; no pre-existing local template directory is required.
 
-Copy it into the deployment monorepo as a plain folder, without a nested `.git`, from the release tag matching the installed CLI. From the repository root:
+Copy it into the deployment monorepo as plain files, without a nested `.git`, from the release tag of the deployment's PUDA CLI. Write them under `edges/<machine_id>/`, then run `uv sync` there:
 
-```bash
-V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
-mkdir -p edges/<machine_id>
-curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
-  | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python-gui"
-cd edges/<machine_id>
-uv sync
+```text
+Folder: https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python-gui
+Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python-gui/<file>
+Files (17): .env.example, .gitignore, README.md, cua_client.py, driver.py, gui_driver.py, main.py, pyproject.toml, start_edge.bat, start_edge.sh, tests/test_accessibility_tree.py, tests/test_config.py, tests/test_coordinate_click.py, tests/test_driver.py, tests/test_lifecycle.py, tests/test_wait_for_element.py, uv.lock
 ```
+
+`<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Check that all listed files exist afterwards, including hidden ones.
 
 Preserve the template's launchers, dependencies, and tests in the new machine project. Read Python and package requirements from the template's current `pyproject.toml` and lockfile. Follow its setup instructions; adapt project metadata and `.env.example` for the new instrument.
 

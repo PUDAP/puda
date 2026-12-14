@@ -11,6 +11,28 @@ There is **no LLM**: screens are returned as raw base64 PNG, and the driver sele
 
 ---
 
+## Files
+
+A copy of this template has these 17 files; check them all after copying, including the hidden ones:
+
+- `.env.example`
+- `.gitignore`
+- `README.md`
+- `cua_client.py`
+- `driver.py`
+- `gui_driver.py`
+- `main.py`
+- `pyproject.toml`
+- `start_edge.bat`
+- `start_edge.sh`
+- `tests/test_accessibility_tree.py`
+- `tests/test_config.py`
+- `tests/test_coordinate_click.py`
+- `tests/test_driver.py`
+- `tests/test_lifecycle.py`
+- `tests/test_wait_for_element.py`
+- `uv.lock`
+
 ## Repo Structure
 
 ```
@@ -193,6 +215,15 @@ Matching considers enabled elements only. Missing or duplicate matches raise bef
 ## Deploying a New Machine
 
 1. **Copy the template** into your deployment monorepo as plain files and install:
+
+   Take every file listed under [Files](#files) from the PUDA release your deployment runs (`<version>` from `puda --version`; `main` for a development build):
+
+   ```text
+   https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python-gui
+   https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python-gui/<file>
+   ```
+
+   On Linux or macOS, one command does it; then install:
 
    ```bash
    V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5

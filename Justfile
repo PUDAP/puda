@@ -9,3 +9,9 @@ default:
 # Usage: just e2e [pytest args], e.g. just e2e -k protocol
 e2e *args:
     uv run --package puda pytest tests/e2e {{args}}
+
+# Release check: every template's puda== pin equals the SDK version, and the
+# edge-template file lists (READMEs, docs page, puda-edge skill) match git.
+# Run before tagging a release. Usage: just check-templates
+check-templates:
+    uv run --no-project python scripts/check_templates.py

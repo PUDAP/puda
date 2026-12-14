@@ -2,13 +2,13 @@
 
 ## Scaffold
 
-1. Copy the Python edge template (`templates/edge/python` in PUDAP/puda) into `edges/<machine_id>/` of the deployment monorepo as a plain folder, without a nested `.git`. Take it from the release tag matching the installed CLI, so its pinned SDK matches:
-   ```bash
-   V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
-   mkdir -p edges/<machine_id>
-   curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
-     | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
+1. Copy the Python edge template into `edges/<machine_id>/` of the deployment monorepo as plain files, without a nested `.git`. Take it from the release tag of the deployment's PUDA CLI, so its pinned SDK matches:
+   ```text
+   Folder: https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python
+   Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<file>
+   Files (12): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, tests/test_config.py, uv.lock
    ```
+   `<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Fetch each raw file and write it under the same relative path; check that all listed files exist afterwards, including hidden ones. The CLI is not needed on the edge PC: take the version from the deployment (agent host `puda --version`).
    Resolve every `TODO`.
 2. Set a unique lowercase hyphenated `MACHINE_ID` in `.env` with `NATS_SERVERS`.
 3. Implement `driver.py`, then wire config and the driver into `main.py`.
