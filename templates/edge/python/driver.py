@@ -124,19 +124,19 @@ class Driver:
 
     @command
     @data(  # what the measurement means, for agents (puda machine data); does not change dispatch
-        summary="Mass on the balance pan in grams, read once the reading is stable.",
-        format="json",
+        summary="Mass on the balance pan in grams.",
+        format="float",
         uses=["Checking a dispensed or transferred amount", "Recording sample mass for a run"],
     )
-    def get_mass(self) -> dict:
+    def get_mass(self) -> float:
         """
         Read the mass on the balance pan. Remove if the machine has no balance.
 
         Returns:
-            dict: Keys g (mass in grams) and stable (True once the reading settled)
+            float: Mass in grams
         """
-        # TODO: Read the mass from the machine and wait until it is stable
-        return {"g": 0.0, "stable": True}
+        # TODO: Read the mass from the machine; raise if it cannot be read
+        return 0.0
 
     @tlm_stream(interval=3.0, name="pos") # stream every 3 seconds to puda.<machine_id>.tlm.stream.pos
     def get_position(self) -> dict:
