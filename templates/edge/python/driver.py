@@ -10,8 +10,9 @@ returning False still counts as success.
 Add ``@safety(...)`` under ``@command`` to publish hazards and preconditions
 with the command. It is advisory for agents and operators and does not block
 dispatch; enforce real preconditions in the method body. Add ``@data(...)``
-under ``@command`` on commands that produce data (measurements, images, files)
-to say what the data means and what it is for (``puda machine data``).
+under ``@command`` on commands that return measurement data (a mass, a
+voltammogram, a spectrum) to say what the data means and what it is for; agents
+read it with ``puda machine data``.
 
 Methods marked with ``@tlm_stream(interval=...)`` are polled every ``interval``
 seconds in a separate worker thread and published to
@@ -25,7 +26,7 @@ EdgeRunner publishes the heartbeat and host health (CPU, memory, temperature)
 on its own.
 """
 
-from puda import command, machine_state, safety, tlm_stream
+from puda import command, data, machine_state, safety, tlm_stream
 
 
 class Driver:
@@ -120,6 +121,22 @@ class Driver:
         # TODO: Send the move to the machine and wait until it finishes
         self._position = {"x": x, "y": y, "z": z}
         return self._position
+
+    @command
+    @data(  # what the measurement means, for agents (puda machine data); does not change dispatch
+        summary="Mass on the balance pan in grams, read once the reading is stable.",
+        format="json",
+        uses=["Checking a dispensed or transferred amount", "Recording sample mass for a run"],
+    )
+    def get_mass(self) -> dict:
+        """
+        Read the mass on the balance pan. Remove if the machine has no balance.
+
+        Returns:
+            dict: Keys g (mass in grams) and stable (True once the reading settled)
+        """
+        # TODO: Read the mass from the machine and wait until it is stable
+        return {"g": 0.0, "stable": True}
 
     @tlm_stream(interval=3.0, name="pos") # stream every 3 seconds to puda.<machine_id>.tlm.stream.pos
     def get_position(self) -> dict:
