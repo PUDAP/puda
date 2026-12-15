@@ -49,7 +49,7 @@ Runs, samples and measurements are stored per project. `puda project hash` retur
 </tr>
 </table>
 
-**Headless by design, built for agents.** PUDA is a **hardware-agnostic**, **LLM-agnostic** platform with no bundled UI. You drive it with an AI agent — Cursor, Claude Code, Hermes Agent, OpenClaw or your own — using the [agent skills](skills/README.md) that ship in this repository: ready-made playbooks for setting up projects, writing protocols, running experiments and generating reports. When a human-facing view helps, ask your agent to build a dashboard (for example in Streamlit).
+**Headless by design, built for agents.** PUDA is a **hardware-agnostic**, **LLM-agnostic** platform with no bundled UI. You drive it with an AI agent — Cursor, Claude Code, Antigravity, Hermes Agent, OpenClaw or your own — using the [agent skills](skills/README.md) that ship in this repository: ready-made playbooks for setting up projects, writing protocols, running experiments and generating reports. When a human-facing view helps, ask your agent to build a dashboard (for example in Streamlit).
 
 ## Quick start
 
