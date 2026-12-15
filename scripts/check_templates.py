@@ -37,7 +37,7 @@ def main() -> int:
     for path in tracked("templates/edge") + tracked("services/logger"):
         if not path.endswith("pyproject.toml"):
             continue
-        for pin in re.findall(r'"puda==([^"]+)"', (ROOT / path).read_text()):
+        for pin in re.findall(r'"puda(?:\[[^\]]*\])?==([^"]+)"', (ROOT / path).read_text()):
             if pin != sdk:
                 problems.append(f"{path}: puda=={pin}, SDK is {sdk}")
 
