@@ -13,7 +13,7 @@ There is **no LLM**: screens are returned as raw base64 PNG, and the driver sele
 
 ## Files
 
-A copy of this template has these 17 files; check them all after copying, including the hidden ones:
+A copy of this template has these 15 files; check them all after copying, including the hidden ones:
 
 - `.env.example`
 - `.gitignore`
@@ -25,8 +25,6 @@ A copy of this template has these 17 files; check them all after copying, includ
 - `pyproject.toml`
 - `start_edge.bat`
 - `start_edge.sh`
-- `tests/test_accessibility_tree.py`
-- `tests/test_config.py`
 - `tests/test_coordinate_click.py`
 - `tests/test_driver.py`
 - `tests/test_lifecycle.py`

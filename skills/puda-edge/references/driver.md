@@ -6,7 +6,7 @@
    ```text
    Folder: https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python
    Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<file>
-   Files (12): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, tests/test_config.py, uv.lock
+   Files (11): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, uv.lock
    ```
    `<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Fetch each raw file and write it under the same relative path; check that all listed files exist afterwards, including hidden ones. The CLI is not needed on the edge PC: take the version from the deployment (agent host `puda --version`).
    Resolve every `TODO`.

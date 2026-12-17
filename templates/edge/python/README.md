@@ -20,7 +20,7 @@ curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
 
 ## Files
 
-A copy of this template has these 12 files; check them all after copying, including the hidden ones:
+A copy of this template has these 11 files; check them all after copying, including the hidden ones:
 
 - `.dockerignore`
 - `.env.example`
@@ -32,7 +32,6 @@ A copy of this template has these 12 files; check them all after copying, includ
 - `main.py`
 - `pyproject.toml`
 - `start_edge.bat`
-- `tests/test_config.py`
 - `uv.lock`
 
 ## Repo Structure

@@ -15,7 +15,7 @@ Add each edge service to your [deployment monorepo](./deployment-monorepo) under
 ```text
 Folder: https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python
 Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<file>
-Files (12): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, tests/test_config.py, uv.lock
+Files (11): .dockerignore, .env.example, .gitignore, Dockerfile, README.md, compose.yml, driver.py, main.py, pyproject.toml, start_edge.bat, uv.lock
 ```
 
 `<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Copy every listed file, including the hidden ones (`.env.example`, `.gitignore`, `.dockerignore`). An AI agent can do this from the links above; you can also download the files from the folder page.
