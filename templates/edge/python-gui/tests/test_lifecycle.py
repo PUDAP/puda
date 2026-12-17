@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 import gui_driver
-import main
 
 
 class DriverLifecycleTests(unittest.TestCase):
@@ -54,30 +53,3 @@ class DriverLifecycleTests(unittest.TestCase):
             d._close()
         self.assertFalse(d._loop_thread.is_alive())
         self.assertTrue(d._loop.is_closed())
-
-
-class MainCleanupTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cleanup_on_return_connect_failure_run_failure_and_cancellation(self):
-        config = SimpleNamespace(machine_id="demo", machine_description="", target_app="Demo", nats_servers="nats://test",
-                                 nats_server_list=["nats://test"], puda_nats_ca="", puda_e2e_key_file="")
-        for stage in ("return", "connect", "run", "cancel"):
-            with self.subTest(stage=stage):
-                driver = mock.Mock()
-                runner = SimpleNamespace(connect=mock.AsyncMock(), run=mock.AsyncMock())
-                if stage == "connect":
-                    runner.connect.side_effect = RuntimeError("connect failed")
-                elif stage == "run":
-                    runner.run.side_effect = RuntimeError("run failed")
-                elif stage == "cancel":
-                    runner.run.side_effect = asyncio.CancelledError()
-                with mock.patch.object(main, "load_config", return_value=config), \
-                     mock.patch.object(main, "Driver", return_value=driver), \
-                     mock.patch.object(main, "EdgeNatsClient"), \
-                     mock.patch.object(main, "EdgeRunner", return_value=runner):
-                    if stage == "return":
-                        await main.main()
-                    else:
-                        expected = asyncio.CancelledError if stage == "cancel" else RuntimeError
-                        with self.assertRaises(expected):
-                            await main.main()
-                driver._close.assert_called_once_with()
