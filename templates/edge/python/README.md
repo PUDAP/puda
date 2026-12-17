@@ -2,7 +2,14 @@
 
 Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc1`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
 
-Copy it into your deployment monorepo as plain files, from the repository root. The command takes the template from the PUDA release that matches your installed CLI:
+Copy it into `edges/<machine_id>/` of your deployment monorepo as plain files, from the PUDA release your deployment runs (`<version>` from `puda --version`; use `main` for a development build):
+
+```text
+https://github.com/PUDAP/puda/tree/v<version>/templates/edge/python
+https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<file>
+```
+
+Copy every file listed under [Files](#files). On Linux or macOS, one command does it:
 
 ```bash
 V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
@@ -10,6 +17,22 @@ mkdir -p edges/<machine_id>
 curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
   | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
 ```
+
+## Files
+
+A copy of this template has these 11 files; check them all after copying, including the hidden ones:
+
+- `.dockerignore`
+- `.env.example`
+- `.gitignore`
+- `Dockerfile`
+- `README.md`
+- `compose.yml`
+- `driver.py`
+- `main.py`
+- `pyproject.toml`
+- `start_edge.bat`
+- `uv.lock`
 
 ## Repo Structure
 
