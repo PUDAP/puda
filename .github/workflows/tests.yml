@@ -38,6 +38,7 @@ jobs:
           mkdir "$RUNNER_TEMP/nats"
           tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
           echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
       - run: go test ./...
         working-directory: apps/cli
 
@@ -58,6 +59,7 @@ jobs:
           mkdir "$RUNNER_TEMP/nats"
           tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
           echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
       - run: uv run --locked --package puda pytest -q libs/python-sdk/tests
 
   e2e:
@@ -81,6 +83,7 @@ jobs:
           mkdir "$RUNNER_TEMP/nats"
           tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
           echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
       - run: uv run --locked --package puda pytest -q tests/e2e
 
   templates:
