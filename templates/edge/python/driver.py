@@ -26,7 +26,7 @@ EdgeRunner publishes the heartbeat and host health (CPU, memory, temperature)
 on its own.
 """
 
-from puda import command, data, machine_state, safety, tlm_stream
+from puda import command, data, hook, machine_state, safety, tlm_stream
 
 
 class Driver:
@@ -50,10 +50,11 @@ class Driver:
         """
         return {"homed": self._homed, "position": self._position}
 
-    # Lifecycle hooks (shutdown, reset, estop, abort, pause, resume) are plain
-    # methods found by name. Never decorate them with @command: the edge refuses
-    # to start. Delete the ones the machine does not need.
+    # Lifecycle hooks (shutdown, reset, estop, abort, pause, resume) are methods
+    # the edge calls for you. Mark each with @hook, not @command. Delete the ones
+    # the machine does not need.
 
+    @hook
     def shutdown(self) -> bool:
         """
         Shutdown the machine. Called before the edge stops; releases all
@@ -75,6 +76,7 @@ class Driver:
         self._homed = True
         return True
 
+    @hook
     def reset(self) -> bool:
         """
         Software reset the machine. Called by `puda machine reset <machine_id>`
@@ -86,6 +88,7 @@ class Driver:
         self._homed = False
         return True
 
+    @hook
     def estop(self) -> bool:
         """
         Emergency stop. Called by `puda machine estop <machine_id>` on its own

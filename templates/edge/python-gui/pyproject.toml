@@ -7,7 +7,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     # PUDA edge framework
-    "puda==0.2.0rc1",
+    "puda==0.2.0rc2",
     # Settings / config
     "pydantic>=2.12.5",
     "pydantic-settings>=2.12.0",
