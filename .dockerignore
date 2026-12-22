@@ -61,10 +61,6 @@ logs/
 *.temp
 .cache/
 
-# Nx
-.nx/
-nx.json
-
 # Docker
 Dockerfile*
 docker-compose*.yml
