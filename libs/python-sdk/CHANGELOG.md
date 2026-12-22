@@ -11,6 +11,8 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+## [0.2.0rc2] - 2026-12-22
+
 ### Added
 
 - `@hook` marks a lifecycle hook: a method the edge calls itself (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`). ([#78](https://github.com/PUDAP/puda/pull/78))

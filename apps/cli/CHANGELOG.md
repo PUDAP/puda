@@ -1,6 +1,8 @@
 # PUDA CLI changelog
 
-## Unreleased
+## 0.2.0-rc5 — 2026-12-22 (prerelease)
+
+Pairs with Python SDK 0.2.0rc2.
 
 ### Changed
 
