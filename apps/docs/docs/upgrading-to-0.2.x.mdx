@@ -11,7 +11,7 @@ These steps take a **0.1.x** setup (CLI **v0.1.x**, Python SDK **0.0.x**) to **0
 Here's what's updated in 0.2.x:
 
 - Immediate commands (`start`, `end`, `pause`, `resume`, `reset`, `estop`) are core NATS request/reply. An offline machine fails at once with `no responders`, and a stale command can no longer replay when an edge comes back.
-- `puda machine complete` is renamed `puda machine end`, with no alias. `puda machine end --abort` stops the running command and ends the run. `cancel` is removed.
+- `puda machine complete` is renamed `puda machine end`, with no alias. `puda machine end <machine_ids> --run-id <run_id> --abort` stops the running command and ends the run. `cancel` is removed.
 - `puda machine run <machine_id> <command>` without `--run-id` is a complete run: it starts a run, runs the command and ends the run. It replaces `puda machine home`, which is removed: use `puda machine run <machine_id> home`, once per machine.
 - Pause holds the queue instead of rejecting commands; `resume` runs them in order.
 - Lifecycle hooks (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) are driver methods marked `@hook`, reported by `puda machine commands`.

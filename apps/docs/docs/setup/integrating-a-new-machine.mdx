@@ -200,7 +200,7 @@ Mark each one with `@hook` (Python SDK 0.2.0rc2 or later). The method name says 
 - `reset`: if defined, `puda machine reset <machine_id>` calls it after clearing the active run ID. The CLI command still succeeds and clears the run if `reset` is omitted. A successful reset also clears an [emergency stop](#emergency-stop).
 - `estop`: if defined, `puda machine estop <machine_id>` calls it immediately, even while another command is running. See [Emergency stop](#emergency-stop).
 - `pause` / `resume`: if defined, called after `puda machine pause` / `resume` hold or release the queue.
-- `abort`: if defined, `puda machine end --abort <machine_id>` calls it on its own thread to stop the running command (a soft stop, not a safety action). The run ends at once; the command is answered `COMMAND_CANCELLED` when it returns, and the machine runs nothing else until then, so make commands return promptly after `abort` or `estop`.
+- `abort`: if defined, `puda machine end <machine_id> --run-id <run_id> --abort` calls it on its own thread to stop the running command (a soft stop, not a safety action). The run ends at once; the command is answered `COMMAND_CANCELLED` when it returns, and the machine runs nothing else until then, so make commands return promptly after `abort` or `estop`.
 
 The edge refuses to start, naming the method, if `@hook` is on any other name, if a hook is also a `@command`, or if your driver defines one of these names without `@hook`. A method with one of these names inherited from a vendor class is ignored and logged.
 

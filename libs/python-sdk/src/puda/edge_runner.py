@@ -48,7 +48,7 @@ _HOOK_QUEUE_ERRORS = {
         verb: f"{verb} is an immediate command; use puda machine {verb} <machine_id>"
         for verb in ("pause", "resume", "reset", "estop")
     },
-    "abort": "abort is a lifecycle hook; use puda machine end --abort <machine_id>",
+    "abort": "abort is a lifecycle hook; use puda machine end <machine_id> --run-id <run_id> --abort",
     "shutdown": "shutdown is a lifecycle hook and is not remotely callable",
 }
 
