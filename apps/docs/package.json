@@ -32,6 +32,8 @@
 		"@docusaurus/module-type-aliases": "3.10.2",
 		"@docusaurus/tsconfig": "3.10.2",
 		"@docusaurus/types": "3.10.2",
+		"@swc/core": "~1.15.47",
+		"@swc/html": "~1.15.47",
 		"@types/react": "^19.0.0",
 		"typescript": "~6.0.2",
 		"wrangler": "^4.104.0"
