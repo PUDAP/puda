@@ -1,0 +1,98 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same version as infra/nats.
+  NATS_VERSION: 2.15.3
+  NATS_SHA256: 32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797
+
+jobs:
+  cli:
+    name: CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/cli/go.mod
+          cache-dependency-path: apps/cli/go.sum
+      - name: Install nats-server
+        run: |
+          file=nats-server-v$NATS_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/$file"
+          echo "$NATS_SHA256  $file" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/nats"
+          tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
+          echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
+      - run: go test ./...
+        working-directory: apps/cli
+
+  sdk:
+    name: Python SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install nats-server
+        run: |
+          file=nats-server-v$NATS_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/$file"
+          echo "$NATS_SHA256  $file" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/nats"
+          tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
+          echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
+      - run: uv run --locked --package puda pytest -q libs/python-sdk/tests
+
+  e2e:
+    name: End to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/cli/go.mod
+          cache-dependency-path: apps/cli/go.sum
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install nats-server
+        run: |
+          file=nats-server-v$NATS_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/$file"
+          echo "$NATS_SHA256  $file" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/nats"
+          tar xzf "$file" -C "$RUNNER_TEMP/nats" --strip-components=1
+          echo "PUDA_NATS_SERVER=$RUNNER_TEMP/nats/nats-server" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/nats" >> "$GITHUB_PATH"
+      - run: uv run --locked --package puda pytest -q tests/e2e
+
+  templates:
+    name: Template versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --no-project python scripts/check_templates.py
