@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** `puda machine run` without `--run-id` is a run of its own: it publishes `run.start`, starts a run with a new random run ID, runs the command, ends the run and publishes `run.end`, so `puda machine run first home` needs no `machine start` or `end`. Before, it sent the command with a run ID no edge had started, which was always refused with `RUN_ID_MISMATCH`. It must run inside a PUDA project; it sends nothing if the machine is offline, its command catalog cannot be read (so a safety confirmation is never skipped) or `run.start` cannot be published. SIGINT/SIGTERM aborts the command and ends the run. The JSON adds `published` / `publish_error` / `queued` for the `run.end`. With `--run-id` nothing changes. ([#79](https://github.com/PUDAP/puda/pull/79))
+
+### Removed
+
+- **Breaking:** `puda machine home`. Use `puda machine run <machine_id> home`, once per machine. It skipped the safety confirmation, and ended a manual session that was open on the machine. ([#79](https://github.com/PUDAP/puda/pull/79))
+
 ## 0.2.0-rc4 — 2026-12-07 (prerelease)
 
 Pairs with Python SDK 0.1.0rc5 (the `end` verb replaces `complete`; see the SDK changelog). Edges, CLIs and UIs must be upgraded together.

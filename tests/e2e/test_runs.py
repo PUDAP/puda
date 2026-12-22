@@ -152,7 +152,7 @@ def test_steps_selector_resumes_from_step_two(e2e) -> None:
     assert _run_row(cli, start.data["run_id"])["steps"] == "2-"
 
 
-def test_manual_session_with_home_and_note(e2e) -> None:
+def test_manual_session_with_note(e2e) -> None:
     cli = e2e.cli
     edge = e2e.edge()
     m = edge.machine_id
@@ -171,19 +171,53 @@ def test_manual_session_with_home_and_note(e2e) -> None:
     run_note = e2e.run_log.wait("run.note", "manual")
     assert run_note.data["text"] == "Calibrated before homing" and run_note.msg_id == note["note_id"]
 
-    # home joins the open session (start answers already_started) and its end closes it.
-    home = cli("machine", "home", m).json
-    assert (home["run_id"], home["published"]) == ("manual", True), home
+    # A command without --run-id is a run of its own: refused while the session is open, which stays open.
+    refused = cli("machine", "run", m, "home", ok=False).json
+    assert refused["results"][0]["code"] == "RUN_ID_MISMATCH", refused
+    assert e2e.run_log.wait("run.end", refused["run_id"]).data["status"] == "failed"
+    assert (cli.state(m)["run_id"], cli.state(m)["homed"]) == ("manual", False)
+
+    cli("machine", "run", m, "home", "--run-id", "manual")
+    cli("machine", "end", m, "--run-id", "manual")
     end = e2e.run_log.wait("run.end", "manual")
     assert end.data["status"] == "completed"
     state = cli.state(m)
     assert (state["run_id"], state["homed"]) == (None, True)
 
     e2e.run_log.settle()
-    # home published run.start for "manual" again; the broker dropped the repeat.
     assert len(e2e.run_log.events("manual", "run.start")) == 1
     row = _run_row(cli, "manual")
     assert row["status"] == "completed" and "Calibrated before homing" in row["notes"]
+
+
+def test_command_without_run_id_is_a_run_of_its_own(e2e) -> None:
+    cli = e2e.cli
+    edge = e2e.edge()
+    m = edge.machine_id
+    tap = e2e.tap(m)
+
+    # Declined confirmation, or no such machine: no run and no command.
+    declined = cli("machine", "run", m, "move_to", '{"x":1,"y":2,"z":3}', input="no\n", ok=False)
+    assert "Safety confirmation required" in declined.err
+    assert "offline" in cli("machine", "run", "no-such-machine", "home", ok=False).err
+    assert [s for s in tap.subjects if not s.endswith(".cmd.ping")] == [], tap.subjects
+    assert cli.db("SELECT run_id FROM run") == []
+
+    ran = cli("machine", "run", m, "home")
+    assert ran.err == "", ran  # one JSON result, no progress log
+    home = ran.json
+    assert (home["results"][0]["status"], home["published"]) == ("ok", True), home
+    start = e2e.run_log.wait("run.start", home["run_id"])
+    assert start.data["protocol"] is None
+    end = e2e.run_log.wait("run.end", home["run_id"])
+    assert (end.data["status"], end.data["last_step"]) == ("completed", 1)
+    state = cli.state(m)
+    assert (state["run_id"], state["homed"]) == (None, True)
+    assert _run_row(cli, home["run_id"])["status"] == "completed"
+
+    failed = cli("machine", "run", m, "fail", '{"message":"boom"}', ok=False).json
+    assert (failed["results"][0]["code"], failed["results"][0]["error"]) == ("EXECUTION_ERROR", "boom")
+    assert e2e.run_log.wait("run.end", failed["run_id"]).data["status"] == "failed"
 
 
 @plain_only
@@ -334,7 +368,7 @@ def test_edge_restart_mid_command_reports_outcome_unknown(e2e) -> None:
 
 @plain_only
 def test_missing_run_events_refuses_runs_and_sends_nothing(e2e) -> None:
-    """protocol run, machine start and machine home publish run.start first: without it nothing reaches the edge."""
+    """protocol run, machine start and a single machine run publish run.start first: without it nothing reaches the edge."""
     cli, stack = e2e.cli, e2e.stack
     edge = e2e.edge()
     m = edge.machine_id
@@ -344,11 +378,11 @@ def test_missing_run_events_refuses_runs_and_sends_nothing(e2e) -> None:
     with _without_stream(stack, "RUN_EVENTS"):
         run = cli("protocol", "run", "--file", str(path), "--yes", ok=False)
         start = cli("machine", "start", m, "--run-id", "never-started", ok=False)
-        home = cli("machine", "home", m, ok=False)
+        home = cli("machine", "run", m, "home", ok=False)
     for result, sent in ((run, "no machine command was sent"), (start, "no start command was sent"),
-                         (home, "no home command was sent")):
+                         (home, "no machine command was sent")):
         assert sent in result.out + result.err and "RUN_EVENTS" in result.out + result.err, result
-    # home pings the machine first; no command (start, queue, end) reaches it.
+    # machine run pings the machine first; no command (start, queue, end) reaches it.
     assert [s for s in tap.subjects if not s.endswith(".cmd.ping")] == [], tap.subjects
     assert "EXEC" not in edge.output()
     assert cli.state(m)["run_id"] is None

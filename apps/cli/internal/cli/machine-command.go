@@ -115,14 +115,22 @@ project database mirrors them) and the JSON has no "published".`,
 var machineRunCmd = &cobra.Command{
 	Use:   "run <machine_id> <command_name> [params_json]",
 	Short: "Run a single machine command",
-	Long: `Run one command through the machine queue without sending START or END.
-Use --run-id to associate the command with an existing run; if it is omitted, a
-new UUIDv4 run ID is generated.
+	Long: `Run one command on a machine and print its result.
 
-The step number is picked automatically: one more than the highest step logged
-for the run in this project (1 for a new run, or without a project). Replies
-are matched to each command by its command_id, so commands of one run can be
-queued at the same time from different processes.
+Without --run-id the command is a run of its own: it starts a run with a new
+UUIDv4 run ID, runs the command and ends the run. If another run is active on
+the machine, the start is refused and the command is not sent. Run it inside a
+PUDA project (a directory with puda.config), which records the run; run.start
+and run.end are published like those of "puda machine start" and "end", and
+"published", "publish_error" and "queued" in the result describe the run.end.
+SIGINT/SIGTERM aborts the command and ends the run.
+
+With --run-id the command joins that run, which "puda machine start" must have
+started, and leaves it open; no START or END is sent. The step number is picked
+automatically: one more than the highest step logged for the run in this
+project (1 without a project). Replies are matched to each command by its
+command_id, so commands of one run can be queued at the same time from
+different processes.
 
 Pass command parameters as a JSON object, either as the optional argument or
 with --params. Use --kwargs for protocol kwargs when required.
@@ -134,9 +142,10 @@ the command was stopped or skipped and did not complete) and the command's
 return value in "data".
 
 Examples:
+  puda machine run first home
   puda machine run first move_electrode '{"deck_slot":"A2","well_name":"A1"}'
   puda machine run biologic CV --params '{"voltage_min":-0.1,"voltage_max":0.1,"cycles":1}' --kwargs '{"channels":[0]}'
-  puda machine run first home --yes`,
+  puda machine run first home --run-id manual`,
 	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paramsJSON := machineRunParams
@@ -156,8 +165,17 @@ Examples:
 			return err
 		}
 
-		runID := resolveRunID(machineRunID)
-		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, runID)
+		return runSingleMachineCommand(cmd, args[0], args[1], params, kwargs, machineRunID)
+	},
+}
+
+// machineHomeCmd only points to its replacement: without it "machine home"
+// would print the machine help and exit 0.
+var machineHomeCmd = &cobra.Command{
+	Use:    "home",
+	Hidden: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return errors.New("puda machine home was removed: use puda machine run <machine_id> home, once per machine")
 	},
 }
 
@@ -165,7 +183,7 @@ func init() {
 	machineStartCmd.Flags().StringVar(&machineStartRunID, "run-id", "", "Run ID (default: random UUIDv4)")
 	machineEndCmd.Flags().StringVar(&machineEndRunID, "run-id", "", "Run ID (default: random UUIDv4)")
 	machineEndCmd.Flags().BoolVar(&machineEndAbort, "abort", false, "Stop the running command instead of refusing")
-	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Optional run ID (default: random UUIDv4)")
+	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Run to join (default: start and end a run for this command)")
 	machineRunCmd.Flags().StringVar(&machineRunParams, "params", "", "Command parameters as a JSON object")
 	machineRunCmd.Flags().StringVar(&machineRunKwargs, "kwargs", "", "Command keyword arguments as a JSON object")
 	machineCmd.AddCommand(machinePauseCmd)
@@ -174,6 +192,7 @@ func init() {
 	machineCmd.AddCommand(machineStartCmd)
 	machineCmd.AddCommand(machineEndCmd)
 	machineCmd.AddCommand(machineRunCmd)
+	machineCmd.AddCommand(machineHomeCmd)
 }
 
 func resolveRunID(runID string) string {
@@ -244,6 +263,8 @@ func parseMachineRunObject(field, value string) (map[string]interface{}, error) 
 	return object, nil
 }
 
+// runSingleMachineCommand runs one command in the open run runID, or, when
+// runID is empty, in a run of its own that it starts and ends.
 func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, params, kwargs map[string]interface{}, runID string) error {
 	w := cmd.OutOrStdout()
 	globalConfig, err := puda.LoadGlobalConfig()
@@ -253,18 +274,28 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	userID := globalConfig.User.UserID
 	username := globalConfig.User.Username
 
+	ownRun := runID == ""
+	var store *db.Store
+	var project pudanats.RunProject
+	if ownRun {
+		// Starting a run requires a PUDA project (see
+		// pudanats.OpenRunProject): fail before connecting.
+		if store, project, err = pudanats.OpenRunProject(); err != nil {
+			return err
+		}
+		runID = uuid.New().String()
+	} else if store, err = db.Connect(); err != nil {
+		store = nil
+	}
+	if store != nil {
+		defer store.Disconnect()
+	}
+
 	nc, err := connectMachineNATS()
 	if err != nil {
 		return err
 	}
 	defer nc.Close()
-
-	store, err := db.Connect()
-	if err != nil {
-		store = nil
-	} else {
-		defer store.Disconnect()
-	}
 
 	request := puda.CommandRequest{
 		Name:       commandName,
@@ -273,13 +304,20 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		StepNumber: nextMachineRunStep(store, runID),
 		MachineID:  machineID,
 	}
+	if ownRun {
+		if ping := pudanats.PingMachines(nc, []string{machineID}, heartbeatTimeout); len(ping) == 0 || ping[0].Status != "pong" {
+			return fmt.Errorf("%s: %w; nothing was sent", machineID, errMachineOffline)
+		}
+	}
 	if catalog, err := pudanats.GetMachineCommands(nc, machineID); err == nil {
 		request.Safety = catalogCommandSafety(catalog, commandName)
+	} else if ownRun {
+		return fmt.Errorf("nothing was sent: cannot check the command's safety metadata: %w", err)
 	}
 	if err := confirmMachineCommand(cmd, request); err != nil {
 		return err
 	}
-	if store != nil {
+	if store != nil && !ownRun {
 		if _, err := store.EnsureRun(runID, username, userID); err != nil {
 			return fmt.Errorf("failed to create run for command: %w", err)
 		}
@@ -296,12 +334,30 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	}
 	defer dispatcher.Close()
 
-	response, err := pudanats.SendQueueCommand(js, dispatcher, request, runID, userID, username, store)
-	if err == nil {
-		err = queueCommandResponseError(response)
+	var response *puda.NATSMessage
+	var event *runEventResult
+	if ownRun {
+		var run pudanats.SingleRun
+		run, err = pudanats.RunSingleCommand(nc, js, dispatcher, store, project, request, runID, userID, username)
+		response = run.Response
+		if response != nil {
+			// The edge's own message, without the run bookkeeping around it.
+			if responseErr := queueCommandResponseError(response); responseErr != nil {
+				err = responseErr
+			}
+		}
+		event = &runEventResult{Queued: run.EndQueued}
+		if run.Ended {
+			event.record(run.EndErr)
+		}
+	} else {
+		response, err = pudanats.SendQueueCommand(js, dispatcher, request, runID, userID, username, store)
+		if err == nil {
+			err = queueCommandResponseError(response)
+		}
 	}
 	result := edgeCommandResult(machineID, response, err)
-	if writeErr := writeMachineCommandResults(w, commandName, runID, "completed", []machineCommandResult{result}, machineHuman); writeErr != nil {
+	if writeErr := writeMachineCommandResultsWithEvent(w, commandName, runID, "completed", []machineCommandResult{result}, machineHuman, event); writeErr != nil {
 		return writeErr
 	}
 	if err != nil {

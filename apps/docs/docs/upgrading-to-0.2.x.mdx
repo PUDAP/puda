@@ -12,6 +12,7 @@ Here's what's updated in 0.2.x:
 
 - Immediate commands (`start`, `end`, `pause`, `resume`, `reset`, `estop`) are core NATS request/reply. An offline machine fails at once with `no responders`, and a stale command can no longer replay when an edge comes back.
 - `puda machine complete` is renamed `puda machine end`, with no alias. `puda machine end --abort` stops the running command and ends the run. `cancel` is removed.
+- `puda machine run <machine_id> <command>` without `--run-id` is a complete run: it starts a run, runs the command and ends the run. It replaces `puda machine home`, which is removed: use `puda machine run <machine_id> home`, once per machine.
 - Pause holds the queue instead of rejecting commands; `resume` runs them in order.
 - Lifecycle hooks (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) are driver methods marked `@hook`, reported by `puda machine commands`.
 - A queued command's result is stored before the command is acknowledged, so a result is never lost while the broker is unreachable.
@@ -40,7 +41,7 @@ This applies `infra/nats/jetstream/streams/*.json`:
 
 - `COMMAND_QUEUE` gets `max_msgs_per_subject: 10` and `discard_new_per_subject`. Run it while no machine has more than 10 commands waiting, because lowering the limit makes the broker delete the oldest excess commands.
 - `RESPONSE_QUEUE` and `RESPONSE_IMMEDIATE` use interest retention with a 24-hour max age.
-- `RUN_EVENTS` is new. `puda protocol run`, `puda machine start` and `puda machine home` publish `puda.run.start` to it before recording the run or sending any machine command and refuse to run if they cannot, so provision it before upgrading the CLI.
+- `RUN_EVENTS` is new. `puda protocol run`, `puda machine start` and `puda machine run` without `--run-id` publish `puda.run.start` to it before recording the run or sending any machine command and refuse to run if they cannot, so provision it before upgrading the CLI.
 - There is no `COMMAND_IMMEDIATE` stream any more. Edges no longer create it; an existing one is unused and can be removed with `nats stream rm COMMAND_IMMEDIATE` once every edge is upgraded.
 
 Edges, the CLI and the loggers never update provisioned streams. If an object does not match, they log the mismatch and leave it unchanged, so this step is the only way to apply the new settings.

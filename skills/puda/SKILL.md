@@ -13,7 +13,7 @@ Before operating machines, follow the execution policy in **puda-protocol** (pro
 
 1. Check `puda --version` and relevant command `--help`; use the installed interface rather than assuming support.
 2. Confirm the intended lab and active connection profile. Obtain broker settings and credentials from the user or deployment configuration; never assume them. User identity belongs to `puda config`, broker settings to `puda profile`, and project settings to `puda project config`.
-3. For execution, locate the intended initialized project and work from its root. Initialize only when a project is genuinely missing; do not reinitialize an existing project to upgrade it. Read-only profile/machine inspection needs no project. `protocol run`, `machine start` and `machine home` refuse to run outside a project, whose database records every run; `machine end` works anywhere, so a machine can always be freed. Do not repeat login or setup when the environment already works.
+3. For execution, locate the intended initialized project and work from its root. Initialize only when a project is genuinely missing; do not reinitialize an existing project to upgrade it. Read-only profile/machine inspection needs no project. `protocol run`, `machine start` and `machine run` without `--run-id` refuse to run outside a project, whose database records every run; `machine end` works anywhere, so a machine can always be freed. Do not repeat login or setup when the environment already works.
 4. Read `project.md` for goals, durable decisions, and legacy history. Retrieve relevant prior run notes, requested steps, and command evidence through **puda-data** before continuing an experiment. Historical equipment observations are not current state.
 5. Discover the required machines, inspect fresh state, and fetch advertised commands. Resolve missing machines, stale state, or ambiguous targets before operation. Use protocol execution unless the task specifically needs manual control.
 
@@ -26,6 +26,21 @@ Use `puda machine --help` and `puda healthcheck --help` for commands and flags.
 - Listed machines and stored state can be stale: check timestamps and responsiveness before assuming a machine is ready.
 - Always give `machine watch` a bounded `--timeout`, and quote wildcard subjects.
 - Follow a run started elsewhere with `puda run watch --id <run_id> --timeout <seconds>`: it prints the machines' current state, then the run's live commands, responses and events. Always pass `--timeout` and read its last line (`"type": "exit"`): exit 0 means the run completed; `reason: timeout` means it may still be going.
+
+## Home a machine
+
+```bash
+puda machine run <machine_id> home
+```
+
+Run it from the project root, once per machine. This one call starts a run, homes the machine and ends the run; do not call `machine start` or `machine end` around it, and do not write a protocol just to home. `results[0].status` is `ok` when homing finished, and `run_id` identifies the run.
+
+- Safety checks depend on the machine: read the `safety` entry of `home` in `puda machine commands <machine_id>`. If it has one, follow its `requires` and `forbidden_when`; with `confirm: true` the command prompts, so get the operator's approval, then pass `--yes`. If it has none, just home.
+- `RUN_ID_MISMATCH` means another run is active on the machine and nothing moved. Do not end that run to home; ask its operator, or wait.
+- If `home` is not in `puda machine commands <machine_id>`, the machine has no home motion.
+- In an experiment, make `home` a protocol step instead.
+
+The same form runs any other single command, such as a reading: `puda machine run <machine_id> <command> '<params_json>'`.
 
 ## Emergency stop
 

@@ -31,7 +31,7 @@
     {
       "name": "home",
       "signature": "(self) -> 'dict'",
-      "doc": "Home the machine. Used by ``puda machine home <machine-id>``.\n\nReturns:\n    dict: Homed flag and origin position",
+      "doc": "Home the machine. Used by ``puda machine run <machine-id> home``.\n\nReturns:\n    dict: Homed flag and origin position",
       "safety": null,
       "data": null
     },

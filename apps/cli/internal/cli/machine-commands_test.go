@@ -9,7 +9,7 @@ const sampleMachineCommands = `get_position(self) -> dict[str, float]
     Current simulated cartesian position (telemetry only).
 
 home(self) -> dict
-    Home the machine. Used by puda machine home fake.
+    Home the machine. Used by puda machine run fake home.
 
     Returns:
         dict: Homed flag and origin position
@@ -42,7 +42,7 @@ echo(self, message: str = '') -> dict
 // requested order, duplicates once, and every missing name reported.
 func TestExtractMachineCommandText(t *testing.T) {
 	echoHome := "echo(self, message: str = '') -> dict\n    Echo a string back. Useful for round-trip command tests.\n\n" +
-		"home(self) -> dict\n    Home the machine. Used by puda machine home fake.\n\n    Returns:\n        dict: Homed flag and origin position"
+		"home(self) -> dict\n    Home the machine. Used by puda machine run fake home.\n\n    Returns:\n        dict: Homed flag and origin position"
 	for _, tc := range []struct {
 		catalog, names, want, err string
 	}{

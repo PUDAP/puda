@@ -102,7 +102,7 @@ func RunEndMsgID(event RunEnd) string {
 }
 
 // OpenRunProject opens the project database of the current directory for a
-// command that starts a run (protocol run, machine start, machine home) and
+// command that starts a run (protocol run, machine start, machine run without --run-id) and
 // returns it with the project for run.start. A run requires a PUDA project:
 // SQLite mirrors every run event the CLI sends, so a run must have a local
 // project database and a real project in run.start. Outside a project, or

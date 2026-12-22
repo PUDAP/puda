@@ -162,8 +162,8 @@ start, also of a run ID used before such as `manual` (the broker and loggers
 drop the repeats), and `puda machine end` publishes `run.end` after an edge
 confirms the end.
 
-The commands that start a run (`protocol run`, `machine start`, `machine
-home`) must run inside a PUDA project (a directory with `puda.config`): SQLite
+The commands that start a run (`protocol run`, `machine start`, and `machine
+run` without `--run-id`) must run inside a PUDA project (a directory with `puda.config`): SQLite
 mirrors every run event the CLI sends, so a run needs a local project database
 and a real project in `run.start`. Outside one they fail at once with `run this
 inside a PUDA project: no puda.config in the current directory (create one with
@@ -172,19 +172,20 @@ database without a project row fails the same way. `puda machine end` works
 anywhere, so a machine can always be freed, but outside a project it only
 sends `end` and publishes no `run.end`.
 
-`puda machine home` homes in the run `manual`: it starts the run on each
-machine (joining a manual session that is already open there), queues `home`
-with step numbers after the highest one logged for `manual`, and ends the run,
-which also ends that session. Like `machine start` it first publishes
-`run.start`, every time, and records and sends nothing if that fails (error
-naming `RUN_EVENTS`); after homing it publishes `run.end`.
+`puda machine run <machine_id> <command>` without `--run-id` is a run of its
+own, for example `puda machine run first home`: it publishes `run.start`,
+starts a run with a new random run ID, runs the command, ends the run and
+publishes `run.end`. It sends nothing if `run.start` cannot be published (error
+naming `RUN_EVENTS`), the machine is offline or its command catalog cannot be
+read, and the edge refuses the start while another run is active. With
+`--run-id` it joins a run that `machine start` started and leaves it open.
 
 A `run.note`, `run.end`, `entity.add` or `entity.link` that cannot be published
 (after retrying for 30 s, or when the configured broker cannot be reached) is
 stored in the project
 database's `outbox` table and the command's JSON shows `"queued": true`. The
-next command that publishes events (`protocol run`, `machine start`/`end`/
-`home`, `run note`, `entity`) first sends the queued ones, oldest first, one
+next command that publishes events (`protocol run`, `machine
+start`/`end`/`run`, `run note`, `entity`) first sends the queued ones, oldest first, one
 attempt each, stopping at the first failure, and deletes each one sent; it
 never fails because of them. Resending is safe: the broker and loggers drop
 duplicates. Commands and `run.start` are never queued: a run whose start

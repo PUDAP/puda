@@ -56,7 +56,7 @@ In another terminal.
 puda profile add local --servers nats://localhost:4222
 puda machine list
 puda machine commands test-1
-puda machine home test-1
+puda machine run test-1 home
 puda machine run test-1 move_to '{"x":10,"y":20,"z":5}'
 puda machine run test-1 echo '{"message":"hello"}'
 puda machine run test-1 get_status
@@ -86,7 +86,7 @@ tests and the e2e suite launch both through
 
 | Command | How to invoke | What it does |
 | --- | --- | --- |
-| `home` | `puda machine home <id>` | Move simulated axes to origin |
+| `home` | `puda machine run <id> home` | Move simulated axes to origin |
 | `reset` | `puda machine reset <id>` | Clear homed flag, heater, and position |
 | `move_to` | `puda machine run <id> move_to '{"x":1,"y":2,"z":3}'` | Set absolute `{x,y,z}` (`@safety`, `confirm=true`) |
 | `set_heater` | `puda machine run <id> set_heater '{"celsius":40}'` | Set simulated heater (`@safety`, `confirm=false`) |

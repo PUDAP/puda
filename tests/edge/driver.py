@@ -103,7 +103,7 @@ class Driver:
     @command
     def home(self) -> dict:
         """
-        Home the machine. Used by ``puda machine home <machine-id>``.
+        Home the machine. Used by ``puda machine run <machine-id> home``.
 
         Returns:
             dict: Homed flag and origin position

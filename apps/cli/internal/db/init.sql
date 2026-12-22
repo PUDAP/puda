@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS protocol (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- first time these commands ran
 );
 
--- 2. THE RUN TABLE (protocol runs, machine home runs and manual runs)
+-- 2. THE RUN TABLE (protocol runs and manual runs)
 -- Manual runs (puda machine start/run/end) keep the protocol columns NULL.
 -- status is NULL for runs recorded before the CLI tracked it.
 CREATE TABLE IF NOT EXISTS run (
