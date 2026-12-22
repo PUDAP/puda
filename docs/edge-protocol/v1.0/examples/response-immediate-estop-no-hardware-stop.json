@@ -16,10 +16,12 @@
     "machine_id": "proto-test"
   },
   "response": {
-    "status": "error",
+    "status": "success",
     "completed_at": "2026-11-23T13:27:05Z",
-    "code": "ESTOP_NOT_SUPPORTED",
-    "message": "Driver has no estop command: queue halted and running command cancelled, but no hardware stop was sent",
-    "data": null
+    "code": null,
+    "message": "Queue halted; the driver has no estop hook, so no hardware stop was sent",
+    "data": {
+      "hardware_stop": false
+    }
   }
 }

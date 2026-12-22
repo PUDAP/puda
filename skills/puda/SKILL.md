@@ -48,7 +48,7 @@ Run it from the project root, one machine per call. Without `--run-id`, this one
 
 ## Emergency stop
 
-When the operator asks to stop a machine urgently, or you observe a hazard during operation, run `puda machine estop <machine_ids>` immediately: no plan, no confirmation, no other command first. Then report each machine's result: `ok` means the driver estop ran; any error (`ESTOP_NOT_SUPPORTED`, unknown immediate command, timeout) means the hardware may still be running, so tell the operator to use the physical stop. The machine stays `estopped` and rejects commands until `puda machine reset`; reset only when the operator confirms it is safe.
+When the operator asks to stop a machine urgently, or you observe a hazard during operation, run `puda machine estop <machine_ids>` immediately: no plan, no confirmation, no other command first. Then report each machine's result: `ok` means the driver estop ran, unless `data` has `"hardware_stop": false`: that machine has no hardware stop. That, or any error (`ESTOP_NOT_SUPPORTED`, unknown immediate command, timeout), means the hardware may still be running, so tell the operator to use the physical stop. The machine stays `estopped` and rejects commands until `puda machine reset`; reset only when the operator confirms it is safe.
 
 ## Ending a run
 

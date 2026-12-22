@@ -783,7 +783,7 @@ class CommandProcessor:
             await self.run_manager.clear_run("cleared by estop")
             await self._publish_state({"state": MachineState.ESTOPPED, "run_id": None})
         if response.status == CommandResponseStatus.SUCCESS:
-            logger.critical("Emergency stop completed by driver")
+            logger.critical("Emergency stop handled: %s", response.message or "driver stop completed")
         else:
             logger.critical("Emergency stop driver call failed: %s", response.message)
         return response
