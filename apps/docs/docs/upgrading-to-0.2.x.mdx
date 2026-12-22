@@ -13,7 +13,7 @@ Here's what's updated in 0.2.x:
 - Immediate commands (`start`, `end`, `pause`, `resume`, `reset`, `estop`) are core NATS request/reply. An offline machine fails at once with `no responders`, and a stale command can no longer replay when an edge comes back.
 - `puda machine complete` is renamed `puda machine end`, with no alias. `puda machine end --abort` stops the running command and ends the run. `cancel` is removed.
 - Pause holds the queue instead of rejecting commands; `resume` runs them in order.
-- Lifecycle hooks (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) are plain driver methods, reported by `puda machine commands`.
+- Lifecycle hooks (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`) are driver methods marked `@hook`, reported by `puda machine commands`.
 - A queued command's result is stored before the command is acknowledged, so a result is never lost while the broker is unreachable.
 - `COMMAND_QUEUE` holds at most 10 commands per machine and refuses the 11th as `queue full`, instead of deleting the oldest.
 - `puda healthcheck` checks every PUDA stream and KV bucket and lists issues with a next step.
@@ -81,9 +81,9 @@ uv lock
 uv sync
 ```
 
-### Remove `@command` from lifecycle hooks
+### Mark lifecycle hooks with `@hook`
 
-`pause`, `resume`, `reset`, `estop`, `abort` and `shutdown` are found by name and must be plain methods. An edge with any of them decorated with `@command` refuses to start with `LifecycleHookError`:
+`pause`, `resume`, `reset`, `estop`, `abort` and `shutdown` are marked `@hook` instead of `@command` (Python SDK 0.2.0rc2 or later). An edge refuses to start with `LifecycleHookError`, naming the methods, if one is marked `@command` or not marked at all:
 
 ```python title="driver.py"
 # 0.1.x
@@ -91,10 +91,13 @@ uv sync
 def reset(self):
     ...
 
-# 0.2.x
+# 0.2.x: from puda import hook
+@hook
 def reset(self):
     ...
 ```
+
+A driver written for an earlier 0.2.0 release candidate, where hooks were undecorated, needs `@hook` added to each one.
 
 Hooks are listed under `hooks` in `puda machine commands`, not as commands. Queueing one is answered with an error naming the right CLI command.
 
@@ -103,6 +106,7 @@ Hooks are listed under `hooks` in `puda machine commands`, not as commands. Queu
 The `cancel` immediate command is removed; edges answer it with `UNKNOWN_COMMAND`. Delete any `cancel` method. To stop a running command, add an optional `abort` hook that makes in-flight hardware calls return. `puda machine end --abort` calls it on its own thread:
 
 ```python title="driver.py"
+@hook
 def abort(self):
     self.gantry.halt()
 ```

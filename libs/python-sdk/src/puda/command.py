@@ -10,10 +10,12 @@ method. It is published in the machine command catalog for agents; it does
 not change dispatch. ``@safety`` without ``@command`` is ignored.
 
 Lifecycle hooks (``LIFECYCLE_HOOKS``: ``pause``, ``resume``, ``reset``,
-``estop``, ``abort``, ``shutdown``) are plain methods found by name. The edge
+``estop``, ``abort``, ``shutdown``) are methods marked ``@hook``. The edge
 calls them itself as part of the matching protocol action; they are listed in
-the catalog's ``hooks`` field, never as commands, and cannot be queued. Putting
-``@command`` on one is a driver error (``LifecycleHookError``).
+the catalog's ``hooks`` field, never as commands, and cannot be queued. A
+misnamed, undecorated or ``@command``-decorated hook is a driver error
+(``LifecycleHookError``), so a driver never runs without a hook its author
+wrote.
 
 Command failure is exception-based. A handler that does not succeed must
 raise; returning ``False`` is still a successful PUDA response whose payload
@@ -22,11 +24,15 @@ is ``{"result": false}``.
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+logger = logging.getLogger(__name__)
+
 _COMMAND_ATTR = "__puda_command__"
+_HOOK_ATTR = "__puda_hook__"
 _SAFETY_ATTR = "__puda_safety__"
 _DATA_ATTR = "__puda_data__"
 
@@ -97,6 +103,23 @@ def command(func: F) -> F:
     ``False`` is treated as success and serialized as ``{"result": false}``.
     """
     setattr(func, _COMMAND_ATTR, True)
+    return func
+
+
+def hook(func: F) -> F:
+    """Mark a driver method as a lifecycle hook: a method the edge calls for you.
+
+    The method name says which hook it is and must be one of
+    ``LIFECYCLE_HOOKS``. Hooks are not commands: they cannot be queued or used
+    as protocol steps.
+    """
+    name = getattr(func, "__name__", "")
+    if name not in LIFECYCLE_HOOKS:
+        raise LifecycleHookError(
+            f"@hook on {getattr(func, '__qualname__', name)}: a hook must be named one of "
+            f"{', '.join(LIFECYCLE_HOOKS)}"
+        )
+    setattr(func, _HOOK_ATTR, True)
     return func
 
 
@@ -198,25 +221,65 @@ def resolve_command_names(driver: Any) -> frozenset[str]:
 
 
 class LifecycleHookError(TypeError):
-    """A lifecycle hook is decorated with ``@command``."""
+    """A lifecycle hook is misnamed, not marked ``@hook``, or marked ``@command``."""
+
+
+def _is_marked(func: Any, attr: str) -> bool:
+    return bool(getattr(inspect.unwrap(func), attr, False)) if callable(func) else False
+
+
+def _is_puda_class(cls: type) -> bool:
+    """Whether *cls* itself marks any method ``@command`` or ``@hook``."""
+    return any(
+        _is_marked(member, _COMMAND_ATTR) or _is_marked(member, _HOOK_ATTR)
+        for member in vars(cls).values()
+    )
 
 
 def resolve_hook_names(driver: Any) -> frozenset[str]:
-    """Return the lifecycle hooks *driver* implements (callable, by name)."""
-    return frozenset(name for name in LIFECYCLE_HOOKS if callable(getattr(driver, name, None)))
+    """Return the ``@hook`` methods *driver* implements.
+
+    A method with a hook's name but no ``@hook`` raises ``LifecycleHookError``
+    when the driver class, or a base class written for PUDA, defines it. One
+    inherited from any other class, such as a vendor SDK's ``reset``, is not a
+    hook; it is logged and ignored.
+    """
+    cls = type(driver)
+    hooks: set[str] = set()
+    undecorated: list[str] = []
+    for name in LIFECYCLE_HOOKS:
+        owner = next((c for c in cls.__mro__ if name in vars(c)), None)
+        member = vars(owner)[name] if owner else getattr(driver, name, None)
+        if not callable(member):
+            continue
+        if _is_marked(member, _HOOK_ATTR):
+            hooks.add(name)
+        elif owner and (owner is cls or _is_puda_class(owner)):
+            undecorated.append(f"{owner.__name__}.{name}")
+        else:
+            logger.warning(
+                "%s.%s comes from outside the driver without @hook; it is not used as a lifecycle hook",
+                cls.__name__,
+                name,
+            )
+    if undecorated:
+        raise LifecycleHookError(
+            f"{', '.join(undecorated)}: decorate lifecycle hooks with @hook (from puda import hook), "
+            "or rename the method if the edge should not call it."
+        )
+    return frozenset(hooks)
 
 
 def require_command_names(driver: Any) -> frozenset[str]:
-    """Return ``@command`` names; raise if there are none or a hook is decorated."""
+    """Return ``@command`` names; raise if there are none or a hook is one."""
     names = resolve_command_names(driver)
-    decorated_hooks = sorted(names & set(LIFECYCLE_HOOKS))
-    if decorated_hooks:
+    hook_commands = sorted(names & set(LIFECYCLE_HOOKS))
+    if hook_commands:
         cls = type(driver).__name__
-        methods = ", ".join(f"{cls}.{name}" for name in decorated_hooks)
+        methods = ", ".join(f"{cls}.{name}" for name in hook_commands)
         raise LifecycleHookError(
-            f"{methods}: lifecycle hooks must not be decorated with @command. "
-            "Remove @command; the edge calls pause, resume, reset, estop, abort and "
-            "shutdown by name (puda SDK 0.1.0+)."
+            f"{methods}: lifecycle hooks are not commands. Use @hook instead of @command; "
+            "the edge calls them itself."
         )
     if not names:
         raise RuntimeError(SDK_UPDATE_ERROR)

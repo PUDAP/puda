@@ -12,7 +12,7 @@ from processor_fakes import failure as _failure
 from processor_fakes import message as _message
 from processor_fakes import success as _success
 
-from puda.command import command
+from puda.command import command, hook
 from puda.command_processor import CommandProcessor
 from puda.edge_nats_client import EdgeNatsClient
 from puda.edge_runner import EdgeRunner
@@ -33,6 +33,7 @@ class CountingDriver:
     def move(self) -> None:
         self.moves += 1
 
+    @hook
     def estop(self) -> None:
         return None
 

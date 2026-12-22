@@ -1,7 +1,7 @@
 """Driver-author contract: what EdgeRunner finds on a driver and what it refuses.
 
 Only ``@command`` methods are remotely callable or listed; lifecycle hooks are
-found by name; ``@machine_state``, ``@tlm_stream`` and the class docstring are
+marked ``@hook``; ``@machine_state``, ``@tlm_stream`` and the class docstring are
 discovered once at startup. Catalog shape is checked against the spec in
 test_edge_protocol_spec.py.
 """
@@ -12,13 +12,14 @@ import unittest.mock
 
 from processor_fakes import message
 
-from puda import LifecycleHookError, machine_state, tlm_stream
+from puda import LifecycleHookError, hook, machine_state, tlm_stream
 from puda.command import (
     command,
     data,
     get_safety,
     iter_command_methods,
     resolve_command_names,
+    resolve_hook_names,
     safety,
 )
 from puda.edge_nats_client import EdgeNatsClient
@@ -73,11 +74,12 @@ class HookDriver:
     def move(self) -> None:
         """Move."""
 
+    @hook
     def pause(self) -> None:
         pass
 
 
-class DecoratedHookDriver:
+class HookCommandDriver:
     @command
     def move(self) -> None:
         """Move."""
@@ -86,9 +88,28 @@ class DecoratedHookDriver:
     def estop(self) -> None:
         """Stop."""
 
+    @hook
     @command
     def reset(self) -> None:
         """Reset."""
+
+
+class UndecoratedHookDriver:
+    @command
+    def move(self) -> None:
+        """Move."""
+
+    def estop(self) -> None:
+        pass
+
+
+class VendorSdk:
+    def reset(self) -> None:
+        """A vendor method that happens to have a hook's name."""
+
+
+class VendorDriver(VendorSdk, HookDriver):
+    pass
 
 
 class StatefulDriver(HookDriver):
@@ -187,10 +208,35 @@ class DecoratorTests(unittest.TestCase):
 
 
 class LifecycleHookTests(unittest.IsolatedAsyncioTestCase):
-    def test_decorated_hook_fails_at_startup_naming_the_methods(self) -> None:
-        with self.assertRaises(LifecycleHookError) as raised:
-            _runner(DecoratedHookDriver())
-        self.assertIn("DecoratedHookDriver.estop, DecoratedHookDriver.reset", str(raised.exception))
+    def test_hook_with_an_unknown_name_is_refused(self) -> None:
+        def e_stop(self) -> None:
+            pass
+
+        with self.assertRaisesRegex(LifecycleHookError, "e_stop.*estop"):
+            hook(e_stop)
+
+    def test_hook_marked_command_is_refused(self) -> None:
+        with self.assertRaisesRegex(LifecycleHookError, "HookCommandDriver.estop, HookCommandDriver.reset"):
+            _runner(HookCommandDriver())
+
+    def test_undecorated_hook_is_refused(self) -> None:
+        class Subclass(UndecoratedHookDriver):
+            """The undecorated estop is in a base class written for PUDA."""
+
+        class Override(HookDriver):
+            def pause(self) -> None:
+                pass
+
+        for driver, method in ((UndecoratedHookDriver(), "UndecoratedHookDriver.estop"),
+                               (Subclass(), "UndecoratedHookDriver.estop"),
+                               (Override(), "Override.pause")):
+            with self.subTest(method=method), self.assertRaisesRegex(LifecycleHookError, method):
+                _runner(driver)
+
+    def test_vendor_method_with_a_hook_name_is_ignored(self) -> None:
+        with self.assertLogs("puda.command", "WARNING") as logs:
+            self.assertEqual(resolve_hook_names(VendorDriver()), {"pause"})
+        self.assertIn("VendorDriver.reset", logs.output[0])
 
     async def test_shutdown_is_never_remotely_callable(self) -> None:
         runner = _runner(HookDriver())
