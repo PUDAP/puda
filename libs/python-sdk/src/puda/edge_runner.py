@@ -245,11 +245,6 @@ class EdgeRunner:
         # Separate pools: a hung abort hook must never occupy estop's thread.
         self._estop_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="puda-estop")
         self._abort_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="puda-abort")
-        if ImmediateCommand.ESTOP.value not in self.hooks:
-            logger.warning(
-                "%s has no estop hook; emergency stop will only halt the queue",
-                type(machine_driver).__name__,
-            )
         self.nats_client.set_runtime_status_handler(self.exec_state.get_runtime_status)
         # Self-update service; release driver resources before process exit
         self.updater = EdgeUpdater(
@@ -563,17 +558,12 @@ class EdgeRunner:
         # The running queued command is not cancelled: it is answered
         # COMMAND_CANCELLED when its driver call returns (the estop should make
         # it return), so nothing can overlap it.
-        running = self.exec_state.get_current_task() is not None
         await self.nats_client.publish_log("CRITICAL", "Emergency stop received")
         if stop is None:
             return CommandResponse(
-                status=CommandResponseStatus.ERROR,
-                code=CommandResponseCode.ESTOP_NOT_SUPPORTED,
-                message=(
-                    "Driver has no estop command: queue halted"
-                    + (", running command left to finish" if running else "")
-                    + ", but no hardware stop was sent"
-                ),
+                status=CommandResponseStatus.SUCCESS,
+                message="Queue halted; the driver has no estop hook, so no hardware stop was sent",
+                data={"hardware_stop": False},
             )
         try:
             result = await stop

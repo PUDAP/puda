@@ -262,7 +262,7 @@ Rules:
 | `MISSING_RUN_ID` | `start` or `end` without a `run_id`. |
 | `MACHINE_PAUSED` | Reserved. A paused edge holds queued commands instead (§9.4). |
 | `MACHINE_ESTOPPED` | Queued command, `start` or `resume` while the estop latch is set. |
-| `ESTOP_NOT_SUPPORTED` | `estop` on a machine without a hardware stop. The latch is still set. |
+| `ESTOP_NOT_SUPPORTED` | Reserved. Earlier edges answer it to `estop` on a machine without a hardware stop; the latch is still set (E-12). |
 | `JSON_DECODE_ERROR` | Reserved. Undecodable payloads cannot be correlated, so they get no response (§8.4). |
 | `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR`, `NO_EXECUTION` | Reserved. Not emitted by the reference. |
 
@@ -350,7 +350,7 @@ On `estop` the edge MUST, in this order:
 5. Respond:
    - `success` with the driver's data, if the stop succeeded.
    - `EXECUTION_ERROR` "Driver estop failed: …", if it raised.
-   - `ESTOP_NOT_SUPPORTED`, if the machine has no hardware stop. The latch is still set.
+   - `success` with `data: {"hardware_stop": false}`, if the machine has no hardware stop ([example](v1.0/examples/response-immediate-estop-no-hardware-stop.json)). The latch is still set. Clients MUST tell the operator that no hardware stop was sent.
 
 While latched:
 
@@ -456,7 +456,7 @@ A hook is machine behaviour that the edge runs as part of a protocol action, not
 | `pause` | `pause`, after the queue is held (§9.4) | `success` |
 | `resume` | `resume`, after the queue is released | `success` |
 | `reset` | `reset`, after the run is cleared | `success`; the estop latch is still cleared |
-| `estop` | `estop`, on its own thread (§9.6) | `ESTOP_NOT_SUPPORTED`; the latch is still set |
+| `estop` | `estop`, on its own thread (§9.6) | `success` with `hardware_stop: false`; the latch is still set |
 | `abort` | `end` with `abort`, on its own thread, not awaited (§9.8) | `driver_abort: false`; the command runs until it returns |
 | `shutdown` | Graceful edge shutdown, before `offline` is put | nothing |
 
@@ -687,6 +687,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-9 | §9.2 rows 5 and 6: the message says why the command's run is not active (it ended and why, it was never started, or another run is active) and that the command was not run. The reference answered "Send START command to start a run before sending commands" even when the run had just ended because a command failed. Codes are unchanged. | Unreleased |
 | E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | Unreleased |
 | E-11 | §8.1, §8.4: queued commands carry an optional client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique: the reference CLI's `machine run` always sent step 1, so two commands of one run waiting at once took each other's result. Edges that echo header fields (E-5) need no change; the field MUST NOT be required. | Unreleased |
+| E-12 | §8.6, §9.6, §11.2: every lifecycle hook is optional, so `estop` without a hardware stop answers `success` with `data: {"hardware_stop": false}`, not the error `ESTOP_NOT_SUPPORTED`. The latch is unchanged. Clients MUST still accept the old code. | Unreleased |
 
 ---
 

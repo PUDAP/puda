@@ -281,12 +281,12 @@ The CLI reports each machine separately:
 | Result | Meaning |
 |---|---|
 | `ok` | The driver's `estop` ran. |
-| `ESTOP_NOT_SUPPORTED` | The driver has no `estop` hook. The queue stopped, but no hardware stop was sent. |
+| `ok` with `"hardware_stop": false` | The driver has no `estop` hook. New commands are blocked, but no hardware stop was sent. Edges on SDK 0.2.0rc2 or older answer `ESTOP_NOT_SUPPORTED` instead. |
 | `Unknown immediate command: estop` | The edge runs a Python SDK older than 0.0.23. |
 | `offline or does not exist` | Nothing answers the machine's immediate subject, so the estop was not delivered. Nothing is stored; it will not apply later. |
 | `no reply within …; outcome unknown` | The edge got the request but did not answer in time. The estop may have run; it is safe to send again. |
 
-Any result other than `ok` means the hardware may still be running. A software estop does not replace the machine's physical emergency stop.
+Any error, or `"hardware_stop": false`, means the hardware may still be running. A software estop does not replace the machine's physical emergency stop.
 
 ## Command design
 

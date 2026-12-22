@@ -19,17 +19,21 @@ Machine IDs can be comma-separated, e.g. puda machine estop biologic,first
 
 Use this when a machine must stop now. It never asks for confirmation and does
 not ping first: estop is sent to every machine in parallel. On each edge it:
-  - runs the driver's estop command on its own thread, even while a queued
+  - runs the driver's estop hook on its own thread, even while a queued
     command is executing (the driver stops the hardware);
   - cancels the running queued command and ends the active run;
   - latches the machine in state "estopped": queued commands, start and resume
     are rejected until "puda machine reset <machine_id>" succeeds.
 
-A result is "ok" only when the driver estop returned successfully; an error
-result carries the edge's "code" (below). Errors mean
-the hardware stop may not have happened; check the machine physically:
-  - ESTOP_NOT_SUPPORTED: the driver has no estop command; the queue is halted
-    but no hardware stop was sent.
+A result is "ok" when the driver estop returned successfully, or, with
+"hardware_stop": false in its data, when the driver has no estop hook: new
+commands are blocked, but nothing stopped the hardware and a running command
+finishes. Use the machine's physical stop then.
+
+An error result carries the edge's "code" (below). Errors mean the hardware
+stop may not have happened; check the machine physically:
+  - ESTOP_NOT_SUPPORTED: an edge on an older SDK whose driver has no estop
+    hook; same as "hardware_stop": false.
   - Unknown immediate command: the edge SDK predates estop (needs SDK 0.0.23+).
   - no responders: machine offline: nothing is listening for that machine,
     so the estop was not delivered and no hardware action happened.
@@ -94,6 +98,8 @@ func runEstopForMachines(w io.Writer, machineIDs []string, send immediateCommand
 	for _, result := range results {
 		if result.Status != "ok" {
 			failed++
+		} else if machineHuman && result.Data["hardware_stop"] == false {
+			fmt.Fprintf(w, "%s: no hardware stop was sent (the driver has no estop hook); use the physical stop\n", result.MachineID)
 		}
 	}
 	if failed > 0 {

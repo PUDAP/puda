@@ -123,8 +123,10 @@ class MinimalDriverTests(EdgeTestCase):
         state = await self.wire.state()
         self.assertEqual((state["state"], state["run_id"]), ("paused", None))
 
-    async def test_missing_estop_is_still_reported(self) -> None:
-        self.assertEqual((await self.wire.call("estop", new_run()))["code"], "ESTOP_NOT_SUPPORTED")
+    async def test_missing_estop_halts_the_queue_and_reports_no_hardware_stop(self) -> None:
+        response = await self.wire.call("estop", new_run())
+        self.assertEqual((response["status"], response["data"]), ("success", {"hardware_stop": False}))
+        self.assertEqual((await self.wire.state())["state"], "estopped")
 
     async def test_abort_returns_at_once_and_answers_the_command_when_it_returns(self) -> None:
         run = new_run()

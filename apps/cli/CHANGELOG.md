@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `puda machine estop --human` says when no hardware stop was sent (`"hardware_stop": false`, from edges whose driver has no `estop` hook; it was the error `ESTOP_NOT_SUPPORTED`). ([#85](https://github.com/PUDAP/puda/pull/85))
+
 ### Fixed
 
 - `puda machine end` requires `--run-id`. Without it, it sent a random run ID, which edges always refused with `RUN_ID_MISMATCH`. Now nothing is sent, and the error names each machine's active run. ([#84](https://github.com/PUDAP/puda/pull/84))

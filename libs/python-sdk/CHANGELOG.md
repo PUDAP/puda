@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Changed
+
+- `estop` on a driver without an `estop` hook succeeds with `data: {"hardware_stop": false}` instead of failing with `ESTOP_NOT_SUPPORTED`, and the edge no longer warns about it at startup: every lifecycle hook is optional. The latch still blocks queued commands until `reset` (E-12). ([#85](https://github.com/PUDAP/puda/pull/85))
+
 ### Fixed
 
 - The hint for a queued `abort` names the full command, `puda machine end <machine_id> --run-id <run_id> --abort`. ([#84](https://github.com/PUDAP/puda/pull/84))
