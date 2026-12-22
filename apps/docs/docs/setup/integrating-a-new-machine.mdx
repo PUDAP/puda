@@ -204,8 +204,6 @@ Mark each one with `@hook` (Python SDK 0.2.0rc2 or later). The method name says 
 
 The edge refuses to start, naming the method, if `@hook` is on any other name, if a hook is also a `@command`, or if your driver defines one of these names without `@hook`. A method with one of these names inherited from a vendor class is ignored and logged.
 
-`home` is not a hook. It is ordinary motion that waits its turn in the queue, so it is a `@command`. Omit it if the machine has no home motion.
-
 ```python title="driver.py"
 from puda import command, hook
 
