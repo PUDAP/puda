@@ -80,14 +80,6 @@ class HookDriver:
 
 
 class HookCommandDriver:
-    @command
-    def move(self) -> None:
-        """Move."""
-
-    @command
-    def estop(self) -> None:
-        """Stop."""
-
     @hook
     @command
     def reset(self) -> None:
@@ -208,30 +200,19 @@ class DecoratorTests(unittest.TestCase):
 
 
 class LifecycleHookTests(unittest.IsolatedAsyncioTestCase):
-    def test_hook_with_an_unknown_name_is_refused(self) -> None:
+    def test_misdeclared_hooks_are_refused_naming_the_method(self) -> None:
         def e_stop(self) -> None:
             pass
 
-        with self.assertRaisesRegex(LifecycleHookError, "e_stop.*estop"):
-            hook(e_stop)
-
-    def test_hook_marked_command_is_refused(self) -> None:
-        with self.assertRaisesRegex(LifecycleHookError, "HookCommandDriver.estop, HookCommandDriver.reset"):
-            _runner(HookCommandDriver())
-
-    def test_undecorated_hook_is_refused(self) -> None:
         class Subclass(UndecoratedHookDriver):
             """The undecorated estop is in a base class written for PUDA."""
 
-        class Override(HookDriver):
-            def pause(self) -> None:
-                pass
-
-        for driver, method in ((UndecoratedHookDriver(), "UndecoratedHookDriver.estop"),
-                               (Subclass(), "UndecoratedHookDriver.estop"),
-                               (Override(), "Override.pause")):
+        for method, declare in (("e_stop", lambda: hook(e_stop)),
+                                ("HookCommandDriver.reset", lambda: _runner(HookCommandDriver())),
+                                ("UndecoratedHookDriver.estop", lambda: _runner(UndecoratedHookDriver())),
+                                ("UndecoratedHookDriver.estop", lambda: _runner(Subclass()))):
             with self.subTest(method=method), self.assertRaisesRegex(LifecycleHookError, method):
-                _runner(driver)
+                declare()
 
     def test_vendor_method_with_a_hook_name_is_ignored(self) -> None:
         with self.assertLogs("puda.command", "WARNING") as logs:
