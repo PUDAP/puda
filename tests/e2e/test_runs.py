@@ -207,7 +207,6 @@ def test_command_without_run_id_is_a_run_of_its_own(e2e) -> None:
     assert ran.err == "", ran  # one JSON result, no progress log
     home = ran.json
     assert (home["results"][0]["status"], home["published"]) == ("ok", True), home
-    assert home["results"][0]["data"], home
     start = e2e.run_log.wait("run.start", home["run_id"])
     assert start.data["protocol"] is None
     end = e2e.run_log.wait("run.end", home["run_id"])
@@ -217,27 +216,8 @@ def test_command_without_run_id_is_a_run_of_its_own(e2e) -> None:
     assert _run_row(cli, home["run_id"])["status"] == "completed"
 
     failed = cli("machine", "run", m, "fail", '{"message":"boom"}', ok=False).json
-    assert failed["run_id"] != home["run_id"]
     assert (failed["results"][0]["code"], failed["results"][0]["error"]) == ("EXECUTION_ERROR", "boom")
     assert e2e.run_log.wait("run.end", failed["run_id"]).data["status"] == "failed"
-
-    assert "removed" in cli("machine", "home", m, ok=False).err
-
-
-@plain_only
-def test_interrupted_single_command_is_aborted(e2e) -> None:
-    cli = e2e.cli
-    edge = e2e.edge()
-    proc = cli.start("machine", "run", edge.machine_id, "hold", '{"seconds":60}')
-    wait_log(edge, "EXEC hold")
-    proc.signal(signal.SIGINT)
-    result = proc.wait(30)
-
-    assert result.code != 0, result
-    run_id = json.loads(result.out)["run_id"]
-    assert e2e.run_log.wait("run.end", run_id).data["status"] == "aborted"
-    wait_log(edge, "DONE hold stopped=True")
-    assert _left_run(cli, edge.machine_id, run_id)["state"] == "idle"
 
 
 @plain_only

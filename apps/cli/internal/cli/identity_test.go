@@ -296,7 +296,7 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 		"run": func() error {
 			cmd := &cobra.Command{Use: "run"}
 			cmd.SetOut(io.Discard)
-			return runSingleMachineCommand(cmd, "m1", "noop", nil, nil, "")
+			return runSingleMachineCommand(cmd, "m1", "noop", nil, nil, "manual")
 		},
 		"immediate": func() error {
 			_, err := sendImmediateCommandToMachines([]string{"m1"}, "Start", "", nil)
@@ -308,8 +308,7 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := isolatedConfigPath(t)
 			err := run()
-			// No profile is configured, so the command stops at the connection
-			// (run: at the project check, outside a project).
+			// No profile is configured, so the command stops at the connection.
 			if err == nil {
 				t.Fatal("expected missing-profile error")
 			}

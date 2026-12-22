@@ -299,8 +299,8 @@ func recordingSender(sent *[]string) immediateCommandSender {
 }
 
 // TestRunStartingCommandsRequireAProject covers protocol run, machine start
-// and machine run without --run-id outside a PUDA project and without a project row: they fail
-// before connecting (the broker is unreachable, so a connection attempt would
+// and machine run without --run-id outside a PUDA project and without a
+// project row: they fail before connecting (the broker is unreachable, so a connection attempt would
 // fail differently), publishing or sending anything.
 func TestRunStartingCommandsRequireAProject(t *testing.T) {
 	store, published := runProject(t)
