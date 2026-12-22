@@ -23,7 +23,7 @@ Several instruments on one PC can share one uv workspace in `edges/`; each subdi
 `driver.py` is a thin wrapper around the hardware API. Method names, docstrings, parameters, and return annotations are the command interface agents see. Put a one-sentence summary on the **Driver class docstring**; `EdgeRunner` advertises the first paragraph on `puda machine list` and `puda machine info` so agents do not need `puda machine commands` just to learn what the machine is. The docstring describes the machine type; when several edges share one driver, set `MACHINE_DESCRIPTION` in each edge's `.env` (which unit, where, what is attached). The template's `main.py` appends it to the docstring summary (`"<summary> <MACHINE_DESCRIPTION>"`) and passes the result as `EdgeNatsClient(description=...)`; never repeat the machine type there.
 
 - Decorate every remotely callable method with `@command`. Undecorated public methods are not advertised or callable over NATS. A driver with no `@command` methods fails at startup.
-- **Lifecycle hooks are not commands.** `pause`, `resume`, `reset`, `estop`, `abort` and `shutdown` are plain methods found by name (SDK 0.1.0+). Never put `@command` on them: the edge refuses to start with `LifecycleHookError` naming the decorated methods. Hooks are listed in the catalog's `hooks` field (`puda machine commands`), cannot be queued, and cannot be protocol steps.
+- **Lifecycle hooks are not commands.** `pause`, `resume`, `reset`, `estop`, `abort` and `shutdown` are methods the edge calls for you; mark each with `@hook` (`from puda import hook`, SDK 0.2.0rc2+). The edge refuses to start with `LifecycleHookError`, naming the method, if `@hook` is on any other name, a hook is marked `@command`, or the driver defines one without `@hook`. Same-named methods inherited from a vendor class are logged and ignored. Hooks are listed in the catalog's `hooks` field (`puda machine commands`), cannot be queued, and cannot be protocol steps.
 - Keep commands atomic: one hardware action per method.
 - Parameters must be primitives (`str`, `int`, `float`, `bool`) or simple lists/dicts of primitives.
 - Document args, returns, and raised errors in every public docstring; they provide context for agents.
@@ -33,11 +33,12 @@ Several instruments on one PC can share one uv workspace in `edges/`; each subdi
 - `estop` (SDK 0.0.23+) is the emergency stop for `puda machine estop`. It runs on its own thread while a queued command may still be executing, so it must not wait for the driver's other locks: send the controller's stop/halt directly so in-flight hardware calls return. Keep it fast, idempotent, and free of motion. The edge latches state `estopped` and rejects queued commands until a successful `reset`. Machines with physical motion, heat, pressure, or dosing should define `estop`; without it, estop only halts the queue.
 
 ```python
-from puda import command, safety
+from puda import command, hook, safety
 
 class Driver:
     """Software-only PUDA test machine. Commands are simulated in memory; no hardware is required."""
 
+    @hook
     def shutdown(self) -> bool:
         """Hook: release hardware resources before the edge stops."""
         ...
@@ -47,10 +48,12 @@ class Driver:
         """Home the machine. If defined, triggered by `puda machine home <machine_id>`."""
         ...
 
+    @hook
     def reset(self) -> bool:
         """Hook: software reset. `puda machine reset` clears the run first, then calls this."""
         ...
 
+    @hook
     def estop(self) -> bool:
         """Hook: emergency stop. Runs on its own thread for `puda machine estop`; halts the controller immediately."""
         self._hardware.halt()  # controller stop; must not wait for locks held by a running command

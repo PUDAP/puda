@@ -19,7 +19,7 @@ import pytest
 from pydantic import ValidationError
 
 from puda import PROTOCOL_VERSION, e2e
-from puda.command import build_command_catalog, command, data, safety
+from puda.command import build_command_catalog, command, data, hook, safety
 from puda.command_processor import CommandProcessor, _error, _ok
 from puda.command_service import CommandService
 from puda.edge_nats_client import EdgeNatsClient
@@ -186,6 +186,7 @@ class _Driver:
         """Capture an image."""
         return {}
 
+    @hook
     def pause(self) -> None:
         pass
 

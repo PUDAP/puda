@@ -460,7 +460,7 @@ A hook is machine behaviour that the edge runs as part of a protocol action, not
 | `abort` | `end` with `abort`, on its own thread, not awaited (§9.8) | `driver_abort: false`; the command runs until it returns |
 | `shutdown` | Graceful edge shutdown, before `offline` is put | nothing |
 
-Hooks are advertised only through `hooks`, are never dispatchable as driver commands (§8.5), and are not valid protocol steps; neither are `start` and `end`, which the protocol runner sends itself. In the Python SDK hooks are plain methods found by name; decorating one with `@command` is a startup error (`LifecycleHookError`).
+Hooks are advertised only through `hooks`, are never dispatchable as driver commands (§8.5), and are not valid protocol steps; neither are `start` and `end`, which the protocol runner sends itself. In the Python SDK hooks are methods marked `@hook`; one that is misnamed, unmarked or marked `@command` is a startup error (`LifecycleHookError`).
 
 ### 11.3 Signature grammar
 

@@ -10,7 +10,7 @@ integration tests and the e2e suite (``tests/e2e``, launched through
 lifecycle hooks, for checking how an edge behaves without them.
 
 Command coverage of ``Driver``:
-- lifecycle hooks (plain methods, not commands): ``pause``, ``resume``,
+- lifecycle hooks (``@hook``, not commands): ``pause``, ``resume``,
   ``reset``, ``estop``, ``abort``, ``shutdown``
 - no safety: readbacks and primitive round-trips
 - safety, ``confirm=False``: ``set_heater``
@@ -33,7 +33,7 @@ import threading
 import time
 from typing import Any, Dict
 
-from puda import command, data, machine_state, safety, tlm_stream
+from puda import command, data, hook, machine_state, safety, tlm_stream
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class Driver:
             "last_error": self._last_error,
         }
 
+    @hook
     def shutdown(self) -> bool:
         """
         Release simulated resources. Used internally on edge restart, not a remote command.
@@ -161,6 +162,7 @@ class Driver:
         logger.info("Heater setpoint %s C", self._heater_celsius)
         return {"heater_celsius": self._heater_celsius}
 
+    @hook
     def reset(self) -> dict:
         """
         Software reset. Used by ``puda machine reset <machine-id>``.
@@ -176,20 +178,24 @@ class Driver:
         logger.info("Reset test machine")
         return {"reset": True, "position": self.get_position()}
 
+    @hook
     def pause(self) -> dict:
         """Acknowledge queue pause. Queue gating is handled by the edge client."""
         return {"paused": True}
 
+    @hook
     def resume(self) -> dict:
         """Acknowledge queue resume. Queue gating is handled by the edge client."""
         return {"paused": False}
 
+    @hook
     def estop(self) -> dict:
         """Hardware stop: interrupt ``hold``. Used by ``puda machine estop <machine-id>``."""
         logger.info("EXEC estop")
         self._stop.set()
         return {"stopped": True}
 
+    @hook
     def abort(self) -> dict:
         """Soft stop of the running command. Used by ``puda machine end --abort``."""
         logger.info("EXEC abort")

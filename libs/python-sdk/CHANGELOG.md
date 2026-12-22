@@ -11,6 +11,14 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Added
+
+- `@hook` marks a lifecycle hook: a method the edge calls itself (`pause`, `resume`, `reset`, `estop`, `abort`, `shutdown`). ([#78](https://github.com/PUDAP/puda/pull/78))
+
+### Changed
+
+- **Breaking:** lifecycle hooks must be marked `@hook`; they were found by name. A misspelled hook such as `e_stop` was silently not a hook, and a vendor base class's `reset` or `shutdown` silently became one. `LifecycleHookError` now also covers `@hook` on an unknown name and a hook the driver defines without `@hook`. Same-named methods inherited from a class with no `@command` or `@hook` methods are logged and ignored. The protocol is unchanged. ([#78](https://github.com/PUDAP/puda/pull/78))
+
 ## [0.2.0rc1] - 2026-12-08
 
 ### Changed

@@ -247,7 +247,7 @@ class EdgeRunner:
         self._abort_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="puda-abort")
         if ImmediateCommand.ESTOP.value not in self.hooks:
             logger.warning(
-                "%s has no estop method; emergency stop will only halt the queue",
+                "%s has no estop hook; emergency stop will only halt the queue",
                 type(machine_driver).__name__,
             )
         self.nats_client.set_runtime_status_handler(self.exec_state.get_runtime_status)

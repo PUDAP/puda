@@ -152,7 +152,7 @@ When writing the driver class:
 - Avoid exposing low-level helper methods as `@command` methods. Use private methods for internal helpers.
 - Raise an exception when a command fails. Returning `False` is still a successful PUDA response.
 - Publish live readings with [`@tlm_stream`](#telemetry-streams) and machine-level fields with [`@machine_state`](#machine-state). Keep `@machine_state` to cached values.
-- Lifecycle methods are optional: `shutdown` (called before the edge stops), `home` (triggered by `puda machine home`), `reset` (`puda machine reset` always clears the run first), and `estop` (triggered by `puda machine estop`). Define [`estop`](#emergency-stop) for any machine with motion, heat, pressure, or dosing.
+- Lifecycle hooks are optional and marked [`@hook`](#lifecycle-hooks): `shutdown` (called before the edge stops), `reset` (`puda machine reset` always clears the run first), and `estop` (triggered by `puda machine estop`). Define [`estop`](#emergency-stop) for any machine with motion, heat, pressure, or dosing.
 
 These are standard good programming practices. In PUDA, they also become useful context for AI agents because the command names, docstrings, types, and errors describe what the machine can do and how failures should be interpreted.
 
@@ -190,23 +190,27 @@ class Driver:
         ...
 ```
 
-## Lifecycle commands
+## Lifecycle hooks
 
-These lifecycle hooks are optional. Define them when the machine has matching hardware behavior. Hooks are plain methods: **do not decorate them with `@command`**. The edge finds them by name and calls them as part of the matching CLI action, and refuses to start if one is decorated (Python SDK 0.2.0rc1 or later). `home` is different: it is an ordinary `@command`.
+A hook is a method the edge calls for you, as one step of something the edge does itself. For example, `puda machine reset` clears the run, then calls your `reset` hook to clear faults on the hardware. Hooks run outside the command queue, so they work even when the queue is stuck, and agents cannot queue them or use them as protocol steps.
+
+Mark each one with `@hook` (Python SDK 0.2.0rc2 or later). The method name says which hook it is. All of them are optional; define the ones your hardware needs.
 
 - `shutdown`: if defined, the edge calls it before the process stops so ports, sockets, and other resources are released.
-- `home`: if defined, triggered by `puda machine home <machine_id>`. Omit it if the machine has no home motion.
 - `reset`: if defined, `puda machine reset <machine_id>` calls it after clearing the active run ID. The CLI command still succeeds and clears the run if `reset` is omitted. A successful reset also clears an [emergency stop](#emergency-stop).
 - `estop`: if defined, `puda machine estop <machine_id>` calls it immediately, even while another command is running. See [Emergency stop](#emergency-stop).
 - `pause` / `resume`: if defined, called after `puda machine pause` / `resume` hold or release the queue.
 - `abort`: if defined, `puda machine end --abort <machine_id>` calls it on its own thread to stop the running command (a soft stop, not a safety action). The run ends at once; the command is answered `COMMAND_CANCELLED` when it returns, and the machine runs nothing else until then, so make commands return promptly after `abort` or `estop`.
 
+The edge refuses to start, naming the method, if `@hook` is on any other name, if a hook is also a `@command`, or if your driver defines one of these names without `@hook`. A method with one of these names inherited from a vendor class is ignored and logged.
+
 ```python title="driver.py"
-from puda import command
+from puda import command, hook
 
 class Driver:
     """Software-only PUDA test machine. Commands are simulated in memory; no hardware is required."""
 
+    @hook
     def shutdown(self) -> bool:
         """
         Shutdown the machine. If defined, called before the edge stops running.
@@ -226,6 +230,7 @@ class Driver:
         """
         return True
 
+    @hook
     def reset(self) -> bool:
         """
         Software reset the hardware. If defined, `puda machine reset <machine_id>`
@@ -242,7 +247,10 @@ class Driver:
 Define an `estop` hook on every driver that controls motion, heat, pressure, or dosing. `puda machine estop <machine_ids>` calls it on each machine in parallel, without asking for confirmation. It requires Python SDK 0.0.23 or later.
 
 ```python title="driver.py"
+from puda import hook
+
 class Driver:
+    @hook
     def estop(self) -> bool:
         """
         Emergency stop. Halts the controller immediately.
