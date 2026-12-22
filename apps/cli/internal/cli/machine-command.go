@@ -83,7 +83,10 @@ Errors (non-zero exit):
 var machineEndCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 	name:  "end",
 	short: "End a run on machine(s)",
-	long: `end is refused with EXECUTION_LOCKED while a queued command of the run
+	long: `--run-id is required. Without it nothing is sent and the error names each
+machine's active run.
+
+end is refused with EXECUTION_LOCKED while a queued command of the run
 is running; data.running names it and data.queued counts the commands behind
 it. Wait and end again, or use --abort to end the run at once: the edge starts
 the driver abort (data.driver_abort) and answers the running command
@@ -181,7 +184,7 @@ var machineHomeCmd = &cobra.Command{
 
 func init() {
 	machineStartCmd.Flags().StringVar(&machineStartRunID, "run-id", "", "Run ID (default: random UUIDv4)")
-	machineEndCmd.Flags().StringVar(&machineEndRunID, "run-id", "", "Run ID (default: random UUIDv4)")
+	machineEndCmd.Flags().StringVar(&machineEndRunID, "run-id", "", "Run ID to end (required)")
 	machineEndCmd.Flags().BoolVar(&machineEndAbort, "abort", false, "Stop the running command instead of refusing")
 	machineRunCmd.Flags().StringVar(&machineRunID, "run-id", "", "Run to join (default: start and end a run for this command)")
 	machineRunCmd.Flags().StringVar(&machineRunParams, "params", "", "Command parameters as a JSON object")
@@ -387,7 +390,7 @@ Use --human for a text summary.`, commandName, config.name)
 	if config.long != "" {
 		long += "\n\n" + config.long
 	}
-	if config.runIDFlag != nil {
+	if config.runEvent == "start" {
 		long += "\n\nUse --run-id to set the run ID. If omitted, a random UUIDv4 is generated."
 	}
 
@@ -400,6 +403,9 @@ Use --human for a text summary.`, commandName, config.name)
 		RunE: func(cmd *cobra.Command, args []string) error {
 			runID := ""
 			if config.runIDFlag != nil {
+				if config.runEvent == "end" && *config.runIDFlag == "" {
+					return missingEndRunID(parseMachineIDs(args))
+				}
 				runID = resolveRunID(*config.runIDFlag)
 			}
 			var event *runEventResult
@@ -409,6 +415,34 @@ Use --human for a text summary.`, commandName, config.name)
 			return runImmediateCommandForMachines(cmd.OutOrStdout(), parseMachineIDs(args), config.label, runID, config.sender, config.runEvent, event)
 		},
 	}
+}
+
+// missingEndRunID is the error for end without --run-id. It names each
+// machine's active run when the broker can be read, so the caller can decide
+// whether that is the run to end.
+func missingEndRunID(machineIDs []string) error {
+	const message = "--run-id is required; nothing was sent"
+	nc, err := connectMachineNATS()
+	if err != nil {
+		return errors.New(message)
+	}
+	defer nc.Close()
+	active := make([]string, 0, len(machineIDs))
+	for _, machineID := range machineIDs {
+		var state struct {
+			RunID string `json:"run_id"`
+		}
+		raw, err := pudanats.GetMachineState(nc, machineID)
+		switch {
+		case err != nil || json.Unmarshal(raw, &state) != nil:
+			active = append(active, machineID+": unknown")
+		case state.RunID == "":
+			active = append(active, machineID+": none")
+		default:
+			active = append(active, machineID+": "+state.RunID)
+		}
+	}
+	return fmt.Errorf("%s. Active run: %s", message, strings.Join(active, ", "))
 }
 
 func runImmediateCommandForMachines(

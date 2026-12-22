@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- The hint for a queued `abort` names the full command, `puda machine end <machine_id> --run-id <run_id> --abort`. ([#84](https://github.com/PUDAP/puda/pull/84))
+
 ## [0.2.0rc2] - 2026-12-22
 
 ### Added

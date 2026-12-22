@@ -398,6 +398,8 @@ def test_machine_end_publishes_run_end_only_in_a_project(e2e) -> None:
     m = e2e.edge().machine_id
 
     cli("machine", "start", m, "--run-id", "in-project")
+    missing = cli("machine", "end", m, ok=False)
+    assert "--run-id is required" in missing.err and f"{m}: in-project" in missing.err, missing
     ended = cli("machine", "end", m, "--run-id", "in-project").json
     assert ended["published"] is True and ended["results"][0]["status"] == "ok", ended
     end = e2e.run_log.wait("run.end", "in-project")

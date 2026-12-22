@@ -1,5 +1,11 @@
 # PUDA CLI changelog
 
+## Unreleased
+
+### Fixed
+
+- `puda machine end` requires `--run-id`. Without it, it sent a random run ID, which edges always refused with `RUN_ID_MISMATCH`. Now nothing is sent, and the error names each machine's active run. ([#84](https://github.com/PUDAP/puda/pull/84))
+
 ## 0.2.0-rc5 — 2026-12-22 (prerelease)
 
 Pairs with Python SDK 0.2.0rc2.
