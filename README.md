@@ -148,8 +148,7 @@ puda/
 ├── tests/
 │   ├── edge/           # Software-only edge (test-edge) for local testing
 │   └── e2e/            # End-to-end suite: nats-server + SDK edges + built CLI
-├── pyproject.toml      # uv workspace (Python)
-└── package.json        # Nx workspace, installed with pnpm
+└── pyproject.toml      # uv workspace (Python)
 ```
 
 Python packages share one uv workspace ([`pyproject.toml`](pyproject.toml)) whose members are `libs/*` and `tests/edge` (the `test-edge` package). Workspace packages reference each other locally:
@@ -165,7 +164,7 @@ The Go apps keep their own modules and are not part of `uv.lock`. The CLI checks
 
 ## Development
 
-**Prerequisites:** Python ≥ 3.12 and [uv](https://docs.astral.sh/uv/) · Go 1.26+ for `apps/cli` and `apps/loadgen` · Docker for the stacks under `infra/` · Node.js and pnpm for Nx.
+**Prerequisites:** Python ≥ 3.12 and [uv](https://docs.astral.sh/uv/) · Go 1.26+ for `apps/cli` and `apps/loadgen` · Docker for the stacks under `infra/` · Node.js ≥ 20 and pnpm for `apps/docs`.
 
 ```bash
 uv sync                     # every Python workspace member in one venv
