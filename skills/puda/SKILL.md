@@ -35,7 +35,7 @@ puda machine run <machine_id> home
 
 Run it from the project root, once per machine. This one call starts a run, homes the machine and ends the run; do not call `machine start` or `machine end` around it, and do not write a protocol just to home. `results[0].status` is `ok` when homing finished, and `run_id` identifies the run.
 
-- Homing moves hardware: check that the path is clear. If the command advertises `safety.confirm`, it prompts; pass `--yes` only after the operator approves.
+- Safety checks depend on the machine: read the `safety` entry of `home` in `puda machine commands <machine_id>`. If it has one, follow its `requires` and `forbidden_when`; with `confirm: true` the command prompts, so get the operator's approval, then pass `--yes`. If it has none, just home.
 - `RUN_ID_MISMATCH` means another run is active on the machine and nothing moved. Do not end that run to home; ask its operator, or wait.
 - If `home` is not in `puda machine commands <machine_id>`, the machine has no home motion.
 - In an experiment, make `home` a protocol step instead.
