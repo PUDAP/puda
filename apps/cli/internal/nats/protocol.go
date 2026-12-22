@@ -131,7 +131,7 @@ func requestStepConfirmation(ctx context.Context, stepNumber int, commands []pud
 	return ctx.Err()
 }
 
-func sendQueueCommandBatch(ctx context.Context, publishInterlock *sync.Mutex, js nats.JetStreamContext, dispatcher *ResponseDispatcher, requests []puda.CommandRequest, startIndex int, totalCommands int, runID, userID, username string, store *db.Store) error {
+func sendQueueCommandBatch(ctx context.Context, publishInterlock *sync.Mutex, js nats.JetStreamContext, dispatcher *ResponseDispatcher, requests []puda.CommandRequest, startIndex int, totalCommands int, runID, userID, username string, store *db.Store, progress *RunProgress) error {
 	if len(requests) == 1 {
 		logProtocolCommandDispatch(startIndex+1, totalCommands, requests[0])
 	} else {
@@ -169,6 +169,7 @@ func sendQueueCommandBatch(ctx context.Context, publishInterlock *sync.Mutex, js
 	close(results)
 
 	for result := range results {
+		progress.responded(result.response)
 		commandPosition := result.index + 1
 		if result.err != nil {
 			return fmt.Errorf("command %d/%d failed or timed out: %w", commandPosition, totalCommands, result.err)
@@ -233,12 +234,30 @@ func executeWaitCommand(ctx context.Context, request puda.CommandRequest) error 
 }
 
 // RunProgress records what SendQueueCommandsWithProgress did, for the run's
-// end status: the highest step whose commands were dispatched and whether
-// SIGINT/SIGTERM stopped it.
+// end status: the highest step whose commands were dispatched, the last
+// response (to a command, or to a refused start) and whether SIGINT/SIGTERM
+// stopped it.
 type RunProgress struct {
 	mu          sync.Mutex
 	lastStep    *int
+	response    *puda.NATSMessage
 	interrupted bool
+}
+
+func (p *RunProgress) responded(response *puda.NATSMessage) {
+	if p == nil || response == nil {
+		return
+	}
+	p.mu.Lock()
+	p.response = response
+	p.mu.Unlock()
+}
+
+// Response is the last response received, nil if there was none.
+func (p *RunProgress) Response() *puda.NATSMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.response
 }
 
 func (p *RunProgress) stepStarted(stepNumber int) {
@@ -394,6 +413,7 @@ func SendQueueCommandsWithProgress(nc *nats.Conn, js nats.JetStreamContext, disp
 			return fmt.Errorf("START command failed for machine %s: %w", machineID, err)
 		}
 		if err := requireSuccessfulLifecycleResponse("START", response); err != nil {
+			progress.responded(response)
 			return fmt.Errorf("START command failed for machine %s: %w", machineID, err)
 		}
 	}
@@ -416,7 +436,7 @@ func SendQueueCommandsWithProgress(nc *nats.Conn, js nats.JetStreamContext, disp
 		}
 
 		progress.stepStarted(stepNumber)
-		if err := sendQueueCommandBatch(ctx, &publishInterlock, js, dispatcher, requests[idx:batchEnd], idx, len(requests), runID, userID, username, store); err != nil {
+		if err := sendQueueCommandBatch(ctx, &publishInterlock, js, dispatcher, requests[idx:batchEnd], idx, len(requests), runID, userID, username, store, progress); err != nil {
 			return err
 		}
 		idx = batchEnd

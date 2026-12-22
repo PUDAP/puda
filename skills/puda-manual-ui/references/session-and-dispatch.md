@@ -21,9 +21,9 @@ A **Reset** control (`puda machine reset <machine_ids>`) is optional; add it whe
 
 Do not send machine action commands until **Start** has succeeded for the current session.
 
-`puda machine home <machine_ids>` also runs in `manual`: it joins an open session and its end **ends it**. Offer Home only while idle, or require a new **Start** after it.
+Home is a machine action like any other: `puda machine run <machine_id> home --run-id manual`, once per machine, enabled only during a session. Without `--run-id`, `puda machine run` starts and ends a run of its own and is refused while a session is open.
 
-Start and End publish run events. A Start or Home error naming `RUN_EVENTS` means nothing was sent: show it and stay idle. On End, `published: false` is a warning to show, not a failure, and does not change session state. Save session summaries with `puda run note --run manual --text '<summary>'`.
+Start and End publish run events. A Start error naming `RUN_EVENTS` means nothing was sent: show it and stay idle. On End, `published: false` is a warning to show, not a failure, and does not change session state. Save session summaries with `puda run note --run manual --text '<summary>'`.
 
 ## CLI backend
 
@@ -35,7 +35,7 @@ If `puda machine start` or `puda machine end` is missing / unknown, check `puda 
 
 ### Dispatch individual actions
 
-- `puda machine run` queues exactly one command and does not send START or END; invoke it only after manual Start succeeds.
+- `puda machine run --run-id manual` queues exactly one command and does not send START or END; invoke it only after manual Start succeeds.
 - Always pass `--run-id manual` so actions belong to the open manual session.
 - Actions may overlap: the CLI matches each reply to its command by `command_id` and numbers steps automatically.
 - Serialize parameters as a JSON object with `--params`; use `--kwargs '<json-object>'` only when a command requires keyword arguments. Commands with `safety.confirm=true` prompt unless `--yes` is set; obtain operator confirmation in the UI before passing `--yes`.

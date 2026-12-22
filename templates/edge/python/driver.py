@@ -67,7 +67,7 @@ class Driver:
     @command
     def home(self) -> bool:
         """
-        Homes the machine. Used by PUDA CLI `puda machine home <machine_id>`
+        Homes the machine. Used by PUDA CLI `puda machine run <machine_id> home`
 
         Returns:
             bool: True if the home was successful, False otherwise

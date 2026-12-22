@@ -303,14 +303,13 @@ func TestMachineCommandsDoNotRequireLogin(t *testing.T) {
 			return err
 		},
 		"update": func() error { return runMachineUpdate(io.Discard, "m1") },
-		"home":   func() error { return homeMachines(io.Discard, []string{"m1"}) },
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			path := isolatedConfigPath(t)
 			err := run()
 			// No profile is configured, so the command stops at the connection
-			// (home: at the project check, outside a project).
+			// (run: at the project check, outside a project).
 			if err == nil {
 				t.Fatal("expected missing-profile error")
 			}

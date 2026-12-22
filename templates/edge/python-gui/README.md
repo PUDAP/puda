@@ -191,9 +191,9 @@ Constructing `Driver` connects the MCP client. `main.py` calls internal `_close(
 
 ```bash
 puda machine run my-instrument capture_screenshot
-puda machine run my-instrument capture_screenshot --include_elements true
+puda machine run my-instrument capture_screenshot '{"include_elements":true}'
 # After adapting the example workflow to your instrument:
-puda machine run my-instrument import_file --file_path "/path/on/desktop/method.xml" --success_label "Loaded method.xml"
+puda machine run my-instrument import_file '{"file_path":"/path/on/desktop/method.xml","success_label":"Loaded method.xml"}'
 ```
 
 ---

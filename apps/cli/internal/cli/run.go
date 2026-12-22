@@ -14,7 +14,7 @@ var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Notes on runs and following runs in progress",
 	Long: `Work with runs that were started by "puda protocol run", "puda machine start"
-or "puda machine home".
+or "puda machine run".
 
 Subcommands:
   note  - Append a note to a run in the project database and publish it
