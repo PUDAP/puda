@@ -1,6 +1,6 @@
 # Python edge template
 
-Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc1`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
+Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc2`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
 
 Copy it into `edges/<machine_id>/` of your deployment monorepo as plain files, from the PUDA release your deployment runs (`<version>` from `puda --version`; use `main` for a development build):
 
@@ -66,7 +66,7 @@ Search the repo for every `TODO` marker and resolve each one — typically renam
 
 Add the machine driver source in `driver.py`. The driver must expose a class that `puda.EdgeRunner` can wrap.
 
-- `pyproject.toml` pins the PUDA Python SDK released with this template (`puda==0.2.0rc1`). Add other hardware dependencies as needed.
+- `pyproject.toml` pins the PUDA Python SDK released with this template (`puda==0.2.0rc2`). Add other hardware dependencies as needed.
 - Put a one-sentence summary in the **class docstring**. `puda machine list` and `puda machine info` show that first paragraph as `description`, followed by `MACHINE_DESCRIPTION` from `.env` if set.
 - Decorate every remotely callable method with `@command`. Undecorated methods are not advertised or callable. A driver with no `@command` methods fails at startup.
 - Parameters should be JSON primitives (`str`, `int`, `float`, `bool`, `dict`, `list`) rather than custom class instances.
