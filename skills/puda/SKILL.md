@@ -27,20 +27,24 @@ Use `puda machine --help` and `puda healthcheck --help` for commands and flags.
 - Always give `machine watch` a bounded `--timeout`, and quote wildcard subjects.
 - Follow a run started elsewhere with `puda run watch --id <run_id> --timeout <seconds>`: it prints the machines' current state, then the run's live commands, responses and events. Always pass `--timeout` and read its last line (`"type": "exit"`): exit 0 means the run completed; `reason: timeout` means it may still be going.
 
-## Home a machine
+## Run a single command
+
+```bash
+puda machine run <machine_id> <command> '<params_json>'
+```
+
+For example, to home a machine:
 
 ```bash
 puda machine run <machine_id> home
 ```
 
-Run it from the project root, once per machine. This one call starts a run, homes the machine and ends the run; do not call `machine start` or `machine end` around it, and do not write a protocol just to home. `results[0].status` is `ok` when homing finished, and `run_id` identifies the run.
+Run it from the project root, one machine per call. Without `--run-id`, this one call starts a run, runs the command and ends the run; do not call `machine start` or `machine end` around it, and do not write a protocol for it. `results[0].status` is `ok` when the command finished, `results[0].data` holds its return value, and `run_id` identifies the run.
 
-- Safety checks depend on the machine: read the `safety` entry of `home` in `puda machine commands <machine_id>`. If it has one, follow its `requires` and `forbidden_when`; with `confirm: true` the command prompts, so get the operator's approval, then pass `--yes`. If it has none, just home.
-- `RUN_ID_MISMATCH` means another run is active on the machine and nothing moved. Do not end that run to home; ask its operator, or wait.
-- If `home` is not in `puda machine commands <machine_id>`, the machine has no home motion.
-- In an experiment, make `home` a protocol step instead.
-
-The same form runs any other single command, such as a reading: `puda machine run <machine_id> <command> '<params_json>'`.
+- Take the command name and parameters from `puda machine commands <machine_id>`; a command not listed there is not available on that machine.
+- Safety checks depend on the machine and command: read the command's `safety` entry in the same output. If it has one, follow its `requires` and `forbidden_when`; with `confirm: true` the command prompts, so get the operator's approval, then pass `--yes`. If it has none, just run it.
+- `RUN_ID_MISMATCH` means another run is active on the machine and the command did not run. Do not end that run; ask its operator, or wait.
+- For an experiment, or several commands that belong together, use a protocol instead.
 
 ## Emergency stop
 

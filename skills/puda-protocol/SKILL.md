@@ -11,7 +11,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 
 - **Default:** create or reuse an appropriate protocol, validate it, then execute it with `puda protocol run`.
 - **Manual-control exception:** use `puda machine start`, `puda machine run`, and `puda machine end` (see **puda-manual-ui**) only when the operator specifically requests interactive manual control.
-- **Single-command exception:** home a machine, or take one reading, with `puda machine run <machine_id> home` (no `--run-id`; see **puda**). It is a complete run by itself.
+- **Single-command exception:** run one standalone command, such as homing a machine or taking a reading, with `puda machine run <machine_id> <command>` (no `--run-id`; see **puda**). It is a complete run by itself.
 - Otherwise never use direct commands as a shortcut for routine execution or as a fallback after protocol failure; recover as described in [safety and execution](references/safety-and-execution.md#troubleshooting). Manual control must still honor advertised safety requirements and operator approval; failure does not authorize bypassing safety gates.
 - Read-only discovery, state inspection, and telemetry watching require neither a protocol nor a manual run lifecycle.
 
