@@ -145,7 +145,8 @@ def test_escaping_and_null_fields(command):
     command["response"]["code"] = None
     line = to_line("puda.first.cmd.response.queue", json.dumps(command).encode())
     assert "cmd_name=move\\ \\=\\ x\\,y" in line
-    assert "\n" not in line
+    # Telegraf rejects a line with an escaped newline; a quoted one is valid.
+    assert 'response_message="line1\nline2\\\\end"' in line
     assert "response_code=" not in line
     assert "username=ACME\\\\user " in line
 

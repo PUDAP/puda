@@ -4,6 +4,7 @@ Run in the logger image, where telegraf and Python 3.11 are available.
 No production credentials or database are used.
 """
 import http.server
+import json
 import pathlib
 import shutil
 import subprocess
@@ -64,6 +65,33 @@ class SlowWriteTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class ParseTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("telegraf"), "requires telegraf")
+    def test_telegraf_reads_back_the_text_the_subscriber_wrote(self):
+        from subscriber import field_value
+
+        text = 'START failed: "x"\r\nEND failed: C:\\new\\'
+        with tempfile.TemporaryDirectory() as tmp:
+            point = pathlib.Path(tmp) / "point.lp"
+            point.write_bytes(f"run_end error={field_value(text)} 1\nnext value=1i 1\n".encode())
+            conf = pathlib.Path(tmp) / "telegraf.conf"
+            conf.write_text(
+                "[agent]\n omit_hostname = true\n flush_interval = \"1s\"\n"
+                f'[[inputs.execd]]\n command = ["cat", "{point}"]\n'
+                ' restart_delay = "60s"\n data_format = "influx"\n'
+                '[[outputs.file]]\n files = ["stdout"]\n data_format = "json"\n'
+            )
+            result = subprocess.run(
+                ["timeout", "5", "telegraf", "--config", str(conf)],
+                capture_output=True, text=True, timeout=20,
+            )
+        points = {
+            point["name"]: point["fields"]
+            for point in (json.loads(line) for line in result.stdout.splitlines() if line.startswith("{"))
+        }
+        self.assertEqual(points, {"run_end": {"error": text}, "next": {"value": 1}}, result.stderr)
 
 
 if __name__ == "__main__":
