@@ -202,8 +202,6 @@ def field_value(value):
             '"'
             + value.replace("\\", "\\\\")
             .replace('"', '\\"')
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
             + '"'
         )
     if isinstance(value, bool):
