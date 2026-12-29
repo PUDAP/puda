@@ -79,7 +79,7 @@ class ParseTest(unittest.TestCase):
             conf = pathlib.Path(tmp) / "telegraf.conf"
             conf.write_text(
                 "[agent]\n omit_hostname = true\n flush_interval = \"1s\"\n"
-                f'[[inputs.execd]]\n command = ["cat", "{point}"]\n'
+                f'[[inputs.execd]]\n command = ["sh", "-c", "cat {point}; sleep 60"]\n'
                 ' restart_delay = "60s"\n data_format = "influx"\n'
                 '[[outputs.file]]\n files = ["stdout"]\n data_format = "json"\n'
             )
