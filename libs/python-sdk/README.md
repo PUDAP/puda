@@ -337,7 +337,7 @@ def scan(self, start: float, end: float) -> dict:
 
 #### Telemetry streams
 
-Mark a driver method with `@tlm_stream(interval=...)` to publish its return value as a telemetry stream. `EdgeRunner` calls the method every `interval` seconds, in a worker thread as it does for commands, and publishes the result to `puda.<machine_id>.tlm.stream.<name>`. Each stream runs at its own rate and can run at the same time as a command.
+Mark a driver method with `@tlm_stream(interval=...)` to publish its return value as a telemetry stream. `EdgeRunner` calls the method every `interval` seconds (default 1), in a worker thread as it does for commands, and publishes the result to `puda.<machine_id>.tlm.stream.<name>`. Each stream runs at its own rate and can run at the same time as a command.
 
 ```python
 from puda import command, tlm_stream

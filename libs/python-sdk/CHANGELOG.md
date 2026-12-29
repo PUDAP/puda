@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Changed
+
+- `@tlm_stream()` without an `interval` samples every second; `interval` was required.
+
 ## [0.2.0rc4] - 2026-12-29
 
 ### Added
