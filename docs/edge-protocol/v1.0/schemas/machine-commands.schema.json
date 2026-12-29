@@ -166,6 +166,14 @@
             "type": "string"
           },
           "description": "What the data can be used for."
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^([A-Za-z0-9_-]|\\{[A-Za-z0-9_]+\\})+$",
+          "description": "Optional. Telemetry stream (tlm.stream.<name>) that carries this data while the command runs; {parameter} stands for the value of that command parameter."
         }
       }
     },

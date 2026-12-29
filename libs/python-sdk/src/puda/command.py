@@ -25,9 +25,12 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
+
+from .tlm_stream import validate_tlm_stream_name
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +94,15 @@ class CommandData:
     summary: str
     format: str | None = None
     uses: tuple[str, ...] = ()
+    stream: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"summary": self.summary, "format": self.format, "uses": list(self.uses)}
+        return {
+            "summary": self.summary,
+            "format": self.format,
+            "uses": list(self.uses),
+            "stream": self.stream,
+        }
 
 
 def command(func: F) -> F:
@@ -156,17 +165,30 @@ def safety(
     return decorator
 
 
+def _validate_stream_template(stream: str, func: Any) -> None:
+    if not isinstance(stream, str):
+        raise TypeError("@data stream must be a string")
+    unknown = set(re.findall(r"{(\w+)}", stream)) - set(inspect.signature(func).parameters)
+    if unknown:
+        raise ValueError(f"@data stream {stream!r} names unknown parameters: {', '.join(sorted(unknown))}")
+    validate_tlm_stream_name(re.sub(r"{\w+}", "x", stream))
+
+
 def data(
     *,
     summary: str,
     format: str | None = None,
     uses: Sequence[str] | None = None,
+    stream: str | None = None,
 ) -> Callable[[F], F]:
     """Describe the data a ``@command`` method produces.
 
     ``summary`` says what the data is and means, ``format`` names its form
     (free text, e.g. ``csv``, ``png``, ``xy``, ``mpr``, ``json``), and
-    ``uses`` lists what it can be used for. All fields are keyword-only.
+    ``uses`` lists what it can be used for. ``stream`` names the telemetry
+    stream on which the command publishes this data while it runs (see
+    ``publish_stream``); ``{parameter}`` stands for the value of one of the
+    command's parameters, e.g. ``ch{channel}``. All fields are keyword-only.
     """
     if not isinstance(summary, str) or not summary.strip():
         raise ValueError("@data requires a non-empty summary")
@@ -179,9 +201,12 @@ def data(
         summary=summary.strip(),
         format=(format or "").strip() or None,
         uses=tuple(uses or ()),
+        stream=stream,
     )
 
     def decorator(func: F) -> F:
+        if stream is not None:
+            _validate_stream_template(stream, func)
         setattr(func, _DATA_ATTR, meta)
         return func
 

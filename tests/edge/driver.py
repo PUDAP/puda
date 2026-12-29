@@ -15,7 +15,7 @@ Command coverage of ``Driver``:
 - no safety: readbacks and primitive round-trips
 - safety, ``confirm=False``: ``set_heater``
 - safety, ``confirm=True``: ``move_to``
-- data: ``get_position`` (also a telemetry stream)
+- data: ``get_position`` (also a telemetry stream), ``record`` (live on ``ch{channel}``)
 - slow: ``hold`` (stopped by estop and abort), ``stuck`` (ignores both, like
   a hung hardware call), ``wait`` (plain sleep)
 - errors: ``fail``
@@ -33,7 +33,7 @@ import threading
 import time
 from typing import Any, Dict
 
-from puda import command, data, hook, machine_state, safety, tlm_stream
+from puda import command, data, hook, machine_state, publish_stream, safety, tlm_stream
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,32 @@ class Driver:
             dict[str, float]: Keys x, y, z
         """
         return dict(self._position)
+
+    @command
+    @data(
+        summary="Simulated voltage (V) vs time (s).",
+        format="json",
+        uses=["Following a measurement while it runs"],
+        stream="ch{channel}",
+    )
+    def record(self, channel: int, points: int, interval: float = 0.05) -> dict:
+        """
+        Record simulated points and publish each one live.
+
+        Args:
+            channel: Channel number, which also names the stream
+            points: Number of points
+            interval: Seconds between points
+
+        Returns:
+            dict: rows, every [time, voltage] point
+        """
+        rows = []
+        for index in range(points):
+            rows.append([round(index * interval, 6), index / 10])
+            publish_stream(f"ch{channel}", {"rows": rows[-1:]})
+            time.sleep(interval)
+        return {"rows": rows}
 
     @command
     def get_status(self) -> dict:

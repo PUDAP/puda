@@ -118,6 +118,8 @@ Without `abort`, `end --abort` still ends the run, but the running command conti
 
 Commands that return measurements, images or files can now declare what that data means with the new [`@data` decorator](./setup/integrating-a-new-machine#data-decorator). Agents read it with `puda machine data <machine_id>`. Nothing breaks without it.
 
+A long command can also publish its data while it runs, with `publish_stream` and `@data(stream=...)`. See [Live data of a command](./setup/integrating-a-new-machine#live-data-of-a-command).
+
 ### Redeploy
 
 Rebuild and restart each edge, or deploy with `puda machine update` after the driver changes. On startup the edge logs its remote commands and lifecycle hooks. Check that every hook you expect is in that line.

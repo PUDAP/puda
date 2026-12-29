@@ -356,13 +356,14 @@ Attach `@data` to a `@command` method that produces data, such as a measurement,
 
 `@data` is published in the command catalog as the optional `data` field of that command. It does not change dispatch, and `@data` without `@command` is ignored.
 
-All three fields are keyword-only:
+All fields are keyword-only:
 
 | Field | Type | Required | Role |
 |---|---|---|---|
 | `summary` | `str` | yes | What the data is and means. Name the quantities and their units. |
 | `format` | `str` | no | Free-text form of the data, such as `csv`, `png`, `xy`, `mpr` or `json` |
 | `uses` | `list[str]` | no | What the data can be used for, one short phrase each |
+| `stream` | `str` | no | Telemetry stream with this data while the command runs, see [Live data of a command](#live-data-of-a-command) |
 
 ```python title="driver.py"
 from puda import command, data
@@ -399,7 +400,7 @@ puda machine data <machine_id>
 puda machine data <machine_id> --command run_cv
 ```
 
-For the test edge's `get_position`, which is a command, a `@data` source and a [telemetry stream](#telemetry-streams):
+For the test edge's `get_position` (`--command get_position`), which is a command, a `@data` source and a [telemetry stream](#telemetry-streams):
 
 ```json
 {
@@ -411,7 +412,8 @@ For the test edge's `get_position`, which is a command, a `@data` source and a [
       "format": "json",
       "uses": [
         "Checking the machine reached a target before the next step"
-      ]
+      ],
+      "stream": null
     }
   ]
 }
@@ -501,6 +503,41 @@ How stream methods run:
 - Cache the latest reading on the driver, such as `self._position`, so the [`@machine_state`](#machine-state) method can include it without touching the device.
 
 For data that arrives as events from a driver thread rather than on a fixed schedule, call `edge_nats_client.publish_tlm_stream_threadsafe("<name>", data)`.
+
+### Live data of a command
+
+A command that takes long can publish its data while it runs, so that people and agents can follow it:
+
+```python title="driver.py"
+from puda import command, data, publish_stream
+
+@command
+@data(
+    summary="Voltage (V) and current (mA) vs time (s) of one channel.",
+    format="json",
+    stream="ch{channel}",
+)
+def record(self, channel: int, duration: float) -> dict:
+    """Record one channel."""
+    rows = []
+    for batch in self._read_batches(channel, duration):
+        rows += batch
+        publish_stream(f"ch{channel}", {"rows": batch})
+    return {"rows": rows}
+```
+
+- `publish_stream(name, data)` publishes to `puda.<machine_id>.tlm.stream.<name>`. The edge adds `run_id`, `command_id` and `command` to each sample, so clients can match it to the command.
+- Name the stream in `@data(stream=...)`. `{channel}` stands for the value of the command's `channel` parameter. `puda machine data` then shows the subject to watch.
+- Samples can be lost. Still return the complete result.
+- Publish batches a few times per second, not one message per point: loggers store every sample.
+- Call it in the thread that runs the command. In a thread the driver starts itself it does nothing, unless you start that thread with `contextvars.copy_context().run`. Outside an edge, for example in a unit test, it also does nothing.
+
+To follow a measurement on channel 1, start watching before the command, because samples are not kept:
+
+```bash
+puda machine data <machine_id> --command record
+puda machine watch puda.<machine_id>.tlm.stream.ch1
+```
 
 ## Machine state
 

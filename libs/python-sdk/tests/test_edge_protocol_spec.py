@@ -181,8 +181,8 @@ class _Driver:
         return {}
 
     @command
-    @data(summary="Top-down image of the deck.")
-    def capture(self) -> dict:
+    @data(summary="Top-down image of the deck.", stream="deck{slot}")
+    def capture(self, slot: int) -> dict:
         """Capture an image."""
         return {}
 
@@ -204,10 +204,10 @@ def test_sdk_catalog_matches_spec():
         "forbidden_when": "Lid open.", "confirm": True,
     }
     assert by_name["heat"]["data"] == {
-        "summary": "Plate temperature log.", "format": "csv", "uses": ["Thermal profile"],
+        "summary": "Plate temperature log.", "format": "csv", "uses": ["Thermal profile"], "stream": None,
     }
     assert by_name["capture"]["data"] == {
-        "summary": "Top-down image of the deck.", "format": None, "uses": [],
+        "summary": "Top-down image of the deck.", "format": None, "uses": [], "stream": "deck{slot}",
     }
     assert by_name["move_to"]["safety"] is None and by_name["move_to"]["data"] is None
 

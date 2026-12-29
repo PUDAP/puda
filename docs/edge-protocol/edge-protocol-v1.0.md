@@ -443,7 +443,7 @@ The catalog is put once per connect to KV `MACHINE_COMMANDS`, key `<id>` ([schem
 - Each `catalog` entry MUST contain `name`, `signature`, `doc` and `safety`. `doc` and `safety` MAY be `null` but MUST be present; the CLI rejects entries missing them.
 - A non-null `safety` MUST contain all five fields. `summary` is a non-empty string, `hazards` is an array, and `confirm` is a boolean.
 - `confirm: true` makes the CLI ask the operator before sending the command. It is advisory metadata and does not change edge dispatch.
-- An entry MAY contain `data`, describing what the command produces (`@data`). A non-null `data` MUST contain `summary` (non-empty string), `format` (free-text string such as `csv`, `png`, `xy`, or `null`) and `uses` (array of strings). Clients treat a missing `data` as `null`; agents read it through `puda machine data`.
+- An entry MAY contain `data`, describing what the command produces (`@data`). A non-null `data` MUST contain `summary` (non-empty string), `format` (free-text string such as `csv`, `png`, `xy`, or `null`) and `uses` (array of strings). Clients treat a missing `data` as `null`; agents read it through `puda machine data`. It MAY contain `stream`, the name of the telemetry stream that carries this data while the command runs (§12), or `null`. `{parameter}` in it stands for the value of that parameter of the command: with `ch{channel}`, a command sent with `"channel": 1` publishes on `tlm.stream.ch1`.
 - `hooks` MUST list the lifecycle hooks the edge implements (§11.2), sorted, and MAY be empty. Clients treat a missing `hooks` field as unknown; SDK 0.0.23 and older do not send it.
 - Lifecycle hooks MUST NOT appear in `catalog` or `commands`. `home` is an ordinary command.
 
@@ -497,6 +497,8 @@ All of these use core NATS, fire-and-forget, and are sealed when E2E is enabled.
 | `evt.media` | `{"timestamp","media_url","media_type",…}` | After uploading media. |
 
 Telemetry samples MUST use the `{timestamp, data}` wrapper.
+
+A command MAY publish its data on a stream while it runs. Each sample's `data` then MUST contain `run_id`, `command_id` (`null` if the command had none) and `command`, the command's name, so that clients can match it to the command. The stream SHOULD be named in the command's `data.stream` (§11.1), and need not be in the pong before its first sample. Samples can be lost, so the command's response MUST still carry the complete result.
 
 > **Observed.** In the capture, heartbeat and health both had a median interval of 5.04 s, and `pos` (declared at 3 s) had 3.00 s.
 
@@ -688,6 +690,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | Unreleased |
 | E-11 | §8.1, §8.4: queued commands carry an optional client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique: the reference CLI's `machine run` always sent step 1, so two commands of one run waiting at once took each other's result. Edges that echo header fields (E-5) need no change; the field MUST NOT be required. | Unreleased |
 | E-12 | §8.6, §9.6, §11.2: every lifecycle hook is optional, so `estop` without a hardware stop answers `success` with `data: {"hardware_stop": false}`, not the error `ESTOP_NOT_SUPPORTED`. The latch is unchanged. Clients MUST still accept the old code. | Unreleased |
+| E-13 | §11.1, §12: a command can publish its data live. Adds the optional catalog field `data.stream` and the sample fields that name the command. Edges and clients without it are unaffected. | Unreleased |
 
 ---
 

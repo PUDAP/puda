@@ -43,7 +43,8 @@ def test_discovery(e2e) -> None:
     assert "confirm: true" in move_to and "hazards: collision" in move_to
 
     data = cli("machine", "data", m).json["data"]
-    assert [(d["command"], d["format"]) for d in data] == [("get_position", "json")]
+    assert [(d["command"], d["format"], d["stream"]) for d in data] == [
+        ("get_position", "json", None), ("record", "json", f"puda.{m}.tlm.stream.ch{{channel}}")]
 
     state = cli.state(m)
     assert (state["state"], state["run_id"], state["homed"]) == ("idle", None, False)
@@ -87,6 +88,33 @@ def test_protocol_version_advisory(e2e) -> None:
     run = cli("machine", "run", m, "echo", '{"message":"still runs"}', "--run-id", "advisory")
     assert run.json["results"][0]["data"] == {"message": "still runs"}
     assert WARNING not in run.err
+
+
+def test_command_publishes_its_data_live(e2e) -> None:
+    cli = e2e.cli
+    m = e2e.edge().machine_id
+    subject = cli("machine", "data", m, "--command", "record").json["data"][0]["stream"].replace("{channel}", "2")
+    watch = cli.start("machine", "watch", subject)
+    # Watch prints nothing until a sample arrives: record until it does, then measure.
+    wait_until(lambda: cli("machine", "run", m, "record", '{"channel":2,"points":1}') and watch.out(), 20,
+               "machine watch to be subscribed")
+    done = cli("machine", "run", m, "record", '{"channel":2,"points":5}').json
+    rows = done["results"][0]["data"]["rows"]
+    assert len(rows) == 5
+
+    def samples() -> list[dict]:
+        events = [json.loads(line) for line in watch.out().splitlines() if line.endswith("}")]
+        return [d | {"at": e["data"]["timestamp"]} for e in events
+                if (d := e["data"]["data"])["run_id"] == done["run_id"]]
+
+    live = wait_until(lambda: len(s := samples()) == 5 and s, 10, "every live sample")
+    assert [row for sample in live for row in sample["rows"]] == rows
+    assert {sample["command"] for sample in live} == {"record"}
+    ids = {sample["command_id"] for sample in live}
+    assert len(ids) == 1 and None not in ids
+    # Sent one by one while the command ran, not together at its end.
+    assert len({sample["at"] for sample in live}) == 5
+    watch.popen.terminate()
 
 
 def test_single_commands(e2e) -> None:

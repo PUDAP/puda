@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Added
+
+- `publish_stream(name, data)` publishes live data of the running command on `tlm.stream.<name>`, with its `run_id`, `command_id` and `command` added. `@data(stream=...)` names that stream in the catalog, e.g. `ch{channel}` with the value of the command's `channel` parameter (E-13).
+
 ## [0.2.0rc3] - 2026-12-22
 
 ### Changed
