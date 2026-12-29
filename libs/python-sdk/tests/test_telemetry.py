@@ -8,9 +8,9 @@ import threading
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from puda import command, tlm_stream
+from puda import command, publish_stream, tlm_stream
 from puda.edge_nats_client import EdgeNatsClient
-from puda.edge_runner import EdgeRunner
+from puda.edge_runner import EdgeRunner, _execute_handler
 
 
 class Driver:
@@ -95,6 +95,26 @@ class TlmStreamTests(unittest.IsolatedAsyncioTestCase):
         thread.join()
         self.assertTrue(await asyncio.wrap_future(futures[0]))
         client._publish.assert_awaited_with("puda.test-1.tlm.stream.w", {"data": {"g": 2}})
+
+
+class CommandStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_running_command_publishes(self):
+        sent = []
+
+        def record(channel):
+            publish_stream(f"ch{channel}", {"rows": [1]})
+            thread = threading.Thread(target=publish_stream, args=("other", {}))  # not the command's thread
+            thread.start()
+            thread.join()
+            return channel
+
+        publish = lambda name, data: sent.append((name, data))
+        self.assertEqual(await _execute_handler(record, {"channel": 3}, publish=publish), 3)
+        self.assertEqual(await _execute_handler(record, {"channel": 4}), 4)  # no publisher
+        publish_stream("ch1", {})  # outside an edge
+        self.assertEqual(sent, [("ch3", {"rows": [1]})])
+        with self.assertRaises(ValueError):
+            publish_stream("a.b", {})
 
 
 if __name__ == "__main__":

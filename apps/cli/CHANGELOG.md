@@ -1,5 +1,13 @@
 # PUDA CLI changelog
 
+## 0.2.0-rc6 — 2026-12-29 (prerelease)
+
+Pairs with Python SDK 0.2.0rc4.
+
+### Added
+
+- `puda machine data` shows `stream`: the subject on which a command publishes its data live while it runs, or null. Watch it with `puda machine watch`. ([#93](https://github.com/PUDAP/puda/pull/93))
+
 ## 0.2.0-rc5 — 2026-12-22 (prerelease)
 
 Pairs with Python SDK 0.2.0rc3.

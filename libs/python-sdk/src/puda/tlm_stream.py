@@ -6,12 +6,15 @@ Returning ``None`` skips that sample. Streams are advertised in the ping
 reply as ``tlm_streams`` so ``puda machine info`` can list them.
 
 A method may be both a ``@command`` and a ``@tlm_stream``.
+
+A command publishes its own live data with :func:`publish_stream`.
 """
 from __future__ import annotations
 
 import inspect
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -19,6 +22,28 @@ _TLM_STREAM_ATTR = "__puda_tlm_stream__"
 _NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 F = TypeVar("F")
+
+# Set by the edge for the thread that runs a command.
+_command_publisher: ContextVar[Callable[[str, dict[str, Any]], Any] | None] = ContextVar(
+    "puda_command_publisher", default=None
+)
+
+
+def publish_stream(name: str, data: dict[str, Any]) -> None:
+    """Publish live data of the running command on ``puda.{machine_id}.tlm.stream.{name}``.
+
+    Call it from a ``@command`` method, or from code that method calls in the
+    same thread. The edge adds ``run_id``, ``command_id`` (``None`` if the client
+    sent none) and ``command``, the command's name, to *data*. It returns at once
+    and a sample that cannot be sent is lost, so the command still returns its
+    complete result. Outside an edge it does nothing.
+
+    Name the stream in ``@data(stream=...)`` so that clients can find it.
+    """
+    validate_tlm_stream_name(name)
+    publish = _command_publisher.get()
+    if publish is not None:
+        publish(name, data)
 
 
 @dataclass(frozen=True)

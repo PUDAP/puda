@@ -1,6 +1,6 @@
 # Python edge template
 
-Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc3`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
+Template for a machine edge service in Python. It ships with each PUDA release and pins the Python SDK of that release (`puda==0.2.0rc4`, PUDA Edge Protocol 1.0). Use this to scaffold a new machine integration.
 
 Copy it into `edges/<machine_id>/` of your deployment monorepo as plain files, from the PUDA release your deployment runs (`<version>` from `puda --version`; use `main` for a development build):
 
@@ -12,7 +12,7 @@ https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge/python/<f
 Copy every file listed under [Files](#files). On Linux or macOS, one command does it:
 
 ```bash
-V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
+V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc6
 mkdir -p edges/<machine_id>
 curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
   | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python"
@@ -66,13 +66,14 @@ Search the repo for every `TODO` marker and resolve each one — typically renam
 
 Add the machine driver source in `driver.py`. The driver must expose a class that `puda.EdgeRunner` can wrap.
 
-- `pyproject.toml` pins the PUDA Python SDK released with this template (`puda==0.2.0rc3`). Add other hardware dependencies as needed.
+- `pyproject.toml` pins the PUDA Python SDK released with this template (`puda==0.2.0rc4`). Add other hardware dependencies as needed.
 - Put a one-sentence summary in the **class docstring**. `puda machine list` and `puda machine info` show that first paragraph as `description`, followed by `MACHINE_DESCRIPTION` from `.env` if set.
 - Decorate every remotely callable method with `@command`. Undecorated methods are not advertised or callable. A driver with no `@command` methods fails at startup.
 - Parameters should be JSON primitives (`str`, `int`, `float`, `bool`, `dict`, `list`) rather than custom class instances.
 - Keep helpers private (`_name`). Raise on hardware failure. Returning `False` is still a successful PUDA response (`{"result": false}`).
 - Attach `@safety` to commands that can cause harm. It is published in the catalog; it does not block edge dispatch, so enforce hard preconditions in the method body by raising. See `move_to` in `driver.py` (`confirm=True` so the agent prompts the operator before the move). Omit `@safety` on read-only commands.
 - Add `@data(summary=..., format=..., uses=[...])` under `@command` on commands that return measurement data, such as a mass, a voltammogram or a spectrum: what the data means (with units), its form, and what it can be used for. Agents read it with `puda machine data <MACHINE_ID>`. The example `get_mass` shows it; remove it if the machine has no balance.
+  - A command that takes long can publish its data while it runs: call `publish_stream("<name>", {...})` from `puda` and name the stream in `@data(stream="<name>")`.
 - Mark methods that return live readings with `@tlm_stream(interval=...)`, e.g. position, weight, or temperature. `EdgeRunner` calls each one every `interval` seconds in a separate worker thread and publishes the returned dict to `puda.<MACHINE_ID>.tlm.stream.<name>`. Streams can run at the same time as commands. Return `None` to skip a sample. Remove the example `get_position` stream if the machine has no position.
 - Return machine-level state (homed flag, loaded labware, current mode) from the `@machine_state` method. Its dict is merged into every MACHINE_STATE update read by `puda machine state`. At most one method may be marked.
   - It is called on each state change (startup, command start and end, errors, shutdown), not on a timer, so values that change outside commands belong in a `@tlm_stream`.

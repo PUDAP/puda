@@ -3,7 +3,7 @@ from . import models
 
 from .constants import PROTOCOL_VERSION
 from .command import LIFECYCLE_HOOKS, LifecycleHookError, command, data, hook, safety
-from .tlm_stream import tlm_stream
+from .tlm_stream import publish_stream, tlm_stream
 from .machine_state import machine_state
 from .edge_nats_client import EdgeNatsClient
 from .edge_runner import EdgeRunner
@@ -21,6 +21,7 @@ __all__ = [
     "LifecycleHookError",
     "PROTOCOL_VERSION",
     "tlm_stream",
+    "publish_stream",
     "machine_state",
     "EdgeNatsClient",
     "EdgeRunner",

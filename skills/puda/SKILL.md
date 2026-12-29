@@ -42,6 +42,7 @@ puda machine run <machine_id> home
 Run it from the project root, one machine per call. Without `--run-id`, this one call starts a run, runs the command and ends the run; do not call `machine start` or `machine end` around it, and do not write a protocol for it. `results[0].status` is `ok` when the command finished, `results[0].data` holds its return value, and `run_id` identifies the run.
 
 - Take the command name and parameters from `puda machine commands <machine_id>`; a command not listed there is not available on that machine.
+- Before a command that takes long, check `puda machine data <machine_id> --command <name>`. If `stream` is not null, the command publishes its data there while it runs: replace `{parameter}` in it with the value you will pass, start `puda machine watch <subject>` in the background, then run the command. Each line has the sample under `data.data`; pick those of your run by its `run_id`. Samples can be lost, so use the command's result as the complete data.
 - Safety checks depend on the machine and command: read the command's `safety` entry in the same output. If it has one, follow its `requires` and `forbidden_when`; with `confirm: true` the command prompts, so get the operator's approval, then pass `--yes`. If it has none, just run it.
 - `RUN_ID_MISMATCH` means another run is active on the machine and the command did not run. Do not end that run; ask its operator, or wait.
 - For an experiment, or several commands that belong together, use a protocol instead.

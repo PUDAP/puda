@@ -15,6 +15,7 @@ type machineDataEntry struct {
 	Summary string   `json:"summary"`
 	Format  *string  `json:"format"`
 	Uses    []string `json:"uses"`
+	Stream  *string  `json:"stream"`
 }
 
 var machineDataCmd = &cobra.Command{
@@ -24,6 +25,11 @@ var machineDataCmd = &cobra.Command{
 in the edge driver: what the data means (summary), its format (e.g. csv, png,
 xy, mpr) and what it can be used for (uses). Commands without @data are
 omitted.
+
+stream is the subject on which the command also publishes this data live while
+it runs, or null. Replace a {parameter} in it with the value you pass to the
+command, and start puda machine watch on it before the command: samples are not
+kept. The command's result is still the complete data.
 
 Use --command to show one or more commands by name (comma-separated).
 
@@ -41,7 +47,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		entries, err := machineDataEntries(payload.Catalog, machineDataCommandName)
+		entries, err := machineDataEntries(args[0], payload.Catalog, machineDataCommandName)
 		if err != nil {
 			return err
 		}
@@ -61,9 +67,9 @@ func init() {
 	machineCmd.AddCommand(machineDataCmd)
 }
 
-// machineDataEntries returns the @data of catalog commands, optionally only
+// machineDataEntries returns the @data of a machine's catalog commands, optionally only
 // for the comma-separated names in namesSpec.
-func machineDataEntries(catalog []pudanats.MachineCommand, namesSpec string) ([]machineDataEntry, error) {
+func machineDataEntries(machineID string, catalog []pudanats.MachineCommand, namesSpec string) ([]machineDataEntry, error) {
 	byName := make(map[string]pudanats.MachineCommand, len(catalog))
 	for _, c := range catalog {
 		byName[c.Name] = c
@@ -88,7 +94,12 @@ func machineDataEntries(catalog []pudanats.MachineCommand, namesSpec string) ([]
 		if uses == nil {
 			uses = []string{}
 		}
-		entries = append(entries, machineDataEntry{c.Name, c.Data.Summary, c.Data.Format, uses})
+		stream := c.Data.Stream
+		if stream != nil {
+			subject := pudanats.TlmStreamSubject(machineID, *stream)
+			stream = &subject
+		}
+		entries = append(entries, machineDataEntry{c.Name, c.Data.Summary, c.Data.Format, uses, stream})
 	}
 	return entries, nil
 }
@@ -108,6 +119,9 @@ func formatMachineData(entries []machineDataEntry) string {
 		}
 		if len(e.Uses) > 0 {
 			fmt.Fprintf(&b, "    uses: %s\n", strings.Join(e.Uses, "; "))
+		}
+		if e.Stream != nil {
+			fmt.Fprintf(&b, "    stream: %s\n", *e.Stream)
 		}
 	}
 	return b.String()

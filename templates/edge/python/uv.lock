@@ -146,7 +146,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "puda", specifier = "==0.2.0rc3" },
+    { name = "puda", specifier = "==0.2.0rc4" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pydantic-settings", specifier = ">=2.12.0" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
@@ -185,7 +185,7 @@ wheels = [
 
 [[package]]
 name = "puda"
-version = "0.2.0rc3"
+version = "0.2.0rc4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -193,9 +193,9 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/5d/baaa95da38064ab05bcef7d45a3873fdecac6ec93e3ee9b9f46e52e50d66/puda-0.2.0rc3.tar.gz", hash = "sha256:63455dfe5536e08168df964709d270293cfd0e18ddedf8d09cfd5aedaca6116c", size = 78598, upload-time = "2026-12-22T09:00:46.897Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/58/778743a8be963d0025f8803fee2c74cd0e48ade752d2de0154d1af176e81/puda-0.2.0rc4.tar.gz", hash = "sha256:f02d50a073b80ef201cd67bb0a351f4ae59a27b3f9e6842e0d2ce08373dbbaf4", size = 80587, upload-time = "2026-12-29T07:05:57.683Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/ac/0ce090988463d3991fe173436433768b499a50021ac55c7866489f34da34/puda-0.2.0rc3-py3-none-any.whl", hash = "sha256:8e51277b8ae4f12ab404bb0b3c81fa1809e831291b1e31e0c855bcba3439b46c", size = 69509, upload-time = "2026-12-22T09:00:45.058Z" },
+    { url = "https://files.pythonhosted.org/packages/34/b0/8c93db7439b932c4c43423e786b5dd1740716b2e9f80bb1300c4f4a04280/puda-0.2.0rc4-py3-none-any.whl", hash = "sha256:b61c4ccef64f31d8f297aae151cbadcce875373b666694396c1e93fcf9258788", size = 70920, upload-time = "2026-12-29T07:05:56.407Z" },
 ]
 
 [[package]]

@@ -327,7 +327,7 @@ def scan(self, start: float, end: float) -> dict:
     ...
 ```
 
-`summary` (required), `format` (free text, e.g. `csv`, `png`, `xy`) and `uses` (list) are the only `@data` fields, and they are keyword-only.
+`summary` (required), `format` (free text, e.g. `csv`, `png`, `xy`), `uses` (list) and `stream` (see [Live data of a command](#live-data-of-a-command)) are the only `@data` fields, and they are keyword-only.
 
 **Failure semantics:** Command handlers must raise an exception to indicate failure. Returning `False` (or any other value) is still a successful PUDA response. A `False` return is serialized as:
 
@@ -359,6 +359,34 @@ def get_position(self) -> dict[str, float]:
 - Subscribe to `puda.<machine_id>.tlm.stream.>` for every stream on a machine.
 
 For data that arrives as events from a driver thread rather than on a fixed schedule, call `nats_client.publish_tlm_stream_threadsafe("<name>", data)`.
+
+##### Live data of a command
+
+A command that takes long can publish its data while it runs, so that people and agents can follow it:
+
+```python
+from puda import command, data, publish_stream
+
+@command
+@data(
+    summary="Voltage (V) and current (mA) vs time (s) of one channel.",
+    format="json",
+    stream="ch{channel}",
+)
+def record(self, channel: int, duration: float) -> dict:
+    """Record one channel."""
+    rows = []
+    for batch in self._read_batches(channel, duration):
+        rows += batch
+        publish_stream(f"ch{channel}", {"rows": batch})
+    return {"rows": rows}
+```
+
+- `publish_stream(name, data)` publishes to `puda.<machine_id>.tlm.stream.<name>`. The edge adds `run_id`, `command_id` and `command` to each sample, so clients can match it to the command.
+- Name the stream in `@data(stream=...)`. `{channel}` stands for the value of the command's `channel` parameter. `puda machine data` then shows the subject to watch.
+- Samples can be lost. Still return the complete result.
+- Publish batches a few times per second, not one message per point: loggers store every sample.
+- Call it in the thread that runs the command. In a thread the driver starts itself it does nothing, unless you start that thread with `contextvars.copy_context().run`. Outside an edge, for example in a unit test, it also does nothing.
 
 Health and named telemetry streams now use one wire envelope:
 

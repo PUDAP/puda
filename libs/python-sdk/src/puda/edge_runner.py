@@ -8,6 +8,7 @@ main.py stays minimal.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import logging
 import time
@@ -34,7 +35,7 @@ from .models import (
 )
 from .host_health import read_host_health
 from .machine_state import find_machine_state_handler
-from .tlm_stream import iter_tlm_stream_methods, tlm_stream_description
+from .tlm_stream import _command_publisher, iter_tlm_stream_methods, tlm_stream_description
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,7 @@ async def _execute_handler(
     params: dict | None,
     kwargs: dict | None = None,
     stop_reason: Callable[[], str | None] | None = None,
+    publish: Callable[[str, dict[str, Any]], Any] | None = None,
 ) -> Any:
     """
     Run a synchronous handler in a thread pool so the async wrapper can be cancelled.
@@ -148,7 +150,8 @@ async def _execute_handler(
     Spreads params as keyword arguments. If kwargs is provided, those are merged
     in (kwargs take precedence on key conflicts). *stop_reason* is checked in the
     same event-loop step that submits the call, so no estop or abort handled
-    before the submit can be missed (spec §9.6 step 1).
+    before the submit can be missed (spec §9.6 step 1). *publish* is what
+    ``publish_stream`` calls inside the handler.
     """
     params = params if isinstance(params, dict) else {}
     if kwargs:
@@ -156,7 +159,9 @@ async def _execute_handler(
     if stop_reason is not None and (reason := stop_reason()) is not None:
         raise _StoppedBeforeStart(reason)
     loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, lambda: handler(**params))
+    context = contextvars.copy_context()
+    context.run(_command_publisher.set, publish)
+    return await loop.run_in_executor(None, lambda: context.run(handler, **params))
 
 
 class EdgeRunner:
@@ -417,7 +422,9 @@ class EdgeRunner:
                 await self._publish_state(MachineState.ERROR, run_id)
                 return error_response
 
-            task = asyncio.create_task(_execute_handler(handler, params, kwargs, self._queued_stop_reason))
+            task = asyncio.create_task(_execute_handler(
+                handler, params, kwargs, self._queued_stop_reason, self._stream_publisher(message)
+            ))
             self.exec_state.set_current_task(task)
 
             try:
@@ -485,7 +492,9 @@ class EdgeRunner:
             )
             if error_response is not None:
                 return error_response
-            handler_result = await _execute_handler(handler, params, kwargs)
+            handler_result = await _execute_handler(
+                handler, params, kwargs, publish=self._stream_publisher(message)
+            )
             logger.info("Immediate command %s completed (run_id: %s)", command_name, run_id)
             return CommandResponse(
                 status=CommandResponseStatus.SUCCESS,
@@ -585,6 +594,15 @@ class EdgeRunner:
         """Why the queued command must not start now, or None."""
         commands = getattr(self.nats_client, "commands", None)
         return commands.queued_stop_reason() if commands is not None else None
+
+    def _stream_publisher(self, message: NATSMessage) -> Callable[[str, dict[str, Any]], Any]:
+        """What ``publish_stream`` does while the command of *message* runs."""
+        source = {
+            "run_id": message.header.run_id,
+            "command_id": (message.header.model_extra or {}).get("command_id"),
+            "command": message.command.name,
+        }
+        return lambda name, data: self.nats_client.publish_tlm_stream_threadsafe(name, {**data, **source})
 
     def _active_run_id(self) -> str | None:
         commands = getattr(self.nats_client, "commands", None)

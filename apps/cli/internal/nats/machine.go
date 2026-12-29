@@ -92,6 +92,14 @@ type MachineCommandData struct {
 	Summary string   `json:"summary"`
 	Format  *string  `json:"format"`
 	Uses    []string `json:"uses"`
+	// Stream names the telemetry stream with this data while the command runs;
+	// {parameter} stands for a parameter's value. Nil when there is none.
+	Stream *string `json:"stream,omitempty"`
+}
+
+// TlmStreamSubject returns the subject of a machine's telemetry stream.
+func TlmStreamSubject(machineID, stream string) string {
+	return fmt.Sprintf("puda.%s.tlm.stream.%s", strings.ReplaceAll(machineID, ".", "-"), stream)
 }
 
 // WatchEvent represents a single message from a machine (telemetry, event, or command).
