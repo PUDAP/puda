@@ -16,7 +16,7 @@ Raw file: https://raw.githubusercontent.com/PUDAP/puda/v<version>/templates/edge
 Files (15): .env.example, .gitignore, README.md, cua_client.py, driver.py, gui_driver.py, main.py, pyproject.toml, start_edge.bat, start_edge.sh, tests/test_coordinate_click.py, tests/test_driver.py, tests/test_lifecycle.py, tests/test_wait_for_element.py, uv.lock
 ```
 
-`<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc5`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Check that all listed files exist afterwards, including hidden ones.
+`<version>` is the PUDA CLI release the deployment runs (`puda --version`, e.g. `0.2.0-rc6`; the tag is `v<version>`). A development build prints `dev` or `dev-<sha>`: use `main` instead of `v<version>`. Check that all listed files exist afterwards, including hidden ones.
 
 Preserve the template's launchers, dependencies, and tests in the new machine project. Read Python and package requirements from the template's current `pyproject.toml` and lockfile. Follow its setup instructions; adapt project metadata and `.env.example` for the new instrument.
 

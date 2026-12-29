@@ -5,7 +5,7 @@ A template for PUDA edge services that integrate **any desktop instrument softwa
 | Layer | Technology | Role |
 |---|---|---|
 | GUI automation | [Hermes computer use](https://hermes-agent.nousresearch.com/docs/user-guide/features/computer-use) → `cua-driver` MCP | Capture the app and dispatch accessibility / keyboard / mouse actions |
-| PUDA integration | `puda==0.2.0rc3` `EdgeRunner` + NATS | Expose allowlisted commands and machine state to the PUDA platform |
+| PUDA integration | `puda==0.2.0rc4` `EdgeRunner` + NATS | Expose allowlisted commands and machine state to the PUDA platform |
 
 There is **no LLM**: screens are returned as raw base64 PNG, and the driver selects elements by exact, case-sensitive accessibility labels and optional roles.
 
@@ -131,7 +131,7 @@ The key file must be writable to persist key rotations. Leave both empty or
 commented out for plaintext `nats://` connections. Invalid configured files fail
 before connecting.
 
-The template pins the PUDA Python SDK released with it (`puda==0.2.0rc3`) from PyPI. Run `uv sync --locked` to install
+The template pins the PUDA Python SDK released with it (`puda==0.2.0rc4`) from PyPI. Run `uv sync --locked` to install
 the locked dependencies.
 
 ### Finding the TARGET_APP name
@@ -224,7 +224,7 @@ Matching considers enabled elements only. Missing or duplicate matches raise bef
    On Linux or macOS, one command does it; then install:
 
    ```bash
-   V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc5
+   V=$(puda --version | head -1)   # installed CLI version, e.g. 0.2.0-rc6
    mkdir -p edges/<machine_id>
    curl -fsSL "https://github.com/PUDAP/puda/archive/refs/tags/v$V.tar.gz" \
      | tar -xz --strip-components=4 -C edges/<machine_id> "puda-$V/templates/edge/python-gui"
