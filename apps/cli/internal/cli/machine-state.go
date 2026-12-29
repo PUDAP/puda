@@ -37,6 +37,7 @@ var machineStateCmd = &cobra.Command{
 When no machine IDs are provided, state is fetched for all online machines.
 Provide one or more machine IDs to get specific machine state.
 Machine IDs can be comma-separated, e.g. puda machine state first,biologic
+While a command runs, state is busy and running names it (name, run_id, step_number).
 Use --human for a text summary.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {

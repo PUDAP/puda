@@ -11,9 +11,11 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+## [0.2.0rc4] - 2026-12-29
+
 ### Added
 
-- `publish_stream(name, data)` publishes live data of the running command on `tlm.stream.<name>`, with its `run_id`, `command_id` and `command` added. `@data(stream=...)` names that stream in the catalog, e.g. `ch{channel}` with the value of the command's `channel` parameter (E-13).
+- `publish_stream(name, data)` publishes live data of the running command on `tlm.stream.<name>`, with its `run_id`, `command_id` and `command` added. `@data(stream=...)` names that stream in the catalog, e.g. `ch{channel}` with the value of the command's `channel` parameter (E-13). ([#93](https://github.com/PUDAP/puda/pull/93))
 
 ## [0.2.0rc3] - 2026-12-22
 
