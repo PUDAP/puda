@@ -134,7 +134,6 @@ class EdgeNatsClient:
     """
 
     HEARTBEAT_INTERVAL = 5.0  # seconds
-    POSITION_INTERVAL = 3.0  # seconds
 
     def __init__(
         self,
@@ -629,14 +628,6 @@ class EdgeNatsClient:
             logger.debug("Event loop not available, skipping tlm stream %s", name)
             return None
         return asyncio.run_coroutine_threadsafe(self.publish_tlm_stream(name, data), self._loop)
-
-    async def publish_position(self, coords: Dict[str, float]) -> bool:
-        """Publish position telemetry at most once every POSITION_INTERVAL seconds."""
-        if "pos" not in self._tlm_streams:
-            self.declare_tlm_stream(
-                "pos", self.POSITION_INTERVAL, "Machine position", throttle=True
-            )
-        return await self.publish_tlm_stream("pos", coords)
 
     async def publish_health(self, vitals: Dict[str, Any]) -> None:
         """Publish system health vitals (CPU, memory, temperature, etc.)."""

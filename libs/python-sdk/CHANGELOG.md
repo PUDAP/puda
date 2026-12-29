@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `EdgeNatsClient.publish_position()` and `POSITION_INTERVAL`. Mark the driver's position method `@tlm_stream(interval=3.0, name="pos")` instead; it publishes to the same `tlm.stream.pos` subject.
+
 ## [0.2.0rc4] - 2026-12-29
 
 ### Added
