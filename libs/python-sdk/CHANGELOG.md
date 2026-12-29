@@ -13,7 +13,7 @@ judge compatibility by that, not by package versions.
 
 ### Changed
 
-- `@tlm_stream()` without an `interval` samples every second; `interval` was required.
+- `@tlm_stream()` without an `interval` samples every second; `interval` was required. ([#97](https://github.com/PUDAP/puda/pull/97))
 
 ## [0.2.0rc4] - 2026-12-29
 
