@@ -207,8 +207,16 @@ func humanRunWatchRecord(record pudanats.RunWatchRecord) string {
 		var state map[string]any
 		_ = json.Unmarshal(record.Data, &state)
 		text := fmt.Sprintf("%s%s %s state=%v run_id=%v", prefix, record.MachineID, record.Type, state["state"], state["run_id"])
-		if running, ok := state["running"].(map[string]any); ok {
-			text += fmt.Sprintf(" running=step %v %v", running["step_number"], running["name"])
+		var commands []string
+		running, _ := state["running"].([]any)
+		for _, entry := range running {
+			if command, ok := entry.(map[string]any); ok {
+				params, _ := json.Marshal(command["params"])
+				commands = append(commands, fmt.Sprintf("step %v %v %s", command["step_number"], command["name"], params))
+			}
+		}
+		if len(commands) > 0 {
+			text += " running=" + strings.Join(commands, ", ")
 		}
 		if lastError, ok := state["last_error"]; ok && lastError != nil {
 			text += fmt.Sprintf(" last_error=%v", lastError)

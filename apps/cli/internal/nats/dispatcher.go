@@ -17,42 +17,24 @@ const (
 	responseConsumerTTL = 5 * time.Minute
 )
 
-type responseKey struct {
-	runID      string
-	stepNumber int
-	machineID  string
-}
-
-// waiter is one queued command waiting for its response.
-type waiter struct {
-	commandID string
-	key       responseKey
-	name      string
-	ch        chan *puda.NATSMessage
-}
-
 // ResponseDispatcher manages a single long-lived JetStream subscription on the
 // queue response stream and routes each response to the command that caused
-// it. A response is matched by the header.command_id the CLI set on the
-// command and the edge echoed (§8.4). Edges that do not echo it (SDK older
-// than 0.1.0rc2) are matched by (runID, stepNumber, machineID) and the command
-// name, oldest waiter first. Immediate commands do not use it: their replies
-// arrive on a request inbox.
+// it, by the header.command_id the CLI set on the command and the edge echoed
+// (§8.4). Immediate commands do not use it: their replies arrive on a request
+// inbox.
 type ResponseDispatcher struct {
 	js       nats.JetStreamContext
 	userID   string
 	mu       sync.Mutex
-	byID     map[string]*waiter
-	byKey    map[responseKey][]*waiter
+	waiting  map[string]chan *puda.NATSMessage // by command_id
 	queueSub *nats.Subscription
 }
 
 func NewResponseDispatcher(js nats.JetStreamContext, userID string) *ResponseDispatcher {
 	return &ResponseDispatcher{
-		js:     js,
-		userID: userID,
-		byID:   make(map[string]*waiter),
-		byKey:  make(map[responseKey][]*waiter),
+		js:      js,
+		userID:  userID,
+		waiting: make(map[string]chan *puda.NATSMessage),
 	}
 }
 
@@ -60,36 +42,14 @@ func NewResponseDispatcher(js nats.JetStreamContext, userID string) *ResponseDis
 // when no waiting command matches (another client's, or a stale response).
 func (d *ResponseDispatcher) route(response *puda.NATSMessage) bool {
 	d.mu.Lock()
-	var target *waiter
-	if id := response.Header.CommandID; id != "" {
-		target = d.byID[id]
-	} else {
-		var runID, name string
-		var stepNumber int
-		if response.Header.RunID != nil {
-			runID = *response.Header.RunID
-		}
-		if response.Command != nil {
-			stepNumber = response.Command.StepNumber
-			name = response.Command.Name
-		}
-		key := responseKey{runID: runID, stepNumber: stepNumber, machineID: response.Header.MachineID}
-		for _, w := range d.byKey[key] {
-			if w.name == name {
-				target = w
-				break
-			}
-		}
-	}
-	if target != nil {
-		d.removeLocked(target)
-	}
+	ch, ok := d.waiting[response.Header.CommandID]
+	delete(d.waiting, response.Header.CommandID)
 	d.mu.Unlock()
-	if target == nil {
+	if !ok {
 		return false
 	}
 	select {
-	case target.ch <- response:
+	case ch <- response:
 	default:
 	}
 	return true
@@ -137,42 +97,17 @@ func (d *ResponseDispatcher) Close() {
 }
 
 // Register returns a buffered channel that receives the response to the queued
-// command with this commandID (see route for edges that do not echo it).
-// Caller must defer Unregister.
-func (d *ResponseDispatcher) Register(commandID, runID string, stepNumber int, machineID, name string) <-chan *puda.NATSMessage {
-	w := &waiter{
-		commandID: commandID,
-		key:       responseKey{runID: runID, stepNumber: stepNumber, machineID: machineID},
-		name:      name,
-		ch:        make(chan *puda.NATSMessage, 1),
-	}
+// command with this commandID. Caller must defer Unregister.
+func (d *ResponseDispatcher) Register(commandID string) <-chan *puda.NATSMessage {
+	ch := make(chan *puda.NATSMessage, 1)
 	d.mu.Lock()
-	d.byID[commandID] = w
-	d.byKey[w.key] = append(d.byKey[w.key], w)
+	d.waiting[commandID] = ch
 	d.mu.Unlock()
-	return w.ch
+	return ch
 }
 
 func (d *ResponseDispatcher) Unregister(commandID string) {
 	d.mu.Lock()
-	if w, ok := d.byID[commandID]; ok {
-		d.removeLocked(w)
-	}
+	delete(d.waiting, commandID)
 	d.mu.Unlock()
-}
-
-func (d *ResponseDispatcher) removeLocked(w *waiter) {
-	delete(d.byID, w.commandID)
-	list := d.byKey[w.key]
-	for i, other := range list {
-		if other == w {
-			list = append(list[:i], list[i+1:]...)
-			break
-		}
-	}
-	if len(list) == 0 {
-		delete(d.byKey, w.key)
-	} else {
-		d.byKey[w.key] = list
-	}
 }

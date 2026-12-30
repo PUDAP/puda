@@ -132,7 +132,7 @@ The reference calls `STREAM.INFO` on the three command and response streams and 
 
 On every successful connect, and after every reconnect, an edge MUST:
 
-1. If E2E is configured, read `E2E_KEYRING/current` and adopt it (§13.5) **before** consuming commands. On process start, also read its own `MACHINE_STATE/<id>` before consuming commands or putting state: the `run_id` and `running` marker the previous process left there decide §9.2 rows 0b, 0c and 5. If the value cannot be read or opened, row 0c does not apply.
+1. If E2E is configured, read `E2E_KEYRING/current` and adopt it (§13.5) **before** consuming commands. On process start, also read its own `MACHINE_STATE/<id>` before consuming commands or putting state: the `run_id` and `running` marker the previous process left there decide §9.2 rows 0b, 0c and 5. If the value cannot be read or opened, or its `running` does not have the form of §10, row 0c does not apply.
 2. Subscribe to `puda.<id>.cmd.ping` and `puda.cmd.ping`.
 3. Subscribe to `puda.<id>.cmd.immediate` (§8.3) and bind the queue consumer (§8.2).
 4. Subscribe to `puda.<id>.update` if it supports updates.
@@ -157,7 +157,8 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
     "username": "puda",
     "machine_id": "proto-test",
     "run_id": "22222222-2222-4333-8444-555555555555",
-    "timestamp": "2026-11-23T13:25:24Z"
+    "timestamp": "2026-11-23T13:25:24Z",
+    "command_id": "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11"
   },
   "command": {
     "name": "echo",
@@ -169,7 +170,7 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 ```
 
 - `header.protocol_version` is required (§2).
-- `header.command_id` is optional and set by the client on queued commands: a UUID, new for each command and kept across publish retries. The edge echoes it like any header field, and clients match the response by it (§8.4; [command](v1.0/examples/command-queue-command-id.json), [response](v1.0/examples/response-queue-command-id.json), captured from SDK 0.1.0rc2+). The reference clients also send it as the JetStream `Nats-Msg-Id`, so a retried publish is not queued twice.
+- `header.command_id` is required on queued commands: a UUID set by the client, new for each command and kept across publish retries. The edge MUST refuse a queued command without it as a malformed envelope (§8.4, §9.2 row 1), and echoes it like any header field ([command](v1.0/examples/command-queue.json), [response](v1.0/examples/response-queue-success.json)). The reference clients also send it as the JetStream `Nats-Msg-Id`, so a retried publish is not queued twice. Immediate commands do not need it: the reply inbox matches the reply to its request.
 - `command.kwargs` is optional; the CLI omits it. Before dispatch the edge MUST merge `kwargs` over `params`, with `kwargs` winning on conflict.
 - `header.run_id` may be a UUID string, `null`, or the empty string. The CLI sends `""` for `pause`, `resume` and `reset` (observed in every capture of those commands).
 - `command.params` of an immediate verb carries its options. The only one defined is `end`'s `abort` (§9.3).
@@ -185,8 +186,8 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 | Config | `{"durable_name":"cmd_queue_<id>","filter_subject":"puda.<id>.cmd.queue","ack_policy":"explicit","deliver_policy":"all"}`. Server defaults apply: `ack_wait` 30 s, `max_deliver` −1. |
 
 - If the durable exists with a different `filter_subject`, `ack_policy` or `deliver_policy`, the edge MUST delete and recreate it. Otherwise it MUST reuse it, so a backlog survives restarts.
-- The edge MUST process queued commands **one at a time**, in delivery order. It MUST NOT request the next message until the current one is acked or terminated, and MUST NOT request one while paused (§9.4). The reference uses `{"batch":1,"expires":999900000}` in a loop. An embedded edge MAY use a longer `expires`, for example 30 s.
-- While a queued command runs longer than `ack_wait`, the edge MUST send `+WPI` (in progress) at an interval shorter than `ack_wait`. The reference sends it every 25 s.
+- The edge MUST start queued commands in delivery order, and run them **one at a time** unless both are concurrent (§8.7). It MUST NOT request the next message until the current one is acked, terminated or, if it is concurrent, started; and MUST NOT request one while paused (§9.4). The reference uses `{"batch":1,"expires":999900000}` in a loop. An embedded edge MAY use a longer `expires`, for example 30 s.
+- While a queued command runs, or is held (§8.7), longer than `ack_wait`, the edge MUST send `+WPI` (in progress) for it at an interval shorter than `ack_wait`. The reference sends it every 25 s.
 - Acknowledgements go to the delivered message's reply subject `$JS.ACK.COMMAND_QUEUE.cmd_queue_<id>.…`. An empty body and `+ACK` are equivalent. The reference sends an empty body for ack, `+TERM` for terminate, and `-NAK` (confirmed, §9.4) only for a message delivered at the instant of pausing.
 
 ### 8.3 Immediate requests
@@ -227,7 +228,7 @@ The response is the received message with these changes:
 
 Rules:
 
-- `header.run_id`, `header.machine_id`, `command.step_number` and `header.command_id` (when present) MUST be byte-identical to the request. Clients SHOULD set `header.command_id` on queued commands and match a response by it: the tuple `(run_id, step_number, machine_id)` is not unique when one run has several commands with the same step waiting at once. A response without `command_id` comes from an edge that does not echo it; clients then fall back to that tuple plus `command.name`. An empty-string `run_id` is a distinct key.
+- `header.run_id`, `header.machine_id`, `command.step_number` and, for a queued command, `header.command_id` MUST be byte-identical to the request. Clients MUST match the response to a queued command by `header.command_id`; run, step and machine together are not unique.
 - On error, `status` is `"error"`, and `code` (§8.6) and `message` are set.
 - `data` is a JSON object or `null`. A handler result that is not an object MUST be wrapped as `{"result": <value>}`. A handler returning `false` is a **success** with `{"result": false}` ([example](v1.0/examples/response-queue-bool-false.json)).
 - Python adds `"kwargs": {}` to the echoed `command` when it was absent. Edges MAY do the same.
@@ -248,7 +249,7 @@ Rules:
 - An unknown name gets `UNKNOWN_COMMAND` with the message `Unknown or restricted command: <name>`.
 - Handler failure MUST produce `status: error`, `code: EXECUTION_ERROR`, and a `message` that describes the failure (targets, hardware response). Never report failure with a "successful" `false`.
 - Lifecycle hook names (§11.2) sent through the queue MUST be rejected with `EXECUTION_ERROR`, matched case-insensitively, in place of dispatch (§9.2 row 7, after the run checks). The reference messages are `<verb> is an immediate command; use puda machine <verb> <machine_id>` for `pause`, `resume`, `reset` and `estop`, `abort is a lifecycle hook; use puda machine end <machine_id> --run-id <run_id> --abort`, and `shutdown is a lifecycle hook and is not remotely callable`. Sent as an immediate command, `abort` and `shutdown` are unknown verbs (`UNKNOWN_COMMAND`).
-- A second queued command arriving while one runs cannot happen given the serial rule in §8.2. If an implementation allows it anyway, it MUST reply `EXECUTION_LOCKED`.
+- A second queued command cannot reach the driver while one runs, unless §8.7 allows it. If an implementation lets it get that far anyway, it MUST reply `EXECUTION_LOCKED`.
 
 ### 8.6 Response codes
 
@@ -268,13 +269,24 @@ Rules:
 
 A later `1.x` minor may add codes (upper case, digits and `_`). A receiver MUST accept a code it does not know, and treat it as `status: "error"` with that code; it MUST NOT reject the envelope.
 
+### 8.7 Concurrent commands
+
+A catalog entry with `concurrent: true` (§11.1) marks a command that may run at the same time as other concurrent commands of the same machine, for example measurements on two channels of one instrument. Supporting this is optional: an edge that does not simply publishes no such entry.
+
+- A queued command MAY start while others run only if it and **all** running commands are concurrent and have the same `run_id`. Any other command needs the machine to itself.
+- A command that may not start yet is **held**: not answered, kept alive with `+WPI`, and not overtaken. The edge does not request the next message until the held one has started or been answered.
+- When a held command can start, the edge MUST evaluate §9.2 rows 2–8 again, because a pause, `estop`, `end` or failure may have happened meanwhile. If the machine is paused while a command is held, the command is returned as in row 3.
+- Each command has its own response and is acked or terminated on its own. Responses can arrive in another order than the commands were sent; clients match them by `header.command_id` (§8.4).
+- Commands that conflict, such as two on the same channel, are the driver's to refuse. The edge does not know which parameters conflict, so the refusal is an ordinary `EXECUTION_ERROR` (§9.2 row 9) and ends the run.
+- Clients MAY send several commands of one protocol step to the same machine if all of them are concurrent. An edge that does not support this runs them one after another.
+
 ## 9. Run model and command semantics
 
 ### 9.1 Runs
 
 - An edge holds at most one active `run_id`. It lives in memory only; after an edge restart there is no active run.
 - Queued commands MUST carry the active `run_id`. `start` sets it, and `end`, `reset` and `estop` clear it.
-- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. A later queued command of that run is answered with why the run ended (row 5). The edge clears the run and terminates the message, and clients must send a new `start` to continue. Rejections before anything runs (rows 1–6) leave the run unchanged.
+- **An error from running a queued command ends the active run**: rows 0b and 7–10 of §9.2. A later queued command of that run is answered with why the run ended (row 5). The edge clears the run and terminates the message, and clients must send a new `start` to continue. Rejections before anything runs (rows 1–6) leave the run unchanged. Other commands of the run that are already running (§8.7) are **not** stopped: they finish and are answered normally, with their data. Nothing new starts, and a failure among them does not affect a run started since. To stop them, use `end` with `abort` (§9.8) or `estop`.
 
 ### 9.2 Queued command decision table
 
@@ -284,12 +296,12 @@ The edge MUST evaluate these checks in the order of the table: 0a, 1, 0c, 0b, 2,
 |---|---|---|---|---|---|
 | 0a | Redelivered, and this edge has the result of that stream sequence | as before | the same result again (same `Nats-Msg-Id`) | — | — |
 | 1 | Payload unreadable or not a valid envelope | `+TERM` | `EXECUTION_ERROR` if correlatable (§8.4), else none | — | — |
-| 0c | Redelivered (delivery count > 1: the `<delivered>` token of the reply subject `$JS.ACK.<stream>.<consumer>.<delivered>.…`) with no result on record, not NAKed by this edge on pause, the previous state was read (§7) and its `running.stream_seq` is not this message's stream sequence | `+TERM` | `COMMAND_CANCELLED` "Skipped: delivered before the edge restarted, or in a lost delivery, and never started; it was not run" | — | — |
-| 0b | As 0c, but `running.stream_seq` is this message, or the previous state could not be read | `+TERM` | `EXECUTION_ERROR` "Redelivered without a result: the edge restarted while handling this command. Outcome unknown; it was not run again" | cleared | — |
+| 0c | Redelivered (delivery count > 1: the `<delivered>` token of the reply subject `$JS.ACK.<stream>.<consumer>.<delivered>.…`) with no result on record, not NAKed by this edge on pause, the previous state was read (§7) and no entry of its `running` has this command's `command_id` | `+TERM` | `COMMAND_CANCELLED` "Skipped: delivered before the edge restarted, or in a lost delivery, and never started; it was not run" | — | — |
+| 0b | As 0c, but an entry of `running` has this command's `command_id`, or the previous state could not be read | `+TERM` | `EXECUTION_ERROR` "Redelivered without a result: the edge restarted while handling this command. Outcome unknown; it was not run again" | cleared | — |
 | 2 | Estop latch set | `+TERM` | `MACHINE_ESTOPPED` "Machine emergency stopped; send reset before queuing commands" | — | — |
 | 3 | Paused | `-NAK`, confirmed (§9.4) | none; redelivered after resume | — | — |
 | 4 | `run_id` is `null` | `+ACK` | `EXECUTION_ERROR` "Command requires run_id" | — | — |
-| 5 | `run_id` is not the active run | `+ACK` | the first that applies: `COMMAND_CANCELLED` "Skipped: run <run_id> was active when the edge restarted; this command was not run. Send start to begin a new run" (the previous state's `run_id` or `running.run_id`, §7); `RUN_ID_MISMATCH` "Run <run_id> ended: <reason>. This command was not run; send start to begin a new run" (a run this edge ended; reasons below); `RUN_ID_MISMATCH` "No active run: run <run_id> was never started on this edge, or the edge restarted since. This command was not run; send start first" (no run is active) | — | — |
+| 5 | `run_id` is not the active run | `+ACK` | the first that applies: `COMMAND_CANCELLED` "Skipped: run <run_id> was active when the edge restarted; this command was not run. Send start to begin a new run" (the previous state's `run_id`, or the `run_id` of an entry in its `running`, §7); `RUN_ID_MISMATCH` "Run <run_id> ended: <reason>. This command was not run; send start to begin a new run" (a run this edge ended; reasons below); `RUN_ID_MISMATCH` "No active run: run <run_id> was never started on this edge, or the edge restarted since. This command was not run; send start first" (no run is active) | — | — |
 | 6 | Another run is active, and neither of row 5's first two messages applies | `+ACK` | `RUN_ID_MISMATCH` "Run ID mismatch: run <active> is active, got <run_id>. This command was not run" | — | — |
 | 7 | Command is a lifecycle hook (§11.2) | `+TERM` | `EXECUTION_ERROR` naming the CLI action (§8.5) | cleared | — |
 | 8 | Name not dispatchable | `+TERM` | `UNKNOWN_COMMAND` | cleared | `busy` → `error` |
@@ -327,7 +339,7 @@ Notes:
 
 Pause **holds the queue**; resume continues it in order.
 
-- A queued command that is already running continues and is answered normally.
+- Queued commands that are already running continue and are answered normally.
 - While paused the edge MUST NOT pull from `COMMAND_QUEUE`. Commands published meanwhile stay in the stream, unanswered.
 - A message already delivered when the pause took effect MUST be returned with `-NAK` and not answered. The edge MUST wait for the server to confirm the NAK before its next pull (send `-NAK` as a request to the message's reply subject; the server replies with an empty message), so the message is back at the head of the redelivery queue and runs first on resume. A fire-and-forget NAK can reach the server after the next pull, which then delivers a newer command first.
 - `resume` restarts pulling. Held and backlogged commands then go through §9.2 in delivery order; commands of a run that ended meanwhile get `RUN_ID_MISMATCH`.
@@ -337,15 +349,15 @@ Pause **holds the queue**; resume continues it in order.
 
 ### 9.5 Busy status
 
-`run_status` in the pong is `busy` while a queued command executes and `idle` otherwise. It is not persisted.
+`run_status` in the pong is `busy` while any queued command executes and `idle` otherwise. It is not persisted.
 
 ### 9.6 Emergency stop
 
 On `estop` the edge MUST, in this order:
 
-1. Set the **estop latch** before anything else, so no queued command can start. The edge MUST check the latch, and whether the running command was marked stopped (step 3, §9.8), immediately before it hands a queued command to the driver, with nothing that can yield in between (no I/O, no `await`). A check made earlier, for example before putting `busy`, misses an estop that arrives in the meantime. A command stopped this way never reaches the driver; it is answered as in step 3, with `data: null`.
-2. Issue the hardware stop without waiting behind the running queued command or any other immediate command (§8.3). The reference uses a dedicated thread pool that nothing else uses.
-3. Mark the running queued command stopped. It is answered `COMMAND_CANCELLED` and its message terminated **when its driver call returns**; the edge MUST NOT start another queued command before then, so a hardware call is never overlapped. The stop in step 2 is what makes it return.
+1. Set the **estop latch** before anything else, so no queued command can start. The edge MUST check the latch, and whether the command was marked stopped (step 3, §9.8), immediately before it hands a queued command to the driver, with nothing that can yield in between (no I/O, no `await`). A check made earlier, for example before putting `busy`, misses an estop that arrives in the meantime. A command stopped this way never reaches the driver; it is answered as in step 3, with `data: null`.
+2. Issue the hardware stop without waiting behind a running queued command or any other immediate command (§8.3). The reference uses a dedicated thread pool that nothing else uses.
+3. Mark **every** running queued command stopped. Each is answered `COMMAND_CANCELLED` and its message terminated **when its driver call returns**; the edge MUST NOT start another queued command before all have returned, so a stopped hardware call is never overlapped. The stop in step 2 is what makes them return, so it MUST stop everything the machine does, not one channel.
 4. Clear the run, put state `estopped`, and publish `evt.log` at level `CRITICAL`.
 5. Respond:
    - `success` with the driver's data, if the stop succeeded.
@@ -373,13 +385,13 @@ Immediate commands have no backlog: they are request/reply (§8.3), so one sent 
 
 `end` is designed for clients, such as agents, that may act on a stale view of the machine: by default it never stops work, it explains a refusal, and repeating it is safe.
 
-1. **Already ended.** If `run_id` is not active but was active recently on this edge (completed, cleared by an error, `reset` or `estop`), respond `success` with `data: {"already_ended": true}` and change nothing ([example](v1.0/examples/response-immediate-end-repeat.json)). The edge MUST remember at least the last ended run and SHOULD remember more; the reference keeps the last 64 since it started. Otherwise respond `RUN_ID_MISMATCH`.
-2. **Refusal.** If a queued command of the run is running and `params.abort` is not `true`, respond `EXECUTION_LOCKED` with `data.running` = `{"name", "step_number", "elapsed_s"}` and `data.queued` = the number of queued commands not yet answered behind it (`null` if unknown). The run stays active ([example](v1.0/examples/response-immediate-end-locked.json)).
-3. **Abort.** With `params.abort: true` the edge MUST, without waiting for the running command:
+1. **Already ended.** If `run_id` is not active but was active recently on this edge (completed, cleared by an error, `reset` or `estop`), respond `success` with `data: {"already_ended": true}` and change nothing ([example](v1.0/examples/response-immediate-end-repeat.json)). The edge MUST remember at least the last ended run and SHOULD remember more; the reference keeps the last 64 since it started. Otherwise respond `RUN_ID_MISMATCH`. Exception: with `params.abort: true`, if commands of the ended run are still running (§9.1), stop them as in step 3 and respond with its `data` plus `already_ended: true`.
+2. **Refusal.** If a queued command of the run is running and `params.abort` is not `true`, respond `EXECUTION_LOCKED` with `data.running` = `[{"name", "params", "step_number", "command_id", "elapsed_s"}, …]`, one entry per running command, and `data.queued` = the number of queued commands not yet answered behind it (`null` if unknown). The run stays active ([example](v1.0/examples/response-immediate-end-locked.json)).
+3. **Abort.** With `params.abort: true` the edge MUST, without waiting for the running commands:
    1. Count `queued` before stopping anything.
-   2. Mark the running command stopped, and start the driver's `abort` hook if implemented (§11.2) on its own thread, without awaiting it. A hook that raises is logged and published as `evt.log` at level `ERROR`.
-   3. Clear the run, put `busy` + `null` while the stopped command is still executing (`idle` + `null` otherwise), publish `evt.log` at level `WARNING`, and respond `success` with `data` = `{"aborted": {name, step_number, elapsed_s} | null, "driver_abort": bool, "queued": int | null}` ([example](v1.0/examples/response-immediate-end-abort.json)). `driver_abort` means the hook was started.
-   4. When the running command's driver call returns, answer it `COMMAND_CANCELLED` (§9.2 row 10, [example](v1.0/examples/response-queue-aborted.json)), terminate its message and put `idle` + `null`. The next queued command MUST NOT start before then. A command that ignores `abort` therefore keeps the machine `busy` until it finishes; `estop` (§9.6) is the stronger stop.
+   2. Mark every running command of the run stopped, and start the driver's `abort` hook if implemented (§11.2) on its own thread, without awaiting it. A hook that raises is logged and published as `evt.log` at level `ERROR`.
+   3. Clear the run, put `busy` + `null` while a stopped command is still executing (`idle` + `null` otherwise), publish `evt.log` at level `WARNING`, and respond `success` with `data` = `{"aborted": [{name, params, step_number, command_id, elapsed_s}, …], "driver_abort": bool, "queued": int | null}` ([example](v1.0/examples/response-immediate-end-abort.json)). `aborted` has one entry per stopped command, and is empty if none was running. `driver_abort` means the hook was started.
+   4. When a stopped command's driver call returns, answer it `COMMAND_CANCELLED` (§9.2 row 10, [example](v1.0/examples/response-queue-aborted.json)) and terminate its message. After the last one, put `idle` + `null`. The next queued command MUST NOT start before then. A command that ignores `abort` therefore keeps the machine `busy` until it finishes; `estop` (§9.6) is the stronger stop.
 4. **Plain end.** Otherwise clear the run, put `idle` + `null` and respond `success`. `data` is `null`, or the abort object of step 3 when `abort` was set and nothing was running.
 
 Commands queued behind the run are not removed. They are evaluated when pulled and get `RUN_ID_MISMATCH`.
@@ -396,11 +408,20 @@ The value is published to KV `MACHINE_STATE`, key `<id>` ([schema](v1.0/schemas/
 
 - `state` is one of `idle`, `busy`, `paused`, `error`, `estopped`, `offline`.
 - Machine-specific fields MAY be merged at the top level, as `homed` is above. They MUST NOT reuse `timestamp`, `state`, `run_id` or `running`.
-- `running` is `{"run_id", "step_number", "name", "stream_seq"}` of the queued command that has started, put with every state from just before its driver call until its result is stored, and absent otherwise. It stays in the `offline` state when a graceful shutdown could not store that command's result. `offline` carries the active `run_id`. Both exist for the next process of the same edge (§7, §9.2 rows 0b, 0c, 5); clients MUST NOT require them.
+- `running` is an array with one entry per queued command that has started, in the order they started, whether one or several (§8.7, [example](v1.0/examples/machine-state-concurrent.json)):
+
+  ```json
+  "running": [
+    {"name": "record", "params": {"channel": 1}, "step_number": 1, "run_id": "22222222-…", "command_id": "6f1c2a4e-…"},
+    {"name": "record", "params": {"channel": 2}, "step_number": 1, "run_id": "22222222-…", "command_id": "b3d9e7f0-…"}
+  ]
+  ```
+
+  `params` are the command's parameters as received, which tell two commands of the same name apart. `command_id` matches an entry to its live data (§12) and its response. An entry is put with every state from just before the driver call until the result is stored. `running` is absent when nothing has started. An entry stays in the `offline` state when a graceful shutdown could not store that command's result. `offline` carries the active `run_id`. Both exist for the next process of the same edge (§7, §9.2 rows 0b, 0c, 5); clients MUST NOT require them.
 - The edge MUST put state at each of these points:
   - startup: `idle`;
   - queued command start: `busy` + run;
-  - queued command finish: `idle` + run, or `error` + run;
+  - queued command finish: `idle` + run, or `error` + run. While others still run (§8.7) it is `busy`; after the last one it is `error` if any of them failed;
   - `start`: `idle` + run;
   - `end`: `idle` + `null`;
   - `pause`: `paused` + active run;
@@ -444,6 +465,7 @@ The catalog is put once per connect to KV `MACHINE_COMMANDS`, key `<id>` ([schem
 - A non-null `safety` MUST contain all five fields. `summary` is a non-empty string, `hazards` is an array, and `confirm` is a boolean.
 - `confirm: true` makes the CLI ask the operator before sending the command. It is advisory metadata and does not change edge dispatch.
 - An entry MAY contain `data`, describing what the command produces (`@data`). A non-null `data` MUST contain `summary` (non-empty string), `format` (free-text string such as `csv`, `png`, `xy`, or `null`) and `uses` (array of strings). Clients treat a missing `data` as `null`; agents read it through `puda machine data`. It MAY contain `stream`, the name of the telemetry stream that carries this data while the command runs (§12), or `null`. `{parameter}` in it stands for the value of that parameter of the command: with `ch{channel}`, a command sent with `"channel": 1` publishes on `tlm.stream.ch1`.
+- An entry MAY contain `concurrent`, a boolean: `true` lets the command run at the same time as other concurrent commands (§8.7). Missing means `false`.
 - `hooks` MUST list the lifecycle hooks the edge implements (§11.2), sorted, and MAY be empty. Clients treat a missing `hooks` field as unknown; SDK 0.0.23 and older do not send it.
 - Lifecycle hooks MUST NOT appear in `catalog` or `commands`. `home` is an ordinary command.
 
@@ -498,7 +520,7 @@ All of these use core NATS, fire-and-forget, and are sealed when E2E is enabled.
 
 Telemetry samples MUST use the `{timestamp, data}` wrapper.
 
-A command MAY publish its data on a stream while it runs. Each sample's `data` then MUST contain `run_id`, `command_id` (`null` if the command had none) and `command`, the command's name, so that clients can match it to the command. The stream SHOULD be named in the command's `data.stream` (§11.1), and need not be in the pong before its first sample. Samples can be lost, so the command's response MUST still carry the complete result.
+A command MAY publish its data on a stream while it runs. Each sample's `data` then MUST contain `run_id`, `command_id` and `command`, the command's name, so that clients can match it to the command. The stream SHOULD be named in the command's `data.stream` (§11.1), and need not be in the pong before its first sample. Samples can be lost, so the command's response MUST still carry the complete result.
 
 > **Observed.** In the capture, heartbeat and health both had a median interval of 5.04 s, and `pos` (declared at 3 s) had 3.00 s.
 
@@ -630,6 +652,7 @@ The CLI judges an edge "ready" from the kids it reports in its pong. This whole 
 | §6/§8 ping and broadcast ping | MUST | MUST |
 | §8.2 queue consumer, serial, `+WPI` | MUST | MUST |
 | §8.3 immediate request/reply, concurrent | MUST | MUST |
+| §8.7 concurrent queued commands | MAY | SHOULD |
 | §8.4–8.6 responses and codes | MUST | MUST |
 | §2 `protocol_version` in pong, `header.protocol_version` check | MUST | MUST |
 | §9 run model, pause, estop latch | MUST | MUST |
@@ -688,9 +711,11 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-8 | §9.6 step 1: the latch is checked immediately before the driver call. The reference checked it before putting `busy`, so an estop or `end --abort` handled during that put did not stop the command from starting. | 0.1.0rc2 |
 | E-9 | §9.2 rows 5 and 6: the message says why the command's run is not active (it ended and why, it was never started, or another run is active) and that the command was not run. The reference answered "Send START command to start a run before sending commands" even when the run had just ended because a command failed. Codes are unchanged. | 0.1.0rc3 |
 | E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | 0.1.0rc3 |
-| E-11 | §8.1, §8.4: queued commands carry an optional client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique: the reference CLI's `machine run` always sent step 1, so two commands of one run waiting at once took each other's result. Edges that echo header fields (E-5) need no change; the field MUST NOT be required. | 0.1.0rc3 |
+| E-11 | §8.1, §8.4: queued commands carry a client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique. Required since E-15. | 0.1.0rc3 |
 | E-12 | §8.6, §9.6, §11.2: every lifecycle hook is optional, so `estop` without a hardware stop answers `success` with `data: {"hardware_stop": false}`, not the error `ESTOP_NOT_SUPPORTED`. The latch is unchanged. Clients MUST still accept the old code. | 0.2.0rc3 |
 | E-13 | §11.1, §12: a command can publish its data live. Adds the optional catalog field `data.stream` and the sample fields that name the command. Edges and clients without it are unaffected. | 0.2.0rc4 |
+| E-14 | §8.7: commands marked `concurrent` in the catalog can run at the same time in one run. Without one, queued commands still run one at a time. Adds the optional catalog field `concurrent`. **Breaking:** `running` (state §10, `end` refusal) and `aborted` (§9.8) are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. | Unreleased |
+| E-15 | §8.1, §8.4: **Breaking:** `header.command_id` is required on queued commands. The edge refuses one without it, and clients no longer match responses by run, step and name. | Unreleased |
 
 ---
 

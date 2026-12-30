@@ -141,7 +141,7 @@ def test_response_handler_shares_service_context(tmp_path):
         with patch.object(ResponseHandler, "initialize", AsyncMock()):
             handler = await service._get_response_handler("test")
         assert handler.encryption is service.encryption
-        event = handler.register_pending("cid-1", "run", 1, "move")
+        event = handler.register_pending("cid-1")
         message = NATSMessage(
             header=MessageHeader(
                 protocol_version="1.0",

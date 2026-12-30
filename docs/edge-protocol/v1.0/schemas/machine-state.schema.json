@@ -32,27 +32,35 @@
       ]
     },
     "running": {
-      "type": "object",
-      "description": "SDK-owned (\u00a710): the queued command that has started, for the next process of the same edge (\u00a79.2 rows 0b, 0c). Clients MUST NOT require it.",
-      "required": [
-        "run_id",
-        "step_number",
-        "name",
-        "stream_seq"
-      ],
-      "properties": {
-        "run_id": {
-          "type": "string"
-        },
-        "step_number": {
-          "type": "integer"
-        },
-        "name": {
-          "type": "string"
-        },
-        "stream_seq": {
-          "type": "integer",
-          "minimum": 1
+      "type": "array",
+      "minItems": 1,
+      "description": "SDK-owned (\u00a710): the queued commands that have started, in that order. Absent when none has. Clients MUST NOT require it.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "params",
+          "step_number",
+          "run_id",
+          "command_id"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "step_number": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }

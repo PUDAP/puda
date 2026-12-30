@@ -19,7 +19,7 @@ MACHINE_ID = "test-1"
 
 
 def message(name: str, run_id: str | None = "run-1", params: dict | None = None,
-            step_number: int = 1) -> NATSMessage:
+            step_number: int = 1, command_id: str = "id-1") -> NATSMessage:
     return NATSMessage(
         header=MessageHeader(
             protocol_version="1.0",
@@ -28,6 +28,7 @@ def message(name: str, run_id: str | None = "run-1", params: dict | None = None,
             username="user",
             machine_id=MACHINE_ID,
             run_id=run_id,
+            command_id=command_id,
         ),
         command=CommandRequest(name=name, step_number=step_number, machine_id=MACHINE_ID,
                                params=params or {}),

@@ -59,7 +59,7 @@
         "command_id": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional, client-set on queued commands (a UUID, unique per command); echoed unchanged in the response and used to match it (\u00a78.1, \u00a78.4). MUST NOT be required."
+          "description": "Client-set UUID, unique per command. Required on queued commands, whose response echoes it and is matched by it (\u00a78.1, \u00a78.4); immediate commands do not need it."
         }
       }
     },

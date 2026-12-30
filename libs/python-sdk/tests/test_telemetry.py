@@ -179,7 +179,7 @@ class CommandStreamTests(unittest.IsolatedAsyncioTestCase):
 
         client = _client()
         message = MagicMock()
-        message.header.model_extra = {}
+        message.header.model_extra = {"command_id": "c1"}
         with self.assertRaises(RuntimeError):
             await EdgeRunner(client, Driver())._execute_publishing(message, record, {}, None)
         self.assertEqual([c.args[1]["data"]["rows"] for c in client._publish.await_args_list], [[1], [2]])

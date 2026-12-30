@@ -11,6 +11,15 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `running` in the machine state, and `data.running` and `data.aborted` of `end`, are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. This prepares for concurrent commands (E-14); one command still runs at a time. ([#100](https://github.com/PUDAP/puda/pull/100))
+- **Breaking:** queued commands must have a `header.command_id`; the edge refuses one without it. `CommandService` has sent it since 0.1.0rc3 (E-15). ([#100](https://github.com/PUDAP/puda/pull/100))
+
+### Removed
+
+- **Breaking:** matching a response without `command_id` by run, step and command name. `ResponseHandler.register_pending` takes only the command ID. ([#100](https://github.com/PUDAP/puda/pull/100))
+
 ## [0.2.0rc5] - 2026-12-30
 
 ### Added

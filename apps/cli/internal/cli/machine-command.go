@@ -87,7 +87,7 @@ var machineEndCmd = newImmediateMachineCommand(immediateMachineCommandConfig{
 machine's active run.
 
 end is refused with EXECUTION_LOCKED while a queued command of the run
-is running; data.running names it and data.queued counts the commands behind
+is running; data.running lists it and data.queued counts the commands behind
 it. Wait and end again, or use --abort to end the run at once: the edge starts
 the driver abort (data.driver_abort) and answers the running command
 COMMAND_CANCELLED when its driver call returns; until then the machine stays

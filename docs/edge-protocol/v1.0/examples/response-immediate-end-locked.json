@@ -21,11 +21,15 @@
     "code": "EXECUTION_LOCKED",
     "message": "Command hold (step 1) is running; wait for it to finish, or end with abort to stop it",
     "data": {
-      "running": {
-        "name": "hold",
-        "step_number": 1,
-        "elapsed_s": 1.5
-      },
+      "running": [
+        {
+          "name": "hold",
+          "params": {},
+          "step_number": 1,
+          "command_id": "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11",
+          "elapsed_s": 1.5
+        }
+      ],
       "queued": 1
     }
   }

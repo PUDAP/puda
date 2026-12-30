@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -67,5 +68,16 @@ func TestRunWatchUsageErrorsExitOne(t *testing.T) {
 	runWatchID = "r1"
 	if err := runRunWatch(runWatchCmd, nil); ExitCode(err) != runWatchExitNotCompleted {
 		t.Fatalf("no NATS profile: %v (exit %d)", err, ExitCode(err))
+	}
+}
+
+func TestHumanRunWatchShowsEveryRunningCommand(t *testing.T) {
+	state, err := os.ReadFile("../../../../docs/edge-protocol/v1.0/examples/machine-state-concurrent.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := humanRunWatchRecord(pudanats.RunWatchRecord{Type: "state", MachineID: "m", Data: state})
+	if want := `running=step 1 record {"channel":1}, step 1 record {"channel":2}`; !strings.HasSuffix(got, want) {
+		t.Fatalf("%q does not end with %q", got, want)
 	}
 }
