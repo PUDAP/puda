@@ -96,6 +96,7 @@ class Driver:
         format="json",
         uses=["Following a measurement while it runs"],
         stream="ch{channel}",
+        stream_interval=0.2,
     )
     def record(self, channel: int, points: int, interval: float = 0.05) -> dict:
         """

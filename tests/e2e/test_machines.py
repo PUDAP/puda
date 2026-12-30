@@ -98,22 +98,22 @@ def test_command_publishes_its_data_live(e2e) -> None:
     # Watch prints nothing until a sample arrives: record until it does, then measure.
     wait_until(lambda: cli("machine", "run", m, "record", '{"channel":2,"points":1}') and watch.out(), 20,
                "machine watch to be subscribed")
-    done = cli("machine", "run", m, "record", '{"channel":2,"points":5}').json
+    done = cli("machine", "run", m, "record", '{"channel":2,"points":10}').json
     rows = done["results"][0]["data"]["rows"]
-    assert len(rows) == 5
+    assert len(rows) == 10
 
     def samples() -> list[dict]:
         events = [json.loads(line) for line in watch.out().splitlines() if line.endswith("}")]
         return [d | {"at": e["data"]["timestamp"]} for e in events
                 if (d := e["data"]["data"])["run_id"] == done["run_id"]]
 
-    live = wait_until(lambda: len(s := samples()) == 5 and s, 10, "every live sample")
+    live = wait_until(lambda: sum(len(d["rows"]) for d in (s := samples())) == 10 and s, 10, "every live row")
     assert [row for sample in live for row in sample["rows"]] == rows
     assert {sample["command"] for sample in live} == {"record"}
     ids = {sample["command_id"] for sample in live}
     assert len(ids) == 1 and None not in ids
-    # Sent one by one while the command ran, not together at its end.
-    assert len({sample["at"] for sample in live}) == 5
+    # Sent while the command ran, not together at its end, and joined: 10 rows 0.05 s apart, at most every 0.2 s.
+    assert 3 <= len({sample["at"] for sample in live}) == len(live) <= 5
     watch.popen.terminate()
 
 
