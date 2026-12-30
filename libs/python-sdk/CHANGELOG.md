@@ -11,6 +11,14 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Added
+
+- `@data(stream_interval=...)` sets the least time between two messages of a command's stream, 1 s by default. The edge joins the `rows` a driver gives `publish_stream` in between, so a driver can pass rows on as they arrive. The first rows go out at once, and all of them before the reply. ([#98](https://github.com/PUDAP/puda/pull/98))
+
+### Changed
+
+- `@tlm_stream()` without an `interval` samples every second; `interval` was required. ([#97](https://github.com/PUDAP/puda/pull/97))
+
 ### Removed
 
 - **Breaking:** `EdgeNatsClient.publish_position()` and `POSITION_INTERVAL`. Mark the driver's position method `@tlm_stream(interval=3.0, name="pos")` instead; it publishes to the same `tlm.stream.pos` subject. ([#95](https://github.com/PUDAP/puda/pull/95))

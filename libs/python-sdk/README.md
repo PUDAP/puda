@@ -337,7 +337,7 @@ def scan(self, start: float, end: float) -> dict:
 
 #### Telemetry streams
 
-Mark a driver method with `@tlm_stream(interval=...)` to publish its return value as a telemetry stream. `EdgeRunner` calls the method every `interval` seconds, in a worker thread as it does for commands, and publishes the result to `puda.<machine_id>.tlm.stream.<name>`. Each stream runs at its own rate and can run at the same time as a command.
+Mark a driver method with `@tlm_stream(interval=...)` to publish its return value as a telemetry stream. `EdgeRunner` calls the method every `interval` seconds (default 1), in a worker thread as it does for commands, and publishes the result to `puda.<machine_id>.tlm.stream.<name>`. Each stream runs at its own rate and can run at the same time as a command.
 
 ```python
 from puda import command, tlm_stream
@@ -385,7 +385,7 @@ def record(self, channel: int, duration: float) -> dict:
 - `publish_stream(name, data)` publishes to `puda.<machine_id>.tlm.stream.<name>`. The edge adds `run_id`, `command_id` and `command` to each sample, so clients can match it to the command.
 - Name the stream in `@data(stream=...)`. `{channel}` stands for the value of the command's `channel` parameter. `puda machine data` then shows the subject to watch.
 - Samples can be lost. Still return the complete result.
-- Publish batches a few times per second, not one message per point: loggers store every sample.
+- Publish new rows under `rows` as soon as they arrive. The edge joins them and sends at most one message per second on each stream; set `@data(stream_interval=...)` for another interval in seconds. Data without a `rows` list is not joined but sent at once, so publish it at most a few times per second: loggers store every sample.
 - Call it in the thread that runs the command. In a thread the driver starts itself it does nothing, unless you start that thread with `contextvars.copy_context().run`. Outside an edge, for example in a unit test, it also does nothing.
 
 Health and named telemetry streams now use one wire envelope:

@@ -189,6 +189,8 @@ class DecoratorTests(unittest.TestCase):
             (TypeError, lambda: data(summary="ok", stream=1)(lambda channel: None)),
             (ValueError, lambda: data(summary="ok", stream="a.b")(lambda channel: None)),
             (ValueError, lambda: data(summary="ok", stream="ch{chanel}")(lambda channel: None)),
+            (ValueError, lambda: data(summary="ok", stream="a", stream_interval=0)),
+            (ValueError, lambda: data(summary="ok", stream="a", stream_interval=True)),
             (ValueError, lambda: tlm_stream(interval=0)),
             (ValueError, lambda: tlm_stream(interval=-1)),
             (ValueError, lambda: tlm_stream(interval=True)),

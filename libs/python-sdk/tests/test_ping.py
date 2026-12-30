@@ -18,7 +18,7 @@ class Driver:
     def move(self):
         return None
 
-    @tlm_stream(interval=0.25)
+    @tlm_stream()
     def weight(self):
         """Mass in grams.
 
@@ -58,7 +58,7 @@ class PongTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(streams["weight"], {
             "name": "weight",
             "subject": "puda.test-1.tlm.stream.weight",
-            "interval": 0.25,
+            "interval": 1.0,
             "description": "Mass in grams.",
         })
         self.assertIsNone(streams["pos"]["description"])
