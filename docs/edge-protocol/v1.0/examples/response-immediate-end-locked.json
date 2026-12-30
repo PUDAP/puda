@@ -22,9 +22,12 @@
     "message": "Command hold (step 1) is running; wait for it to finish, or end with abort to stop it",
     "data": {
       "running": {
-        "name": "hold",
-        "step_number": 1,
-        "elapsed_s": 1.5
+        "12": {
+          "name": "hold",
+          "params": {},
+          "step_number": 1,
+          "elapsed_s": 1.5
+        }
       },
       "queued": 1
     }

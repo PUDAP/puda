@@ -24,9 +24,12 @@
     "message": null,
     "data": {
       "aborted": {
-        "name": "hold",
-        "step_number": 1,
-        "elapsed_s": 1.5
+        "15": {
+          "name": "hold",
+          "params": {},
+          "step_number": 1,
+          "elapsed_s": 1.5
+        }
       },
       "driver_abort": true,
       "queued": 1

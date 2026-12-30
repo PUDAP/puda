@@ -11,6 +11,10 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `running` in the machine state, and `data.running` and `data.aborted` of `end`, are objects with one entry per command, keyed by stream sequence, instead of a single command. Each entry now has the command's `params`. This prepares for concurrent commands (E-14); one command still runs at a time. ([#100](https://github.com/PUDAP/puda/pull/100))
+
 ## [0.2.0rc5] - 2026-12-30
 
 ### Added

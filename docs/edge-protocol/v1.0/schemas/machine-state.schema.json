@@ -33,35 +33,33 @@
     },
     "running": {
       "type": "object",
-      "description": "SDK-owned (\u00a710): the queued command that has started, for the next process of the same edge (\u00a79.2 rows 0b, 0c). Clients MUST NOT require it.",
-      "required": [
-        "run_id",
-        "step_number",
-        "name",
-        "stream_seq"
-      ],
-      "properties": {
-        "run_id": {
-          "type": "string"
-        },
-        "step_number": {
-          "type": "integer"
-        },
-        "name": {
-          "type": "string"
-        },
-        "stream_seq": {
-          "type": "integer",
-          "minimum": 1
+      "minProperties": 1,
+      "description": "SDK-owned (\u00a710): the queued commands that have started, keyed by stream sequence. Absent when none has. Clients MUST NOT require it.",
+      "propertyNames": {
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "name",
+          "params",
+          "step_number",
+          "run_id"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "step_number": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          }
         }
-      }
-    },
-    "also_running": {
-      "type": "array",
-      "minItems": 1,
-      "description": "SDK-owned (\u00a710): the other started commands when more than one runs (\u00a78.7); running is the first. Clients MUST NOT require it.",
-      "items": {
-        "$ref": "#/properties/running"
       }
     }
   },

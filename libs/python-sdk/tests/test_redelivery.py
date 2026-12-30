@@ -80,6 +80,21 @@ class RedeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(redelivered.termed)
         self.assertEqual(self.only_response()["code"], "COMMAND_CANCELLED")
 
+    async def test_every_command_in_the_previous_running_marker_is_outcome_unknown(self) -> None:
+        entry = {"name": "move", "params": {}, "step_number": 1, "run_id": "run-1"}
+        for running, seq, code in (
+            ({"9": entry, "10": entry}, 9, "EXECUTION_ERROR"),
+            ({"9": entry, "10": entry}, 10, "EXECUTION_ERROR"),
+            ({"9": entry, "10": entry}, 11, "COMMAND_CANCELLED"),  # behind them: never started
+            ({"name": "move", "stream_seq": 9}, 11, "EXECUTION_ERROR"),  # unreadable: stay cautious
+        ):
+            with self.subTest(running=running, seq=seq):
+                await self.asyncSetUp()
+                self.processor.set_previous_state({"state": "busy", "run_id": "run-1", "running": running})
+                await self.processor.process_queue(self.msg(seq=seq, delivered=2), self.handler)
+                self.assertEqual(self.runs, [])
+                self.assertEqual(self.only_response()["code"], code)
+
     async def test_delivery_at_the_instant_of_pausing_goes_back_unanswered(self) -> None:
         await self.processor._immediate_pause(_message("pause"), _success)
         held = self.msg(seq=11)

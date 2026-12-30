@@ -95,26 +95,30 @@ class CommandProcessor:
         # What the previous edge process left in MACHINE_STATE (§9.2 rows 0b, 0c,
         # 5). None until read: then a redelivery is always outcome unknown.
         self._previous_state: dict | None = None
-        self._interrupted_seq: int | None = None
+        self._interrupted_seqs: set[int] = set()
         self._restart_runs: set[str] = set()
 
     def set_previous_state(self, state: dict) -> None:
         """Record the state the previous edge process left behind ({} if none).
 
-        Its ``running`` marker names the one queued command that may have been
+        Its ``running`` entries name the queued commands that may have been
         running when it stopped; every other command queued before the restart
-        never ran and is skipped.
+        never ran and is skipped. If they cannot be read, nothing is skipped: a
+        redelivered command is outcome unknown.
         """
-        self._previous_state = dict(state)
-        running = state.get("running") if isinstance(state.get("running"), dict) else {}
-        seq = running.get("stream_seq")
-        self._interrupted_seq = seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+        running = state.get("running", {})
+        readable = isinstance(running, dict) and all(
+            key.isdecimal() and isinstance(entry, dict) for key, entry in running.items()
+        )
+        self._previous_state = dict(state) if readable else None
+        entries = running if readable else {}
+        self._interrupted_seqs = {int(key) for key in entries}
         self._restart_runs = {
-            r for r in (state.get("run_id"), running.get("run_id")) if isinstance(r, str) and r
+            r for r in (state.get("run_id"), *(e.get("run_id") for e in entries.values())) if isinstance(r, str) and r
         }
 
     def running_marker(self) -> dict | None:
-        """The ``running`` field of MACHINE_STATE: the queued command that has started.
+        """The ``running`` field of MACHINE_STATE: the queued commands that have started, by stream sequence.
 
         Put with every state while a queued command runs, so after a crash the
         next edge process knows which redelivered command may have acted.
@@ -123,10 +127,7 @@ class CommandProcessor:
         if running is None or running.get("seq") is None:
             return None
         return {
-            "run_id": running["run_id"],
-            "step_number": running["step_number"],
-            "name": running["name"],
-            "stream_seq": running["seq"],
+            str(running["seq"]): {key: running[key] for key in ("name", "params", "step_number", "run_id")}
         }
 
     @property
@@ -407,7 +408,7 @@ class CommandProcessor:
                 _num_delivered(msg) > 1
                 and seq not in self._nacked
                 and self._previous_state is not None
-                and seq != self._interrupted_seq
+                and seq not in self._interrupted_seqs
             ):
                 # Row 0c: delivered before but never started (it was NAKed on
                 # pause, or delivered to a pull that expired): the previous
@@ -478,7 +479,8 @@ class CommandProcessor:
                 await self._respond_queue(msg, self._inactive_run_error(run_id), ack=True)
                 return
 
-            running = {"name": command, "step_number": step_number, "run_id": run_id, "seq": seq,
+            running = {"name": command, "params": (message.command.params if message.command else None) or {},
+                       "step_number": step_number, "run_id": run_id, "seq": seq,
                        "started": time.monotonic(), "stopped_by": None}
             self._running = running
             try:
@@ -652,9 +654,12 @@ class CommandProcessor:
     @staticmethod
     def _describe_running(running: dict) -> dict:
         return {
-            "name": running["name"],
-            "step_number": running["step_number"],
-            "elapsed_s": round(time.monotonic() - running["started"], 1),
+            str(running["seq"]): {
+                "name": running["name"],
+                "params": running["params"],
+                "step_number": running["step_number"],
+                "elapsed_s": round(time.monotonic() - running["started"], 1),
+            }
         }
 
     async def _queued_count(self) -> int | None:
