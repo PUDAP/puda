@@ -121,11 +121,11 @@ def validate_tlm_stream_name(name: str) -> str:
     return name
 
 
-def tlm_stream(interval: float, *, name: str | None = None) -> Callable[[F], F]:
+def tlm_stream(interval: float = 1.0, *, name: str | None = None) -> Callable[[F], F]:
     """Publish the decorated method's return value every *interval* seconds.
 
     Args:
-        interval: Seconds between samples. Must be positive.
+        interval: Seconds between samples. Must be positive. Defaults to 1.
         name: Stream name. Defaults to the method name.
     """
     if isinstance(interval, bool) or not isinstance(interval, (int, float)) or interval <= 0:
