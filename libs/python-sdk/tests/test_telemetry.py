@@ -5,10 +5,11 @@ test_edge_protocol_spec.py.
 """
 import asyncio
 import threading
+import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from puda import command, publish_stream, tlm_stream
+from puda import command, data, publish_stream, tlm_stream
 from puda.edge_nats_client import EdgeNatsClient
 from puda.edge_runner import EdgeRunner, _execute_handler
 
@@ -115,6 +116,73 @@ class CommandStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, [("ch3", {"rows": [1]})])
         with self.assertRaises(ValueError):
             publish_stream("a.b", {})
+
+    async def _published(self, handler, params):
+        """(seconds since the start, stream, data) of each message while *handler* runs as a command."""
+        client, sent, start = _client(), [], time.monotonic()
+
+        async def record(name, data):
+            sent.append((time.monotonic() - start, name, data))
+
+        client.publish_tlm_stream = record
+        message = MagicMock()
+        message.header.run_id, message.header.model_extra = "r1", {"command_id": "c1"}
+        message.command.name = "record"
+        source = {"run_id": "r1", "command_id": "c1", "command": "record"}
+        await EdgeRunner(client, Driver())._execute_publishing(message, handler, params, None)
+        for _, _, sample in sent:
+            self.assertEqual({key: sample.pop(key) for key in source}, source)
+        return sent
+
+    async def test_rows_are_joined_to_one_message_per_interval(self):
+        @data(summary="x", stream="ch{channel}", stream_interval=0.2)
+        def record(channel):
+            for number in range(30):
+                publish_stream(f"ch{channel}", {"columns": ["t"], "rows": [[number]]})
+                publish_stream("other", {"rows": [[number]]})
+                time.sleep(0.02)
+
+        sent = await self._published(record, {"channel": 1})
+        for stream in ("ch1", "other"):
+            samples = [(at, sample["rows"]) for at, name, sample in sent if name == stream]
+            self.assertEqual([row for _, rows in samples for row in rows], [[n] for n in range(30)])
+            self.assertEqual(samples[0][1], [[0]])  # the first at once
+            self.assertLessEqual(len(samples), 6)
+            times = [at for at, _ in samples]
+            # The last is what was left when the command ended.
+            self.assertTrue(all(b - a >= 0.19 for a, b in zip(times, times[1:-1])), times)
+
+    async def test_what_cannot_be_joined_is_sent_in_order(self):
+        batch = [[2]]
+
+        def record():
+            publish_stream("a", {"columns": ["t"], "rows": [[1]]})
+            publish_stream("a", {"columns": ["t"], "rows": batch})
+            publish_stream("a", {"columns": ["t"], "rows": [[3]]})
+            publish_stream("a", {"columns": ["v"], "rows": [[4]]})
+            publish_stream("a", {"done": 1})
+
+        sent = await self._published(record, {})
+        self.assertEqual([sample for _, _, sample in sent], [
+            {"columns": ["t"], "rows": [[1]]},
+            {"columns": ["t"], "rows": [[2], [3]]},
+            {"columns": ["v"], "rows": [[4]]},
+            {"done": 1},
+        ])
+        self.assertEqual(batch, [[2]])  # the driver's own list is left alone
+
+    async def test_rows_of_a_failed_command_are_sent(self):
+        def record():
+            publish_stream("a", {"rows": [1]})
+            publish_stream("a", {"rows": [2]})
+            raise RuntimeError("cable out")
+
+        client = _client()
+        message = MagicMock()
+        message.header.model_extra = {}
+        with self.assertRaises(RuntimeError):
+            await EdgeRunner(client, Driver())._execute_publishing(message, record, {}, None)
+        self.assertEqual([c.args[1]["data"]["rows"] for c in client._publish.await_args_list], [[1], [2]])
 
 
 if __name__ == "__main__":
