@@ -29,16 +29,10 @@ Status of a command response:
 ##### `CommandResponseCode`
 Error codes for command responses:
 - `COMMAND_CANCELLED`: Command was cancelled before completion
-- `JSON_DECODE_ERROR`: Failed to decode JSON payload
 - `EXECUTION_ERROR`: General execution error
 - `EXECUTION_LOCKED`: Execution is locked (another command is running)
 - `UNKNOWN_COMMAND`: Command name not recognized
-- `PAUSE_ERROR`: Error occurred while pausing execution
-- `RESUME_ERROR`: Error occurred while resuming execution
-- `NO_EXECUTION`: No execution found
 - `RUN_ID_MISMATCH`: Run ID doesn't match current execution
-- `CANCEL_ERROR`: Error occurred while cancelling execution
-- `MACHINE_PAUSED`: Reserved; paused machines hold queued commands instead of rejecting them
 
 ##### `MessageType`
 Type of NATS message:
@@ -388,7 +382,7 @@ def record(self, channel: int, duration: float) -> dict:
 - Publish new rows under `rows` as soon as they arrive. The edge joins them and sends at most one message per second on each stream; set `@data(stream_interval=...)` for another interval in seconds. Data without a `rows` list is not joined but sent at once, so publish it at most a few times per second: loggers store every sample.
 - Call it in the thread that runs the command. In a thread the driver starts itself it does nothing, unless you start that thread with `contextvars.copy_context().run`. Outside an edge, for example in a unit test, it also does nothing.
 
-Health and named telemetry streams now use one wire envelope:
+Health and named telemetry streams use one wire envelope:
 
 ```json
 {"timestamp":"2026-07-07T09:41:42Z","data":{"g":12.5,"fresh":true,"sensor":null}}
@@ -396,25 +390,8 @@ Health and named telemetry streams now use one wire envelope:
 
 The outer timestamp is the SDK publication time. The entire caller dictionary
 goes inside `data`, without mutation or flattening; even caller `timestamp` and
-`data` keys remain measurement fields inside that object. Keep returning plain
-dictionaries from decorators and calling `publish_tlm_stream(name, data)` or
-`publish_health(vitals)` as before; do not pre-wrap them. Position and threadsafe
-stream publication use the same envelope. Polling/throttling and `None`-to-skip
-semantics are unchanged. Heartbeats, machine state, commands, responses, subjects
-and encryption framing are **not** changed.
-
-This is a telemetry **wire-format change** from flattened `{timestamp, ...data}`.
-Upgrade consumers before publishers: the companion ClickHouse logger accepts
-both formats and stores just the measurement object in its generic `data` String
-alongside unchanged `raw_json`; Influx and ReductStore health consumers have
-compatibility handling. Raw CLI watch and `tests/get_position.py` display the
-whole JSON unchanged. Custom consumers must read metrics under `data` for new
-publishers and retain fallback for old ones during rollout. The compatibility
-rule recognizes exactly `{timestamp, data}` with object-valued `data`, unwrapping
-once. Legacy objects with extra siblings keep those fields. An old flattened
-object containing only these two keys is inherently ambiguous and is interpreted
-as the new envelope; audit those publishers before rollout. There is no new
-marker/version key, no SDK caller-API change, and no automatic release/deployment.
+`data` keys remain measurement fields inside that object. Return plain
+dictionaries; do not wrap them yourself.
 
 #### Machine state, heartbeat, and host health
 

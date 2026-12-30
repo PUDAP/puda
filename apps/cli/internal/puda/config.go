@@ -190,8 +190,7 @@ func findProjectConfigInDir(dir string) (string, error) {
 }
 
 // ProjectConfigPath returns the path to the project-level puda.config file.
-// It recursively searches for puda.config, then the legacy config.json, starting
-// from the current directory and walking up the directory tree.
+// It searches the current directory, then its parents.
 func ProjectConfigPath() (string, error) {
 	// Start from current working directory
 	dir, err := os.Getwd()
@@ -223,7 +222,7 @@ func ProjectConfigPath() (string, error) {
 	}
 }
 
-// LoadProjectConfig loads the project-level config.json file and returns it as a ProjectConfig.
+// LoadProjectConfig loads the project-level puda.config file and returns it as a ProjectConfig.
 // If the project config is not found, it returns an error.
 func LoadProjectConfig() (*ProjectConfig, error) {
 	configPath, err := ProjectConfigPath()

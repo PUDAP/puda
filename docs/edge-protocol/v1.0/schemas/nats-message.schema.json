@@ -123,19 +123,12 @@
             {
               "enum": [
                 "COMMAND_CANCELLED",
-                "JSON_DECODE_ERROR",
                 "EXECUTION_ERROR",
                 "EXECUTION_LOCKED",
                 "UNKNOWN_COMMAND",
-                "PAUSE_ERROR",
-                "RESUME_ERROR",
-                "NO_EXECUTION",
                 "RUN_ID_MISMATCH",
                 "MISSING_RUN_ID",
-                "CANCEL_ERROR",
-                "MACHINE_PAUSED",
-                "MACHINE_ESTOPPED",
-                "ESTOP_NOT_SUPPORTED"
+                "MACHINE_ESTOPPED"
               ]
             },
             {
@@ -181,19 +174,12 @@
                   {
                     "enum": [
                       "COMMAND_CANCELLED",
-                      "JSON_DECODE_ERROR",
                       "EXECUTION_ERROR",
                       "EXECUTION_LOCKED",
                       "UNKNOWN_COMMAND",
-                      "PAUSE_ERROR",
-                      "RESUME_ERROR",
-                      "NO_EXECUTION",
                       "RUN_ID_MISMATCH",
                       "MISSING_RUN_ID",
-                      "CANCEL_ERROR",
-                      "MACHINE_PAUSED",
-                      "MACHINE_ESTOPPED",
-                      "ESTOP_NOT_SUPPORTED"
+                      "MACHINE_ESTOPPED"
                     ]
                   },
                   {

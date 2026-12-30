@@ -1,7 +1,5 @@
 package puda
 
-import "encoding/json"
-
 // CommandRequest represents a command request
 type CommandRequest struct {
 	Name       string                 `json:"name"`
@@ -108,30 +106,6 @@ type ConfigUser struct {
 	// Default marks an identity generated from the OS username rather than
 	// chosen with puda login.
 	Default bool `json:"default,omitempty"`
-}
-
-// UnmarshalJSON keeps config loading compatible with the legacy "userid" key.
-func (u *ConfigUser) UnmarshalJSON(data []byte) error {
-	type configUserAlias struct {
-		Username     string `json:"username"`
-		UserID       string `json:"user_id"`
-		LegacyUserID string `json:"userid"`
-		Default      bool   `json:"default"`
-	}
-
-	var alias configUserAlias
-	if err := json.Unmarshal(data, &alias); err != nil {
-		return err
-	}
-
-	u.Username = alias.Username
-	u.UserID = alias.UserID
-	u.Default = alias.Default
-	if u.UserID == "" {
-		u.UserID = alias.LegacyUserID
-	}
-
-	return nil
 }
 
 type ConfigDatabase struct {

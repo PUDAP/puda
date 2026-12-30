@@ -32,9 +32,6 @@ finishes. Use the machine's physical stop then.
 
 An error result carries the edge's "code" (below). Errors mean the hardware
 stop may not have happened; check the machine physically:
-  - ESTOP_NOT_SUPPORTED: an edge on an older SDK whose driver has no estop
-    hook; same as "hardware_stop": false.
-  - Unknown immediate command: the edge SDK predates estop (needs SDK 0.0.23+).
   - no responders: machine offline: nothing is listening for that machine,
     so the estop was not delivered and no hardware action happened.
   - no reply within ...; outcome unknown: the estop may have run; it is safe

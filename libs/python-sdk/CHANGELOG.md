@@ -19,6 +19,7 @@ judge compatibility by that, not by package versions.
 ### Removed
 
 - **Breaking:** matching a response without `command_id` by run, step and command name. `ResponseHandler.register_pending` takes only the command ID. ([#100](https://github.com/PUDAP/puda/pull/100))
+- **Breaking:** the `CommandResponseCode` members no edge sends: `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `NO_EXECUTION`, `CANCEL_ERROR`, `MACHINE_PAUSED` and `ESTOP_NOT_SUPPORTED`. ([#101](https://github.com/PUDAP/puda/pull/101))
 
 ## [0.2.0rc5] - 2026-12-30
 

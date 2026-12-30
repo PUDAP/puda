@@ -7,6 +7,10 @@
 - `puda run watch --human` shows every running command with its parameters. It reads the `running` array of edges on Python SDK 0.2.0rc6 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
 - **Breaking:** responses are matched by `command_id` only, so queued commands need an edge on Python SDK 0.1.0rc2 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
 
+### Removed
+
+- **Breaking:** the old `userid` key in the user config (use `user_id`), and livestream records that have a `url` but no `host`. ([#101](https://github.com/PUDAP/puda/pull/101))
+
 ## 0.2.0-rc6 — 2026-12-29 (prerelease)
 
 Pairs with Python SDK 0.2.0rc4.

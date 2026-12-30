@@ -56,8 +56,7 @@ type MachineCommands struct {
 	Commands string           `json:"commands"`
 	Catalog  []MachineCommand `json:"catalog"`
 	// Hooks lists the lifecycle hooks the driver implements (pause, resume,
-	// reset, estop, abort, shutdown). Nil when the edge does not report them
-	// (Python SDK older than 0.1.0).
+	// reset, estop, abort, shutdown). Nil when it has none.
 	Hooks []string `json:"hooks"`
 }
 
@@ -66,8 +65,7 @@ type MachineCommand struct {
 	Signature string                `json:"signature"`
 	Doc       *string               `json:"doc"`
 	Safety    *MachineCommandSafety `json:"safety"`
-	// Data describes what the command produces. Nil when the driver has no
-	// @data or the edge predates it.
+	// Data describes what the command produces. Nil without @data.
 	Data          *MachineCommandData         `json:"data,omitempty"`
 	Parameters    map[string]CatalogParameter `json:"parameters,omitempty"`
 	DocPresent    bool                        `json:"-"`

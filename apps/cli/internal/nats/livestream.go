@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,7 +43,6 @@ type Livestream struct {
 type livestreamRecord struct {
 	Name        string   `json:"name"`
 	Host        string   `json:"host"`
-	URL         string   `json:"url,omitempty"`
 	Description string   `json:"description"`
 	MachineIDs  []string `json:"machine_ids"`
 }
@@ -127,19 +125,8 @@ func subtractStrings(existing, removed []string) []string {
 	return out
 }
 
-func hostFromLegacyURL(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return ""
-	}
-	return parsed.Hostname()
-}
-
 func livestreamFromRecord(record livestreamRecord, key string) Livestream {
 	host := strings.TrimSpace(record.Host)
-	if host == "" {
-		host = hostFromLegacyURL(record.URL)
-	}
 	ids := uniqueStrings(record.MachineIDs)
 	if ids == nil {
 		ids = []string{}

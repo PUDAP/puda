@@ -76,8 +76,6 @@ changing stdout or exit status; `healthcheck` reports the result in its JSON
 independently; CLI 0.2.0 and Python SDK 0.1.0 are the first releases speaking
 Edge Protocol 1.0. See [Edge protocol compatibility](docs/compatibility.md).
 
-The `machine ping` alias has been removed; use `puda machine info <machine_ids>`.
-
 ## Healthcheck machine contract
 
 `puda healthcheck` writes exactly one JSON object to stdout by default, including
@@ -292,7 +290,7 @@ folder with the same name is never deleted and makes the command exit non-zero
 after the other skills are linked. Local paths never go through npx.
 
 Upgrading the CLI and running `puda skills update` re-adds official skills from
-the new release, replacing same-name legacy `PUDAP/skills` lock entries. It does
+the new release, replacing same-name old `PUDAP/skills` lock entries. It does
 not remove legacy-only skills such as `puda-memory`. See the
 [migration guide](docs/skills-migration.md) for lock/coexistence details,
 local testing before publication, and the old-repository pointer plan.
