@@ -261,7 +261,7 @@ class Wire:
             command["kwargs"] = kwargs
         return {"header": {"protocol_version": "1.0", "message_type": "command", "user_id": "it", "username": "it",
                            "machine_id": self.machine_id, "run_id": run_id,
-                           "timestamp": timestamp or _now()},
+                           "timestamp": timestamp or _now(), "command_id": str(uuid.uuid4())},
                 "command": command}
 
     async def publish_raw(self, kind: str, data: bytes) -> None:

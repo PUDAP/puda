@@ -79,8 +79,7 @@ class ResponseHandler:
         """Handle incoming response messages.
 
         A response is matched by the ``header.command_id`` this client set on
-        the command and the edge echoed (§8.4). Edges that do not echo it (SDK
-        older than 0.1.0rc2) are matched by run, step and command name.
+        the command and the edge echoed (§8.4).
         """
         try:
             message = NATSMessage.model_validate_json(self.encryption.open_payload(msg.subject, msg.data))
@@ -89,36 +88,14 @@ class ResponseHandler:
             step_number = message.command.step_number
             command_id = (message.header.model_extra or {}).get("command_id")
 
-            key = None
-            if command_id:
-                if command_id in self._pending_responses:
-                    key = command_id
-            else:
-                if run_id is None or step_number is None:
-                    logger.error(
-                        "Response missing required fields: command=%s, step_number=%s, run_id=%s - putting back in queue",
-                        command, step_number, run_id
-                    )
-                    await msg.nak()
-                    return
-                for candidate, pending in self._pending_responses.items():
-                    if (
-                        pending['response'] is None
-                        and pending['run_id'] == run_id
-                        and pending['step_number'] == step_number
-                        and pending['name'] == command
-                    ):
-                        key = candidate
-                        break
-
-            if key is not None:
+            pending = self._pending_responses.get(command_id)
+            if pending is not None:
                 logger.info(
                     "Response received: command=%s, step_number=%s, run_id=%s, status=%s",
                     command, step_number, run_id, message.response.status
                 )
                 if message.response.status == CommandResponseStatus.ERROR:
                     logger.error("Error Code: %s, Message: %s", message.response.code, message.response.message)
-                pending = self._pending_responses[key]
                 # Don't delete here - let get_response() delete it after retrieval
                 pending['response'] = message
                 pending['event'].set()
@@ -143,15 +120,12 @@ class ResponseHandler:
             except Exception:
                 pass
 
-    def register_pending(self, command_id: str, run_id: str, step_number: int, name: str) -> asyncio.Event:
+    def register_pending(self, command_id: str) -> asyncio.Event:
         """Register the queued command *command_id* as waiting; return its event."""
         event = asyncio.Event()
         self._pending_responses[command_id] = {
             'event': event,
             'response': None,
-            'run_id': run_id,
-            'step_number': step_number,
-            'name': name,
         }
         return event
 
@@ -352,7 +326,7 @@ class CommandService:
         response_handler = await self._get_response_handler(request.machine_id)
         # Echoed by the edge, so the response is matched to this command only (§8.4).
         command_id = str(uuid.uuid4())
-        response_event = response_handler.register_pending(command_id, run_id, request.step_number, request.name)
+        response_event = response_handler.register_pending(command_id)
 
         # Build payload
         payload = self._build_command_payload(request, request.machine_id, run_id, user_id, username)

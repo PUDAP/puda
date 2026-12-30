@@ -51,6 +51,11 @@ def check_examples() -> int:
                 for error in validator.iter_errors(json.loads(path.read_text())):
                     failures.append(f"{path.name}: {error.message} at {list(error.absolute_path)}")
                 count += 1
+    # Queued commands and their responses carry command_id (§8.1); the envelope schema also covers immediate ones.
+    for pattern in ("command-queue*.json", "response-queue*.json"):
+        for path in sorted((HERE / "examples").glob(pattern)):
+            if not json.loads(path.read_text())["header"].get("command_id"):
+                failures.append(f"{path.name}: no header.command_id")
     keyring = jsonschema.Draft202012Validator(schema("keyring-record"))
     for record in json.loads((HERE / "examples" / "keyring-records.json").read_text()):
         record = {k: v for k, v in record.items() if not k.startswith("_")}

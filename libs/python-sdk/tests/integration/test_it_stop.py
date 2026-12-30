@@ -69,14 +69,14 @@ class EndTests(EdgeTestCase):
         self.assertEqual((await self.wire.call("end", new_run()))["code"], "RUN_ID_MISMATCH")
         refused = await self.wire.call("end", run)
         self.assertEqual(refused["code"], "EXECUTION_LOCKED")
-        (running,) = refused["data"]["running"].values()
+        (running,) = refused["data"]["running"]
         self.assertEqual((running["name"], running["params"]), ("hold", {"seconds": 30}))
         self.assertEqual(refused["data"]["queued"], 1)
 
         aborted = await self.wire.call("end", run, step=1, params={"abort": True})
         self.assertEqual(aborted["status"], "success")
-        (stopped,) = aborted["data"]["aborted"].values()
-        self.assertEqual(stopped["name"], "hold")
+        (stopped,) = aborted["data"]["aborted"]
+        self.assertEqual((stopped["name"], stopped["command_id"]), ("hold", running["command_id"]))
         self.assertTrue(aborted["data"]["driver_abort"])
         self.assertNotIn("finished", aborted["data"])
         self.assertEqual(aborted["data"]["queued"], 1)

@@ -6,7 +6,8 @@
     "username": "it",
     "machine_id": "proto-test",
     "run_id": "33333333-3333-4444-8555-666666666666",
-    "timestamp": "2026-11-25T04:22:01Z"
+    "timestamp": "2026-11-25T04:22:01Z",
+    "command_id": "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11"
   },
   "command": {
     "name": "hold",

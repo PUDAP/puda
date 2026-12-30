@@ -109,8 +109,8 @@ func received(t *testing.T, ch <-chan *puda.NATSMessage) *puda.NATSMessage {
 // reply must not satisfy aspirate_from's waiter.
 func TestDispatcherRoutesByCommandID(t *testing.T) {
 	d := NewResponseDispatcher(nil, "u")
-	home := d.Register("id-home", "run", 1, "first", "home")
-	aspirate := d.Register("id-asp", "run", 1, "first", "aspirate_from")
+	home := d.Register("id-home")
+	aspirate := d.Register("id-asp")
 
 	if !d.route(response("id-home", "run", 1, "first", "home", "success")) {
 		t.Fatal("home response not routed")
@@ -126,28 +126,9 @@ func TestDispatcherRoutesByCommandID(t *testing.T) {
 		t.Fatalf("aspirate waiter got %+v, want its own error", got)
 	}
 	// Another client's command_id is never routed to this client's waiters.
-	mine := d.Register("id-mine", "run", 1, "first", "home")
+	mine := d.Register("id-mine")
 	if d.route(response("id-other-client", "run", 1, "first", "home", "success")) || received(t, mine) != nil {
 		t.Fatal("a response with another command_id was routed")
-	}
-}
-
-// Edges older than SDK 0.1.0rc2 do not echo command_id: fall back to
-// (run, step, machine) and require the command name to match.
-func TestDispatcherFallbackForEdgesWithoutCommandID(t *testing.T) {
-	d := NewResponseDispatcher(nil, "u")
-	home := d.Register("id-home", "run", 1, "first", "home")
-	aspirate := d.Register("id-asp", "run", 1, "first", "aspirate_from")
-
-	d.route(response("", "run", 1, "first", "aspirate_from", "error"))
-	if got := received(t, home); got != nil {
-		t.Fatalf("home waiter got aspirate's response: %+v", got)
-	}
-	if got := received(t, aspirate); got == nil {
-		t.Fatal("aspirate waiter got nothing")
-	}
-	if d.route(response("", "run", 1, "first", "move", "success")) {
-		t.Fatal("a response for an unregistered command name was routed")
 	}
 }
 

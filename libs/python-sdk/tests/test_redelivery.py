@@ -80,18 +80,30 @@ class RedeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(redelivered.termed)
         self.assertEqual(self.only_response()["code"], "COMMAND_CANCELLED")
 
+    async def test_command_without_command_id_is_refused(self) -> None:
+        msg = FakeMsg(_message("move", command_id=""), seq=7)
+        await self.processor.process_queue(msg, self.handler)
+        self.assertEqual(self.runs, [])
+        self.assertTrue(msg.termed)
+        self.assertIn("header.command_id: required", self.only_response()["message"])
+        self.assertEqual(self.processor.run_manager.get_active_run_id(), "run-1")
+
     async def test_every_command_in_the_previous_running_marker_is_outcome_unknown(self) -> None:
-        entry = {"name": "move", "params": {}, "step_number": 1, "run_id": "run-1"}
-        for running, seq, code in (
-            ({"9": entry, "10": entry}, 9, "EXECUTION_ERROR"),
-            ({"9": entry, "10": entry}, 10, "EXECUTION_ERROR"),
-            ({"9": entry, "10": entry}, 11, "COMMAND_CANCELLED"),  # behind them: never started
-            ({"name": "move", "stream_seq": 9}, 11, "EXECUTION_ERROR"),  # unreadable: stay cautious
+        def entry(command_id: str) -> dict:
+            return {"name": "move", "params": {}, "step_number": 1, "run_id": "run-1", "command_id": command_id}
+
+        both = [entry("id-1"), entry("id-2")]
+        for running, command_id, code in (
+            (both, "id-1", "EXECUTION_ERROR"),
+            (both, "id-2", "EXECUTION_ERROR"),
+            (both, "id-3", "COMMAND_CANCELLED"),  # behind them: never started
+            ({"name": "move"}, "id-3", "EXECUTION_ERROR"),  # unreadable: stay cautious
         ):
-            with self.subTest(running=running, seq=seq):
+            with self.subTest(running=running, command_id=command_id):
                 await self.asyncSetUp()
                 self.processor.set_previous_state({"state": "busy", "run_id": "run-1", "running": running})
-                await self.processor.process_queue(self.msg(seq=seq, delivered=2), self.handler)
+                redelivered = FakeMsg(_message("move", command_id=command_id), seq=9, delivered=2)
+                await self.processor.process_queue(redelivered, self.handler)
                 self.assertEqual(self.runs, [])
                 self.assertEqual(self.only_response()["code"], code)
 

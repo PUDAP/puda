@@ -23,14 +23,15 @@
     "code": null,
     "message": null,
     "data": {
-      "aborted": {
-        "15": {
+      "aborted": [
+        {
           "name": "hold",
           "params": {},
           "step_number": 1,
+          "command_id": "6f1c2a4e-9b7d-4c3e-8a21-5d0f7e9b3c11",
           "elapsed_s": 1.5
         }
-      },
+      ],
       "driver_abort": true,
       "queued": 1
     }

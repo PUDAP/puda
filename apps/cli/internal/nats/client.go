@@ -179,7 +179,7 @@ func SendQueueCommandWithContext(ctx context.Context, interlock *sync.Mutex, js 
 		return nil, err
 	}
 
-	responseCh := dispatcher.Register(payload.Header.CommandID, runID, request.StepNumber, request.MachineID, request.Name)
+	responseCh := dispatcher.Register(payload.Header.CommandID)
 	defer dispatcher.Unregister(payload.Header.CommandID)
 
 	// Publish command with ack wait long enough for busy streams (default is 5s), retry up to 3 times

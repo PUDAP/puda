@@ -35,10 +35,9 @@ def publish_stream(name: str, data: dict[str, Any]) -> None:
     """Publish live data of the running command on ``puda.{machine_id}.tlm.stream.{name}``.
 
     Call it from a ``@command`` method, or from code that method calls in the
-    same thread. The edge adds ``run_id``, ``command_id`` (``None`` if the client
-    sent none) and ``command``, the command's name, to *data*. It returns at once
-    and a sample that cannot be sent is lost, so the command still returns its
-    complete result. Outside an edge it does nothing.
+    same thread. The edge adds ``run_id``, ``command_id`` and ``command``, the
+    command's name, to *data*. It returns at once and a sample that cannot be
+    sent is lost, so the command still returns its complete result. Outside an edge it does nothing.
 
     Pass new rows as ``{"rows": [...]}`` as soon as they arrive: the edge joins
     them and sends at most one message per ``@data(stream_interval=...)``.

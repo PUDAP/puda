@@ -32,19 +32,17 @@
       ]
     },
     "running": {
-      "type": "object",
-      "minProperties": 1,
-      "description": "SDK-owned (\u00a710): the queued commands that have started, keyed by stream sequence. Absent when none has. Clients MUST NOT require it.",
-      "propertyNames": {
-        "pattern": "^[1-9][0-9]*$"
-      },
-      "additionalProperties": {
+      "type": "array",
+      "minItems": 1,
+      "description": "SDK-owned (\u00a710): the queued commands that have started, in that order. Absent when none has. Clients MUST NOT require it.",
+      "items": {
         "type": "object",
         "required": [
           "name",
           "params",
           "step_number",
-          "run_id"
+          "run_id",
+          "command_id"
         ],
         "properties": {
           "name": {
@@ -58,6 +56,10 @@
           },
           "run_id": {
             "type": "string"
+          },
+          "command_id": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

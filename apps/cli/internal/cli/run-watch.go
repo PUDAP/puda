@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -209,7 +208,7 @@ func humanRunWatchRecord(record pudanats.RunWatchRecord) string {
 		_ = json.Unmarshal(record.Data, &state)
 		text := fmt.Sprintf("%s%s %s state=%v run_id=%v", prefix, record.MachineID, record.Type, state["state"], state["run_id"])
 		var commands []string
-		running, _ := state["running"].(map[string]any)
+		running, _ := state["running"].([]any)
 		for _, entry := range running {
 			if command, ok := entry.(map[string]any); ok {
 				params, _ := json.Marshal(command["params"])
@@ -217,7 +216,6 @@ func humanRunWatchRecord(record pudanats.RunWatchRecord) string {
 			}
 		}
 		if len(commands) > 0 {
-			sort.Strings(commands)
 			text += " running=" + strings.Join(commands, ", ")
 		}
 		if lastError, ok := state["last_error"]; ok && lastError != nil {
