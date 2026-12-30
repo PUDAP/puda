@@ -95,6 +95,7 @@ class CommandData:
     format: str | None = None
     uses: tuple[str, ...] = ()
     stream: str | None = None
+    stream_interval: float = 1.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -180,6 +181,7 @@ def data(
     format: str | None = None,
     uses: Sequence[str] | None = None,
     stream: str | None = None,
+    stream_interval: float = 1.0,
 ) -> Callable[[F], F]:
     """Describe the data a ``@command`` method produces.
 
@@ -188,7 +190,9 @@ def data(
     ``uses`` lists what it can be used for. ``stream`` names the telemetry
     stream on which the command publishes this data while it runs (see
     ``publish_stream``); ``{parameter}`` stands for the value of one of the
-    command's parameters, e.g. ``ch{channel}``. All fields are keyword-only.
+    command's parameters, e.g. ``ch{channel}``. ``stream_interval`` is the least time in seconds between
+    two messages on that stream: the edge joins the ``rows`` published in
+    between. All fields are keyword-only.
     """
     if not isinstance(summary, str) or not summary.strip():
         raise ValueError("@data requires a non-empty summary")
@@ -196,12 +200,15 @@ def data(
         raise TypeError("@data format must be a string")
     if isinstance(uses, str):
         raise TypeError("@data uses must be a list of strings")
+    if isinstance(stream_interval, bool) or not isinstance(stream_interval, (int, float)) or stream_interval <= 0:
+        raise ValueError("@data stream_interval must be a positive number of seconds")
 
     meta = CommandData(
         summary=summary.strip(),
         format=(format or "").strip() or None,
         uses=tuple(uses or ()),
         stream=stream,
+        stream_interval=float(stream_interval),
     )
 
     def decorator(func: F) -> F:
