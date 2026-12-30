@@ -19,6 +19,7 @@ from .command import (
     LIFECYCLE_HOOKS,
     SDK_UPDATE_ERROR,
     build_command_catalog,
+    get_data,
     require_command_names,
     resolve_hook_names,
 )
@@ -35,7 +36,7 @@ from .models import (
 )
 from .host_health import read_host_health
 from .machine_state import find_machine_state_handler
-from .tlm_stream import _command_publisher, iter_tlm_stream_methods, tlm_stream_description
+from .tlm_stream import RowJoiner, _command_publisher, iter_tlm_stream_methods, tlm_stream_description
 
 logger = logging.getLogger(__name__)
 
@@ -422,8 +423,8 @@ class EdgeRunner:
                 await self._publish_state(MachineState.ERROR, run_id)
                 return error_response
 
-            task = asyncio.create_task(_execute_handler(
-                handler, params, kwargs, self._queued_stop_reason, self._stream_publisher(message)
+            task = asyncio.create_task(self._execute_publishing(
+                message, handler, params, kwargs, self._queued_stop_reason
             ))
             self.exec_state.set_current_task(task)
 
@@ -492,9 +493,7 @@ class EdgeRunner:
             )
             if error_response is not None:
                 return error_response
-            handler_result = await _execute_handler(
-                handler, params, kwargs, publish=self._stream_publisher(message)
-            )
+            handler_result = await self._execute_publishing(message, handler, params, kwargs)
             logger.info("Immediate command %s completed (run_id: %s)", command_name, run_id)
             return CommandResponse(
                 status=CommandResponseStatus.SUCCESS,
@@ -595,14 +594,32 @@ class EdgeRunner:
         commands = getattr(self.nats_client, "commands", None)
         return commands.queued_stop_reason() if commands is not None else None
 
-    def _stream_publisher(self, message: NATSMessage) -> Callable[[str, dict[str, Any]], Any]:
-        """What ``publish_stream`` does while the command of *message* runs."""
+    async def _execute_publishing(
+        self,
+        message: NATSMessage,
+        handler: Callable[..., Any],
+        params: dict | None,
+        kwargs: dict | None,
+        stop_reason: Callable[[], str | None] | None = None,
+    ) -> Any:
+        """Run *handler*; what it gives ``publish_stream`` is all sent before this returns."""
         source = {
             "run_id": message.header.run_id,
             "command_id": (message.header.model_extra or {}).get("command_id"),
             "command": message.command.name,
         }
-        return lambda name, data: self.nats_client.publish_tlm_stream_threadsafe(name, {**data, **source})
+        described = get_data(handler)
+        rows = RowJoiner(self.nats_client.publish_tlm_stream, described.stream_interval if described else 1.0)
+        loop = asyncio.get_running_loop()
+
+        def publish(name: str, data: dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(rows.add, name, {**data, **source})
+
+        try:
+            return await _execute_handler(handler, params, kwargs, stop_reason, publish)
+        finally:
+            await asyncio.sleep(0)  # the last publish() calls may still be queued on the loop
+            await rows.close()
 
     def _active_run_id(self) -> str | None:
         commands = getattr(self.nats_client, "commands", None)
