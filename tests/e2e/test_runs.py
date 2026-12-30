@@ -421,3 +421,21 @@ def test_machine_end_publishes_run_end_only_in_a_project(e2e) -> None:
     assert cli.state(m)["run_id"] is None
     e2e.run_log.settle()
     assert e2e.run_log.events("outside", "run.end") == []
+
+
+def test_one_step_runs_concurrent_commands_of_one_machine_together(e2e) -> None:
+    cli = e2e.cli
+    m = e2e.edge().machine_id
+    path, protocol_id = e2e.protocol([_step(m, 1, "record", channel=1, points=20, interval=0.1),
+                                      _step(m, 1, "record", channel=2, points=20, interval=0.1), _echo(m, 2, "after")])
+    cli("protocol", "run", "--file", str(path), "--yes")
+    calls = [line.split(" INFO ")[1] for line in e2e.edges[0].output().splitlines() if "driver INFO EXEC" in line
+             or "driver INFO DONE" in line]
+    assert sorted(calls[:2]) == ["EXEC record ch1", "EXEC record ch2"], calls
+    assert sorted(calls[2:4]) == ["DONE record ch1", "DONE record ch2"], calls
+    assert calls[4:] == ["EXEC echo after"], calls
+    assert _started(e2e, protocol_id)
+
+    path, _ = e2e.protocol([_step(m, 1, "record", channel=1, points=1), _echo(m, 1, "together")])
+    refused = cli("protocol", "run", "--file", str(path), "--yes", ok=False)
+    assert "not concurrent" in refused.err

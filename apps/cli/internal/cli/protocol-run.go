@@ -22,6 +22,7 @@ var protocolRunCmd = &cobra.Command{
 	Long: `Run a protocol on machines via NATS.
 Loads a protocol JSON file from the given path and runs commands step-by-step, stopping on first error.
 Commands with the same step_number are sent in parallel and must all finish before the next step runs.
+Several of them may use the same machine only if its catalog marks each as concurrent.
 A command named wait is handled by the CLI: it sleeps for params.seconds and is not sent to a machine.
 Omit machine_id to pause the whole protocol. Set machine_id to pause only that machine while other machines at the same step run.
 Before a step containing a command with safety.confirm=true, the complete

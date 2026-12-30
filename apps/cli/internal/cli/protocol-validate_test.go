@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -482,5 +483,40 @@ func TestParseMachineCommandSignature(t *testing.T) {
 	}}, parsed)
 	if len(errors) != 0 {
 		t.Fatalf("unannotated kwargs rejected extra params: %+v", errors)
+	}
+}
+
+func TestSameMachineTwiceInAStepNeedsConcurrentCommands(t *testing.T) {
+	record, home := testCommand("record", "(channel: int)", "doc", nil), testCommand("home", "()", "doc", nil)
+	record.Concurrent = true
+	on := func(step int, machineID, name string) puda.CommandRequest {
+		command := puda.CommandRequest{StepNumber: step, MachineID: machineID, Name: name}
+		if name == "record" {
+			command.Params = map[string]interface{}{"channel": float64(1)}
+		}
+		return command
+	}
+	for name, tc := range map[string]struct {
+		commands []puda.CommandRequest
+		wrong    []int
+	}{
+		"all concurrent":     {[]puda.CommandRequest{on(1, "m", "record"), on(1, "m", "record")}, nil},
+		"one is not":         {[]puda.CommandRequest{on(1, "m", "record"), on(1, "m", "home")}, []int{1}},
+		"none is":            {[]puda.CommandRequest{on(1, "m", "home"), on(1, "m", "home")}, []int{0, 1}},
+		"different machines": {[]puda.CommandRequest{on(1, "m", "home"), on(1, "n", "home")}, nil},
+		"different steps":    {[]puda.CommandRequest{on(1, "m", "home"), on(2, "m", "home")}, nil},
+	} {
+		_, validationErrors := validateAndEnrichProtocol(validProtocol(tc.commands...), func(string) (pudanats.MachineCommands, error) {
+			return testCatalog(record, home), nil
+		})
+		var wrong []int
+		for _, err := range validationErrors {
+			if err.Field == "step_number" {
+				wrong = append(wrong, err.CommandIndex)
+			}
+		}
+		if !slices.Equal(wrong, tc.wrong) || len(validationErrors) != len(wrong) {
+			t.Errorf("%s: errors %v, want them on commands %v", name, validationErrors, tc.wrong)
+		}
 	}
 }

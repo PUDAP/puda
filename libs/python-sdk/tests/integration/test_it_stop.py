@@ -55,7 +55,7 @@ class HookTests(EdgeTestCase):
         response = await self.wire.run("pause", run, 1)
         self.assertEqual(response["code"], "EXECUTION_ERROR")
         self.assertIn("use puda machine pause", response["message"])
-        self.assertEqual((await self.wire.state())["state"], "idle")
+        self.assertEqual((await self.wire.state())["state"], "error")
 
 
 class EndTests(EdgeTestCase):

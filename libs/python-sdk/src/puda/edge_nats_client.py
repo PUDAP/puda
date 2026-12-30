@@ -334,6 +334,7 @@ class EdgeNatsClient:
             except (asyncio.CancelledError, Exception):
                 pass
             self._cmd_queue_task = None
+        await self.commands.cancel_running()
 
         await self._safe_unsubscribe(self._cmd_queue_sub)
         self._cmd_queue_sub = None

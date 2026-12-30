@@ -46,7 +46,7 @@ Create or update protocol JSON under the project's `protocols/` directory. Reuse
 
 ## Invariants
 
-- Commands sharing a `step_number` run in parallel; never repeat a `machine_id` in that group.
+- Commands sharing a `step_number` run in parallel. Repeat a `machine_id` in that group only if `puda machine commands <machine_id>` marks each of its commands `concurrent`, and only for work that doesn't conflict, such as different channels. If one fails, the run ends; the others finish and keep their data.
 - `wait` is handled by the CLI, never dispatched to hardware. Omit its `machine_id` for a protocol-wide pause; set it for a machine-specific pause.
 - Safety metadata must match the live catalog, including all fields; refresh it after edits.
 - At a `confirm: true` gate, show the operator the complete displayed commands and safety context, then wait for explicit approval before submitting `yes`. Parallel commands share one gate. Prompt only when the catalog sets `confirm: true`; reject or terminate if approval is denied.

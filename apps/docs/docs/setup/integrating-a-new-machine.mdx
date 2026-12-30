@@ -293,6 +293,24 @@ Prefer atomic commands that map to a single hardware action. Avoid commands that
 
 When a hardware operation fails, include the command, target values, and hardware response in the error message.
 
+### Commands that run at the same time
+
+A machine runs one command at a time. If it can really do several things at once, such as measuring on two channels, mark those commands:
+
+```python
+@command(concurrent=True)
+def measure(self, channel: int, duration: float) -> dict:
+    ...
+```
+
+A protocol can then use the machine several times in one step, as long as all those commands are concurrent. Your driver has to:
+
+- be safe for calls from several threads
+- raise when two commands conflict, for example on the same channel
+- stop all of them in `estop` and `abort`
+
+If one command fails, the run ends and nothing new starts, but the others finish and keep their data.
+
 ## `@safety` decorator
 
 Attach `@safety` to a `@command` method to publish advisory context in the command catalog. It does not block edge dispatch, so enforce hard preconditions in the method body by raising, for example `if not self._homed: raise RuntimeError("Machine is not homed; run home first")`. `@safety` without `@command` is ignored. Use [JSON primitives](#json-primitives) for `@safety` parameters.

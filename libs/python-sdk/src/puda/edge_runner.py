@@ -19,13 +19,13 @@ from .command import (
     LIFECYCLE_HOOKS,
     SDK_UPDATE_ERROR,
     build_command_catalog,
+    concurrent_command_names,
     get_data,
     require_command_names,
     resolve_hook_names,
 )
-from .edge_nats_client import EdgeNatsClient
+from .edge_nats_client import COMMAND_QUEUE_PER_MACHINE, EdgeNatsClient
 from .edge_updater import EdgeUpdater
-from .execution_state import ExecutionState
 from .models import (
     CommandResponse,
     CommandResponseStatus,
@@ -53,8 +53,6 @@ _HOOK_QUEUE_ERRORS = {
     "abort": "abort is a lifecycle hook; use puda machine end <machine_id> --run-id <run_id> --abort",
     "shutdown": "shutdown is a lifecycle hook and is not remotely callable",
 }
-
-# Seconds end --abort waits for the running command after driver abort.
 
 TLM_STREAM_ERROR_LOG_INTERVAL = 30.0  # seconds
 HOST_HEALTH_INTERVAL = 5.0  # seconds
@@ -144,6 +142,7 @@ async def _execute_handler(
     kwargs: dict | None = None,
     stop_reason: Callable[[], str | None] | None = None,
     publish: Callable[[str, dict[str, Any]], Any] | None = None,
+    executor: ThreadPoolExecutor | None = None,
 ) -> Any:
     """
     Run a synchronous handler in a thread pool so the async wrapper can be cancelled.
@@ -162,7 +161,7 @@ async def _execute_handler(
     loop = asyncio.get_event_loop()
     context = contextvars.copy_context()
     context.run(_command_publisher.set, publish)
-    return await loop.run_in_executor(None, lambda: context.run(handler, **params))
+    return await loop.run_in_executor(executor, lambda: context.run(handler, **params))
 
 
 class EdgeRunner:
@@ -243,15 +242,20 @@ class EdgeRunner:
                 ", ".join(f"{name} ({spec.interval}s)" for name, _, spec in self.tlm_streams),
             )
         self._tlm_stream_tasks: list[asyncio.Task] = []
-        # Manage command execution state
-        self.exec_state = ExecutionState()
         # Dedicated threads so an emergency stop never waits behind queued
         # commands or telemetry in the default executor.
         self._awaiting_reconnect = False
         # Separate pools: a hung abort hook must never occupy estop's thread.
         self._estop_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="puda-estop")
         self._abort_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="puda-abort")
-        self.nats_client.set_runtime_status_handler(self.exec_state.get_runtime_status)
+        # One thread for every queued command that can run at once.
+        self._command_executor = ThreadPoolExecutor(
+            max_workers=COMMAND_QUEUE_PER_MACHINE, thread_name_prefix="puda-command"
+        )
+        commands = getattr(nats_client, "commands", None)
+        if commands is not None:
+            commands.concurrent_commands = concurrent_command_names(machine_driver)
+            nats_client.set_runtime_status_handler(lambda: "busy" if commands.is_busy else "idle")
         # Self-update service; release driver resources before process exit
         self.updater = EdgeUpdater(
             nats_client=nats_client,
@@ -305,6 +309,7 @@ class EdgeRunner:
         await self._driver_shutdown()
         self._estop_executor.shutdown(wait=False)
         self._abort_executor.shutdown(wait=False)
+        self._command_executor.shutdown(wait=False)
         try:
             await self.nats_client.disconnect()
         except Exception as e:
@@ -356,14 +361,14 @@ class EdgeRunner:
                 # the catalog and state again as on startup.
                 self._awaiting_reconnect = False
                 await self._publish_commands()
-                await self._publish_state(MachineState.IDLE, self._active_run_id())
+                await self._publish_current_state()
             return True
         logger.warning("Connection closed, attempting to reconnect...")
         if await self.nats_client.connect():
             await self._setup_subscriptions()
             logger.info("Reconnected and re-subscribed")
             await self._publish_commands()
-            await self._publish_state(MachineState.IDLE, self._active_run_id())
+            await self._publish_current_state()
             await self.nats_client.subscribe_ping()
             return True
         logger.error("Reconnection failed, retrying in 5 seconds...")
@@ -397,72 +402,31 @@ class EdgeRunner:
 
         logger.info("Queue command received: run_id=%s, command_name=%s, params=%s, kwargs=%s", run_id, command_name, params, kwargs)
 
-        if not await self.exec_state.acquire_lock(run_id):
-            logger.warning(
-                "Cannot execute %s (run_id: %s): another command is running or cancelled",
-                command_name,
-                run_id,
+        # CommandProcessor puts the state after the command, once its result is stored.
+        await self._publish_state(MachineState.BUSY, self._active_run_id())
+        handler, error_response = _validate_handler(self.machine_driver, command_name, self.allowed_commands)
+        if error_response is not None:
+            return error_response
+        try:
+            result = await self._execute_publishing(
+                message, handler, params, kwargs, self._queued_stop_reason, self._command_executor
             )
-            await self._publish_state(MachineState.ERROR)
-            await self.nats_client.publish_log(
-                "ERROR", f"Cannot execute {command_name}: another command is running"
-            )
+        except _StoppedBeforeStart as stopped:
+            logger.warning("%s not started: stopped by %s", command_name, stopped)
             return CommandResponse(
                 status=CommandResponseStatus.ERROR,
-                code=CommandResponseCode.EXECUTION_LOCKED,
-                message=f"Cannot execute {command_name}: another command is running or cancelled",
-            )
-
-        try:
-            await self._publish_state(MachineState.BUSY, run_id)
-
-            handler, error_response = _validate_handler(
-                self.machine_driver, command_name, self.allowed_commands
-            )
-            if error_response is not None:
-                await self._publish_state(MachineState.ERROR, run_id)
-                return error_response
-
-            task = asyncio.create_task(self._execute_publishing(
-                message, handler, params, kwargs, self._queued_stop_reason
-            ))
-            self.exec_state.set_current_task(task)
-
-            try:
-                handler_result = await task
-            except _StoppedBeforeStart as stopped:
-                logger.warning("%s not started: stopped by %s", command_name, stopped)
-                await self._publish_state(MachineState.IDLE, self._active_run_id())
-                return CommandResponse(
-                    status=CommandResponseStatus.ERROR,
-                    code=CommandResponseCode.COMMAND_CANCELLED,
-                    message=f"Stopped by {stopped}",
-                )
-            except asyncio.CancelledError:
-                logger.info("Handler execution cancelled (run_id: %s)", run_id)
-                return CommandResponse(
-                    status=CommandResponseStatus.ERROR,
-                    code=CommandResponseCode.COMMAND_CANCELLED,
-                    message="Command was cancelled",
-                )
-
-            # The active run, not the message's: an abort may have ended it.
-            await self._publish_state(MachineState.IDLE, self._active_run_id())
-            await self.nats_client.publish_log("INFO", f"Command {command_name} completed")
-            return CommandResponse(
-                status=CommandResponseStatus.SUCCESS,
-                data=_normalize_handler_result(handler_result),
+                code=CommandResponseCode.COMMAND_CANCELLED,
+                message=f"Stopped by {stopped}",
             )
         except Exception as e:
             logger.error("Execute handler error (recoverable): %s", e, exc_info=True)
-            await self._publish_state(MachineState.ERROR, run_id)
             return CommandResponse(
                 status=CommandResponseStatus.ERROR,
                 code=CommandResponseCode.EXECUTION_ERROR,
                 message=str(e),
             )
-        finally:
-            self.exec_state.release_lock()
+        await self.nats_client.publish_log("INFO", f"Command {command_name} completed")
+        return CommandResponse(status=CommandResponseStatus.SUCCESS, data=_normalize_handler_result(result))
 
     async def _handle_immediate(self, message: NATSMessage) -> CommandResponse:
         if message.command is None:
@@ -589,10 +553,10 @@ class EdgeRunner:
 
     # -- helpers -------------------------------------------------------------
 
-    def _queued_stop_reason(self) -> str | None:
+    def _queued_stop_reason(self, command_id: str) -> str | None:
         """Why the queued command must not start now, or None."""
         commands = getattr(self.nats_client, "commands", None)
-        return commands.queued_stop_reason() if commands is not None else None
+        return commands.queued_stop_reason(command_id) if commands is not None else None
 
     async def _execute_publishing(
         self,
@@ -600,7 +564,8 @@ class EdgeRunner:
         handler: Callable[..., Any],
         params: dict | None,
         kwargs: dict | None,
-        stop_reason: Callable[[], str | None] | None = None,
+        stop_reason: Callable[[str], str | None] | None = None,
+        executor: ThreadPoolExecutor | None = None,
     ) -> Any:
         """Run *handler*; what it gives ``publish_stream`` is all sent before this returns."""
         source = {
@@ -616,7 +581,11 @@ class EdgeRunner:
             loop.call_soon_threadsafe(rows.add, name, {**data, **source})
 
         try:
-            return await _execute_handler(handler, params, kwargs, stop_reason, publish)
+            return await _execute_handler(
+                handler, params, kwargs,
+                (lambda: stop_reason(source["command_id"])) if stop_reason else None,
+                publish, executor,
+            )
         finally:
             await asyncio.sleep(0)  # the last publish() calls may still be queued on the loop
             await rows.close()
@@ -633,6 +602,12 @@ class EdgeRunner:
             state = MachineState.ESTOPPED
         payload: dict[str, Any] = {"state": state, "run_id": run_id}
         await self.nats_client.publish_state(payload)
+
+    async def _publish_current_state(self) -> None:
+        """Put the state after a reconnect."""
+        commands = getattr(self.nats_client, "commands", None)
+        busy = commands is not None and commands.is_busy
+        await self._publish_state(MachineState.BUSY if busy else MachineState.IDLE, self._active_run_id())
 
     async def _republish_after_keyring(self) -> None:
         await self.nats_client.republish_state()

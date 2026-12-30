@@ -108,13 +108,16 @@ func ValidateCommandStructure(commands []CommandRequest) []ValidationError {
 
 		if cmd.MachineID != "" && cmd.StepNumber >= 1 {
 			stepMachineKey := fmt.Sprintf("%s:%d", cmd.MachineID, cmd.StepNumber)
-			if previousIndex, ok := stepMachinePairs[stepMachineKey]; ok {
+			previousIndex, ok := stepMachinePairs[stepMachineKey]
+			// Several commands may share a machine if its catalog marks them
+			// concurrent, which protocol validate checks; a wait never may.
+			if ok && (waitCommand || IsWaitCommand(commands[previousIndex])) {
 				errors = append(errors, ValidationError{
 					CommandIndex: i,
 					Field:        "step_number",
 					Message:      fmt.Sprintf("duplicates command #%d for machine %s at step %d", previousIndex+1, cmd.MachineID, cmd.StepNumber),
 				})
-			} else {
+			} else if !ok {
 				stepMachinePairs[stepMachineKey] = i
 			}
 		}

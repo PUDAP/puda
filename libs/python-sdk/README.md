@@ -413,14 +413,6 @@ The method is called whenever machine state is published: at startup and reconne
 runner = EdgeRunner(nats_client=nats_client, machine_driver=driver)
 ```
 
-### 5. ExecutionState (`execution_state.py`)
-
-Thread-safe state management for command execution. Provides:
-- Execution lock to prevent concurrent commands
-- Current task tracking for cancellation
-- Running-command tracking for `end` refusals and `end --abort`
-- Thread-safe access to execution state
-
 ## Sending Commands
 
 The `CommandService` provides a high-level interface for sending commands to machines via NATS. See [`tests/commands.py`](tests/commands.py) and [`tests/batch_commands.py`](tests/batch_commands.py) for complete examples.
