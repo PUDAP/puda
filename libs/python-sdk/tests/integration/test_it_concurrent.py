@@ -32,6 +32,7 @@ class ConcurrentTests(EdgeTestCase):
         await self.record(run, 1, 2, points=30)
         await self.wire.queue("echo", run, 2, params={"message": "alone"})
         await self.record(run, 3, 3, points=2)  # must not overtake echo
+        await self.wait_for_log("EXEC record ch1")
         await self.wait_for_log("EXEC record ch2")
         self.assertEqual(await self.channels(), [1, 2])
         refused = await self.wire.call("end", run)
@@ -43,17 +44,19 @@ class ConcurrentTests(EdgeTestCase):
         together = self.wire.matching("queue", "record", run, 1)
         self.assertEqual([len(r["response"]["data"]["rows"]) for r in together], [20, 30])
         calls = [line.split(" INFO ")[1] for line in self.edge_log().splitlines() if "driver INFO E" in line or "driver INFO D" in line]
-        self.assertEqual(calls, ["EXEC record ch1", "EXEC record ch2", "DONE record ch1", "DONE record ch2",
-                                 "EXEC echo alone", "EXEC record ch3", "DONE record ch3"])
+        self.assertEqual(sorted(calls[:2]), ["EXEC record ch1", "EXEC record ch2"])
+        self.assertEqual(calls[2:], ["DONE record ch1", "DONE record ch2", "EXEC echo alone",
+                                     "EXEC record ch3", "DONE record ch3"])
         self.assertNotIn("running", await self.wait_state("idle", run))
 
     async def test_one_failure_ends_the_run_and_the_other_finishes(self) -> None:
         run = new_run()
         await self.wire.call("start", run)
         await self.record(run, 1, 1)
-        await self.record(run, 2, 1)  # same channel: the driver refuses it
-        await self.record(run, 3, 2)
+        await self.wait_for_log("EXEC record ch1")  # each runs in its own thread: the first to arrive gets the channel
+        await self.record(run, 2, 1)
         self.assertEqual((await self.wire.response("queue", "record", run, 2))["code"], "EXECUTION_ERROR")
+        await self.record(run, 3, 2)
         self.assertEqual((await self.wire.response("queue", "record", run, 3))["code"], "RUN_ID_MISMATCH")
         self.assertEqual((await self.wait_state("busy", None))["running"][0]["step_number"], 1)
         first = await self.wire.response("queue", "record", run, 1)
@@ -61,19 +64,19 @@ class ConcurrentTests(EdgeTestCase):
         self.assertNotIn("running", await self.wait_state("error", run))
 
     async def test_abort_stops_all_also_after_a_failure_ended_the_run(self) -> None:
-        for fail_first in (False, True):
+        for fail_first, one, two in ((False, 1, 2), (True, 3, 4)):
             with self.subTest(fail_first=fail_first):
                 run = new_run()
                 await self.wire.call("start", run)
-                await self.record(run, 1, 1, points=600)
-                await self.record(run, 2, 2, points=600)
+                await self.record(run, 1, one, points=600)
+                await self.record(run, 2, two, points=600)
+                await self.wait_for_log(f"EXEC record ch{one}")
+                await self.wait_for_log(f"EXEC record ch{two}")
                 if fail_first:
-                    await self.record(run, 3, 2)
+                    await self.record(run, 3, two)
                     await self.wire.response("queue", "record", run, 3)
-                else:
-                    await self.wait_for_log("EXEC record ch2")
                 aborted = (await self.wire.call("end", run, params={"abort": True}))["data"]
-                self.assertEqual([e["params"]["channel"] for e in aborted["aborted"]], [1, 2])
+                self.assertEqual([e["params"]["channel"] for e in aborted["aborted"]], [one, two])
                 self.assertEqual(aborted.get("already_ended", False), fail_first)
                 for step in (1, 2):
                     self.assertEqual((await self.wire.response("queue", "record", run, step))["code"], "COMMAND_CANCELLED")
@@ -85,6 +88,7 @@ class ConcurrentTests(EdgeTestCase):
         await self.record(run, 1, 1, points=600)
         await self.record(run, 2, 2, points=600)
         await self.wire.queue("echo", run, 3, params={"message": "held"})
+        await self.wait_for_log("EXEC record ch1")
         await self.wait_for_log("EXEC record ch2")
         await self.wire.call("estop")
         for step in (1, 2):
@@ -117,6 +121,7 @@ class ConcurrentTests(EdgeTestCase):
             await self.record(run, 1, 1, points=900)
             await self.record(run, 2, 2, points=900)
             await self.wire.queue("echo", run, 3, params={"message": "held"})
+            await self.wait_for_log("EXEC record ch1")
             await self.wait_for_log("EXEC record ch2")
             await asyncio.sleep(0.5)
             self.edge.kill()
