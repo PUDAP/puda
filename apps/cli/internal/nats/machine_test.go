@@ -67,7 +67,7 @@ func TestParseMachineCommands(t *testing.T) {
 				t.Fatalf("hooks = %v", commands.Hooks)
 			}
 		}},
-		{"no hooks before SDK 0.1.0", `{"commands":"","catalog":[]}`, func(t *testing.T, commands MachineCommands) {
+		{"no hooks", `{"commands":"","catalog":[]}`, func(t *testing.T, commands MachineCommands) {
 			if commands.Hooks != nil {
 				t.Fatalf("hooks = %v", commands.Hooks)
 			}

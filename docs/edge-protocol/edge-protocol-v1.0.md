@@ -240,7 +240,7 @@ Rules:
 - MUST NOT act, and MUST NOT be redelivered: a queued message is terminated. An immediate request is not stored, so there is nothing to ack.
 - MUST NOT change the run or the machine state.
 - MUST be answered `EXECUTION_ERROR` "Invalid command envelope: <field>: <problem>" when it is **correlatable**: a JSON object with a `header` object whose `machine_id` is a string and `run_id` a string or `null`, and a `command` object whose `step_number` is an integer. The response echoes the received object as in the rules above ([example](v1.0/examples/response-queue-malformed.json)).
-- Otherwise a queued message is dropped and logged; no client can match a response to it. An immediate request is still answered on its reply subject, because the reply needs no correlation: the body is `{"response": {…EXECUTION_ERROR…}}` without `header` or `command`. It is not recorded on `RESPONSE_IMMEDIATE`. `JSON_DECODE_ERROR` is not emitted.
+- Otherwise a queued message is dropped and logged; no client can match a response to it. An immediate request is still answered on its reply subject, because the reply needs no correlation: the body is `{"response": {…EXECUTION_ERROR…}}` without `header` or `command`. It is not recorded on `RESPONSE_IMMEDIATE`.
 - A missing or unsupported `header.protocol_version` (§2) is an invalid envelope like any other.
 
 ### 8.5 Driver command dispatch
@@ -261,11 +261,7 @@ Rules:
 | `COMMAND_CANCELLED` | The running queued command was stopped by `estop` or `end` with `abort`, or the edge shut down while it ran. |
 | `RUN_ID_MISMATCH` | No active run, a different active run, `end` for an inactive run, or `start` while another run is active. |
 | `MISSING_RUN_ID` | `start` or `end` without a `run_id`. |
-| `MACHINE_PAUSED` | Reserved. A paused edge holds queued commands instead (§9.4). |
 | `MACHINE_ESTOPPED` | Queued command, `start` or `resume` while the estop latch is set. |
-| `ESTOP_NOT_SUPPORTED` | Reserved. Earlier edges answer it to `estop` on a machine without a hardware stop; the latch is still set (E-12). |
-| `JSON_DECODE_ERROR` | Reserved. Undecodable payloads cannot be correlated, so they get no response (§8.4). |
-| `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR`, `NO_EXECUTION` | Reserved. Not emitted by the reference. |
 
 A later `1.x` minor may add codes (upper case, digits and `_`). A receiver MUST accept a code it does not know, and treat it as `status: "error"` with that code; it MUST NOT reject the envelope.
 
@@ -712,10 +708,11 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-9 | §9.2 rows 5 and 6: the message says why the command's run is not active (it ended and why, it was never started, or another run is active) and that the command was not run. The reference answered "Send START command to start a run before sending commands" even when the run had just ended because a command failed. Codes are unchanged. | 0.1.0rc3 |
 | E-10 | §7, §9.2 rows 0c and 5, §10: after a restart, commands queued before it are skipped with `COMMAND_CANCELLED`; only a command that may have started is outcome unknown. The reference reported every redelivered command as outcome unknown, including ones NAKed on pause that never ran. Adds the optional state field `running` and the `run_id` of `offline`, which clients MUST NOT require. | 0.1.0rc3 |
 | E-11 | §8.1, §8.4: queued commands carry a client-set `header.command_id` that the edge echoes, and clients match responses by it. The text had clients take the first response per `(run_id, step_number, machine_id)`, which is not unique. Required since E-15. | 0.1.0rc3 |
-| E-12 | §8.6, §9.6, §11.2: every lifecycle hook is optional, so `estop` without a hardware stop answers `success` with `data: {"hardware_stop": false}`, not the error `ESTOP_NOT_SUPPORTED`. The latch is unchanged. Clients MUST still accept the old code. | 0.2.0rc3 |
+| E-12 | §8.6, §9.6, §11.2: every lifecycle hook is optional, so `estop` without a hardware stop answers `success` with `data: {"hardware_stop": false}`, not the error `ESTOP_NOT_SUPPORTED`. The latch is unchanged. | 0.2.0rc3 |
 | E-13 | §11.1, §12: a command can publish its data live. Adds the optional catalog field `data.stream` and the sample fields that name the command. Edges and clients without it are unaffected. | 0.2.0rc4 |
 | E-14 | §8.7: commands marked `concurrent` in the catalog can run at the same time in one run. Without one, queued commands still run one at a time. Adds the optional catalog field `concurrent`. **Breaking:** `running` (state §10, `end` refusal) and `aborted` (§9.8) are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. | Unreleased |
 | E-15 | §8.1, §8.4: **Breaking:** `header.command_id` is required on queued commands. The edge refuses one without it, and clients no longer match responses by run, step and name. | Unreleased |
+| E-16 | §8.6: **Breaking:** the reserved codes `MACHINE_PAUSED`, `ESTOP_NOT_SUPPORTED`, `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR` and `NO_EXECUTION` are removed. No current edge sends them. | Unreleased |
 
 ---
 

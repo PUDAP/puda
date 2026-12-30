@@ -68,22 +68,6 @@ func TestParseLivestreamUsesKeyAndNormalizesMachines(t *testing.T) {
 	}
 }
 
-func TestParseLivestreamMigratesLegacyURL(t *testing.T) {
-	stream, err := parseLivestream([]byte(`{
-		"url":"http://first.taimen-truck.ts.net:8888/livestream/",
-		"description":"Legacy record."
-	}`), "livestream")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stream.Host != "first.taimen-truck.ts.net" {
-		t.Fatalf("host=%q", stream.Host)
-	}
-	if stream.URLs.RTSP != "rtsp://first.taimen-truck.ts.net:8554/livestream" {
-		t.Fatalf("rtsp=%q", stream.URLs.RTSP)
-	}
-}
-
 // A stream may belong to several machines; grouping by host is keyed by name.
 func TestGroupLivestreams(t *testing.T) {
 	byMachine := GroupLivestreamsByMachine([]Livestream{
