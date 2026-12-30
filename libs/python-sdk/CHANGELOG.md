@@ -19,6 +19,10 @@ judge compatibility by that, not by package versions.
 
 - `@tlm_stream()` without an `interval` samples every second; `interval` was required. ([#97](https://github.com/PUDAP/puda/pull/97))
 
+### Removed
+
+- **Breaking:** `EdgeNatsClient.publish_position()` and `POSITION_INTERVAL`. Mark the driver's position method `@tlm_stream(interval=3.0, name="pos")` instead; it publishes to the same `tlm.stream.pos` subject. ([#95](https://github.com/PUDAP/puda/pull/95))
+
 ## [0.2.0rc4] - 2026-12-29
 
 ### Added
