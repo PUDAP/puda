@@ -23,7 +23,7 @@ HERE = Path(__file__).parent
 EXAMPLES = {
     "nats-message": ["command-*.json", "response-*.json", "update-*.json"],
     "pong": ["pong*.json"],
-    "machine-state": ["machine-state.json"],
+    "machine-state": ["machine-state*.json"],
     "machine-commands": ["machine-commands.json"],
     "telemetry": ["tlm-*.json"],
     "events": ["evt-*.json"],

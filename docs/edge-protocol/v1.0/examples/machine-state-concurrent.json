@@ -1,0 +1,19 @@
+{
+  "timestamp": "2026-12-30T08:00:00.123456789Z",
+  "state": "busy",
+  "run_id": "22222222-2222-4333-8444-555555555555",
+  "running": {
+    "run_id": "22222222-2222-4333-8444-555555555555",
+    "step_number": 1,
+    "name": "record",
+    "stream_seq": 41
+  },
+  "also_running": [
+    {
+      "run_id": "22222222-2222-4333-8444-555555555555",
+      "step_number": 1,
+      "name": "record",
+      "stream_seq": 42
+    }
+  ]
+}

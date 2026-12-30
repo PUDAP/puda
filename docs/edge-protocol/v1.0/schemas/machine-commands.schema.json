@@ -82,6 +82,10 @@
             }
           ]
         },
+        "concurrent": {
+          "type": "boolean",
+          "description": "Optional. True if the command may run at the same time as other concurrent commands (spec \u00a78.7). Absent means false."
+        },
         "parameters": {
           "type": "object",
           "description": "Optional explicit parameter schemas; override signature annotations.",
