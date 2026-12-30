@@ -107,7 +107,8 @@ def test_command_publishes_its_data_live(e2e) -> None:
         return [d | {"at": e["data"]["timestamp"]} for e in events
                 if (d := e["data"]["data"])["run_id"] == done["run_id"]]
 
-    live = wait_until(lambda: sum(len(d["rows"]) for d in (s := samples())) == 10 and s, 10, "every live row")
+    wait_until(lambda: sum(len(sample["rows"]) for sample in samples()) == 10, 10, "every live row")
+    live = samples()
     assert [row for sample in live for row in sample["rows"]] == rows
     assert {sample["command"] for sample in live} == {"record"}
     ids = {sample["command_id"] for sample in live}
