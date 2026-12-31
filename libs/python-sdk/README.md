@@ -73,7 +73,7 @@ Represents the result of a command execution.
 
 **Fields:**
 - `status` (CommandResponseStatus): Status of the command response (SUCCESS or ERROR)
-- `started_at` (Optional[str]): When the edge called the driver for a queued command; None if it never did
+- `started_at` (Optional[str]): When the edge started the queued command; None if it never called the driver
 - `completed_at` (str): ISO 8601 UTC timestamp (auto-generated)
 - `code` (Optional[str]): Error code if status is ERROR
 - `message` (Optional[str]): Human-readable error message

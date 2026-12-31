@@ -77,7 +77,7 @@ func TestHumanRunWatchShowsEveryRunningCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := humanRunWatchRecord(pudanats.RunWatchRecord{Type: "state", MachineID: "m", Data: state})
-	if want := `running=step 1 record {"channel":1}, step 1 record {"channel":2}`; !strings.HasSuffix(got, want) {
+	if want := `running=step 1 record {"channel":1} started 2026-12-30T07:58:10.512345678Z, step 1 record {"channel":2} started 2026-12-30T08:00:00.112345678Z`; !strings.HasSuffix(got, want) {
 		t.Fatalf("%q does not end with %q", got, want)
 	}
 }

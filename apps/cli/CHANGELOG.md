@@ -9,7 +9,8 @@
 
 ### Changed
 
-- `puda run watch --human` shows every running command with its parameters. It reads the `running` array of edges on Python SDK 0.2.0rc6 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
+- `puda machine state --human` starts with the state, run, running commands and last error; it printed the whole state as JSON. ([#105](https://github.com/PUDAP/puda/pull/105))
+- `puda run watch --human` shows every running command with its parameters and start time. It reads the `running` array of edges on Python SDK 0.2.0rc6 or later. ([#100](https://github.com/PUDAP/puda/pull/100), [#105](https://github.com/PUDAP/puda/pull/105))
 - **Breaking:** responses are matched by `command_id` only, so queued commands need an edge on Python SDK 0.1.0rc2 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
 
 ### Fixed

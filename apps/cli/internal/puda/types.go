@@ -48,8 +48,8 @@ const (
 // CommandResponse represents a command response
 type CommandResponse struct {
 	Status CommandResponseStatus `json:"status"`
-	// StartedAt is when the edge called the driver for a queued command; nil if
-	// it never did.
+	// StartedAt is when the edge started the queued command; nil if it never
+	// called the driver.
 	StartedAt   *string                `json:"started_at,omitempty"`
 	CompletedAt string                 `json:"completed_at"`
 	Code        *string                `json:"code,omitempty"`

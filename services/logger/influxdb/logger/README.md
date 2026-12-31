@@ -40,7 +40,7 @@ are not supported; see [Upgrading to 0.2.x](#upgrading-to-02x).
 | field | `step_number` | `command.step_number` |
 | field | `response_code` | `response.code` (responses only) |
 | field | `response_message` | `response.message`, or `response.data` when message is empty (responses only) |
-| field | `started_at` | `response.started_at`, when the driver was called (responses to queued commands that ran) |
+| field | `started_at` | `response.started_at`, when the edge started the command (responses to queued commands that ran) |
 | field | `completed_at` | `response.completed_at` (responses only) |
 
 Every command and response must carry `header.protocol_version` as `MAJOR.MINOR`; a message without it (or with another shape) is invalid, logged and dropped (terminated). Any major is stored, so an edge's refusal of another major's command (spec §8.4) is recorded.
