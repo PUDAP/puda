@@ -206,7 +206,7 @@ wheels = [
 
 [[package]]
 name = "postgres-logger"
-version = "0.2.0rc6"
+version = "0.2.0rc7"
 source = { virtual = "." }
 dependencies = [
     { name = "nats-py" },
@@ -225,7 +225,7 @@ dev = [
 requires-dist = [
     { name = "nats-py", specifier = ">=2.17.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "puda", specifier = "==0.2.0rc5" },
+    { name = "puda", specifier = "==0.2.0rc6" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
 ]
 
@@ -334,7 +334,7 @@ wheels = [
 
 [[package]]
 name = "puda"
-version = "0.2.0rc5"
+version = "0.2.0rc6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -342,9 +342,9 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/06/70c943278a7677ed5825024e3fa66dad78b2adaa4359f047d16f11e1cd7a/puda-0.2.0rc5.tar.gz", hash = "sha256:249d286627b85f16d3dfd43ec6c055056f200aa86885b8afa7488665cf54e379", size = 81867, upload-time = "2026-12-30T08:29:12.007Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0c/23/bce45dabd0af344d7e48d6e784e711f29b263345f1204fabaef64511f40c/puda-0.2.0rc6.tar.gz", hash = "sha256:c3bb63d4938131f7421c13fa8c5f1edcbe6d64bf5204c778449c09e53c082862", size = 81450, upload-time = "2026-12-31T05:07:11.19Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/32/05/8df8e3cb42961a96423ef2bb8561f961070d331cca191d5468ac99a68e56/puda-0.2.0rc5-py3-none-any.whl", hash = "sha256:da2daed530442d8c7abd96f7fd8f47995588ce36542541a6c8b98ca2e171f3ec", size = 71965, upload-time = "2026-12-30T08:29:10.191Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/0a/ad04d9c2d7d34dc24d96256ccf70835b6d78f92410460468be4cae3fb49c/puda-0.2.0rc6-py3-none-any.whl", hash = "sha256:07290ca58a541e1dca6c0234914a4ecde65d03dd1f730348b249f3f666b0497c", size = 71391, upload-time = "2026-12-31T05:07:09.389Z" },
 ]
 
 [[package]]
