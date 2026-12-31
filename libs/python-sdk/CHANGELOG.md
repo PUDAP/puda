@@ -11,6 +11,8 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+## [0.2.0rc6] - 2026-12-31
+
 ### Added
 
 - `@command(concurrent=True)`: the command can run at the same time as other concurrent commands of the same run, for example on two channels of one instrument. Each runs in its own thread, and the driver must refuse commands that conflict. Every other command still has the machine to itself. If one fails, the run ends and the others finish and keep their data (E-14). ([#102](https://github.com/PUDAP/puda/pull/102))

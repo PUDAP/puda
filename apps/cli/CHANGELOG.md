@@ -1,6 +1,8 @@
 # PUDA CLI changelog
 
-## Unreleased
+## 0.2.0-rc7 — 2026-12-31 (prerelease)
+
+Pairs with Python SDK 0.2.0rc6. Update the CLI and the edges together.
 
 ### Added
 
