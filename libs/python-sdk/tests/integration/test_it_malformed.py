@@ -44,6 +44,12 @@ class MalformedTests(EdgeTestCase):
         self.assertEqual(response["code"], "EXECUTION_ERROR")
         self.assertEqual((await self.wire.state())["state"], "idle")
 
+    async def test_immediate_command_needs_no_command_id(self) -> None:
+        envelope = self.wire.envelope("echo", None, 0, params={"message": "hi"})
+        del envelope["header"]["command_id"]
+        reply = await self.wire.request_raw(json.dumps(envelope).encode())
+        self.assertEqual(reply["response"]["status"], "success", reply)
+
     async def test_other_protocol_major_is_refused_and_never_runs(self) -> None:
         run = new_run()
         await self.wire.call("start", run)

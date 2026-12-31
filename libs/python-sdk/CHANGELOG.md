@@ -20,6 +20,7 @@ judge compatibility by that, not by package versions.
 
 - A finished command stayed in the machine state's `running` until the next state change, for example after `end --abort` (E-17). ([#102](https://github.com/PUDAP/puda/pull/102))
 - After a reconnect while a command ran, the state read `idle`. ([#102](https://github.com/PUDAP/puda/pull/102))
+- Immediate driver commands without a `command_id`, which is optional for them, failed with `EXECUTION_ERROR` since the change to `running` below; never released. ([#104](https://github.com/PUDAP/puda/pull/104))
 
 ### Changed
 

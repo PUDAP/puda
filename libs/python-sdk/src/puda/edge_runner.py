@@ -570,7 +570,7 @@ class EdgeRunner:
         """Run *handler*; what it gives ``publish_stream`` is all sent before this returns."""
         source = {
             "run_id": message.header.run_id,
-            "command_id": message.header.model_extra["command_id"],
+            "command_id": (message.header.model_extra or {}).get("command_id"),
             "command": message.command.name,
         }
         described = get_data(handler)
