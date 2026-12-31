@@ -100,6 +100,7 @@ var runColumns = []struct{ name, definition string }{
 	{"status", "TEXT CHECK (status IN ('running', 'completed', 'failed', 'aborted'))"},
 	{"ended_at", "TEXT"},
 	{"error", "TEXT"},
+	{"last_step", "INTEGER"},
 }
 
 // initSchema creates tables and repeat-safely upgrades existing databases:
@@ -446,18 +447,20 @@ func (s *Store) EnsureRun(runID, username, userID string) (bool, error) {
 	return count == 1, nil
 }
 
-// NextStepNumber returns one more than the highest step number logged for the
-// run (1 for a new run). Concurrent callers can get the same number; replies
-// are matched by command_id, so that only affects how history reads.
-func (s *Store) NextStepNumber(runID string) (int, error) {
-	var next int
+// TakeStepNumber returns the step number for a command about to be sent in the
+// run: one more than any taken or logged before. It is never given out twice,
+// so a command sent while another still runs gets its own step.
+func (s *Store) TakeStepNumber(runID string) (int, error) {
+	var step int
 	err := s.db.QueryRow(`
-		SELECT COALESCE(MAX(step_number), 0) + 1 FROM command_log WHERE run_id = ?
-	`, runID).Scan(&next)
+		UPDATE run SET last_step = 1 + MAX(COALESCE(last_step, 0),
+			COALESCE((SELECT MAX(step_number) FROM command_log WHERE run_id = run.run_id), 0))
+		WHERE run_id = ? RETURNING last_step
+	`, runID).Scan(&step)
 	if err != nil {
-		return 0, fmt.Errorf("failed to read step numbers: %w", err)
+		return 0, fmt.Errorf("failed to take a step number: %w", err)
 	}
-	return next, nil
+	return step, nil
 }
 
 // ReopenRun marks a reused run ID (e.g. manual) running again after a new

@@ -20,6 +20,7 @@
   },
   "response": {
     "status": "success",
+    "started_at": "2026-11-23T13:25:27Z",
     "completed_at": "2026-11-23T13:25:27Z",
     "code": null,
     "message": null,

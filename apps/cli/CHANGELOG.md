@@ -5,11 +5,16 @@
 ### Added
 
 - A protocol step can use one machine several times if all those commands are `concurrent` in its catalog; they then run at the same time. ([#102](https://github.com/PUDAP/puda/pull/102))
+- The project database keeps each queued command's `response.started_at` in `command_log.payload`, for edges on Python SDK 0.2.0rc6 or later. ([#103](https://github.com/PUDAP/puda/pull/103))
 
 ### Changed
 
 - `puda run watch --human` shows every running command with its parameters. It reads the `running` array of edges on Python SDK 0.2.0rc6 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
 - **Breaking:** responses are matched by `command_id` only, so queued commands need an edge on Python SDK 0.1.0rc2 or later. ([#100](https://github.com/PUDAP/puda/pull/100))
+
+### Fixed
+
+- `puda machine run --run-id` gives every command its own step number when it is sent. A command sent while another was still running got the same number. The `run` table gains a `last_step` column. ([#103](https://github.com/PUDAP/puda/pull/103))
 
 ### Removed
 

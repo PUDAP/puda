@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -93,28 +94,44 @@ func TestReopenRunMarksAnEndedRunRunningAgain(t *testing.T) {
 	}
 }
 
-func TestNextStepNumberFollowsTheRunsLoggedSteps(t *testing.T) {
-	store, err := Connect(filepath.Join(t.TempDir(), "puda.db"))
+// Every command gets its own step when it is sent, also from several processes
+// and while earlier commands are not logged yet.
+func TestTakeStepNumberIsNeverRepeated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "puda.db")
+	store, err := Connect(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Disconnect()
-	if next, err := store.NextStepNumber("run-a"); err != nil || next != 1 {
-		t.Fatalf("new run: next=%d err=%v, want 1", next, err)
+	if _, err := store.TakeStepNumber("unknown"); err == nil {
+		t.Fatal("a step was given out for a run that does not exist")
 	}
-	for _, row := range []struct {
-		run  string
-		step int
-	}{{"run-a", 1}, {"run-a", 4}, {"run-b", 9}} {
-		if _, err := store.db.Exec(`INSERT INTO run (run_id, created_at) VALUES (?, CURRENT_TIMESTAMP) ON CONFLICT(run_id) DO NOTHING`, row.run); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.db.Exec(`INSERT INTO command_log (run_id, step_number, command_name, payload, machine_id, command_type, created_at) VALUES (?, ?, 'x', '{}', 'm', 'queue', CURRENT_TIMESTAMP)`, row.run, row.step); err != nil {
+	for _, run := range []string{"run-a", "run-b"} {
+		if _, err := store.EnsureRun(run, "zhao", "u1"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if next, err := store.NextStepNumber("run-a"); err != nil || next != 5 {
-		t.Fatalf("run-a: next=%d err=%v, want 5", next, err)
+	if _, err := store.db.Exec(`INSERT INTO command_log (run_id, step_number, payload) VALUES ('run-a', 4, '{}'), ('run-b', 9, '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	steps := make(chan int, 8)
+	for range 8 {
+		go func() {
+			step := 0
+			if other, err := Connect(path); err == nil {
+				step, _ = other.TakeStepNumber("run-a")
+				other.Disconnect()
+			}
+			steps <- step
+		}()
+	}
+	got := make([]int, 0, 8)
+	for range 8 {
+		got = append(got, <-steps)
+	}
+	slices.Sort(got)
+	if want := []int{5, 6, 7, 8, 9, 10, 11, 12}; !slices.Equal(got, want) {
+		t.Fatalf("steps %v, want %v after the logged step 4", got, want)
 	}
 }
 

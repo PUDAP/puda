@@ -401,6 +401,7 @@ def command_labels(subject: str, payload: Any, msg_type: str) -> tuple[int, dict
     }
     if msg_type == "response":
         labels["response_code"] = response.get("code")
+        labels["started_at"] = response.get("started_at")
         labels["completed_at"] = response.get("completed_at")
         response_text = response_column_value(response)
         if response_text:

@@ -19,6 +19,7 @@
   },
   "response": {
     "status": "error",
+    "started_at": null,
     "completed_at": "2026-11-25T03:55:03Z",
     "code": "EXECUTION_ERROR",
     "message": "Invalid command envelope: header.protocol_version: Value error, unsupported protocol version '2.0'; this SDK speaks 1.0",

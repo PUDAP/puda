@@ -130,10 +130,10 @@ SIGINT/SIGTERM aborts the command and ends the run.
 
 With --run-id the command joins that run, which "puda machine start" must have
 started, and leaves it open; no START or END is sent. The step number is picked
-automatically: one more than the highest step logged for the run in this
-project (1 without a project). Replies are matched to each command by its
-command_id, so commands of one run can be queued at the same time from
-different processes.
+automatically when the command is sent: one more than the last one of the run
+in this project (1 without a project), also while that one is still running.
+Replies are matched to each command by its command_id, so commands of one run
+can be queued at the same time from different processes.
 
 Pass command parameters as a JSON object, either as the optional argument or
 with --params. Use --kwargs for protocol kwargs when required.
@@ -304,7 +304,7 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		Name:       commandName,
 		Params:     params,
 		Kwargs:     kwargs,
-		StepNumber: nextMachineRunStep(store, runID),
+		StepNumber: 1,
 		MachineID:  machineID,
 	}
 	if ownRun {
@@ -317,13 +317,16 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 	} else if ownRun {
 		return fmt.Errorf("nothing was sent: cannot check the command's safety metadata: %w", err)
 	}
-	if err := confirmMachineCommand(cmd, request); err != nil {
-		return err
-	}
 	if store != nil && !ownRun {
 		if _, err := store.EnsureRun(runID, username, userID); err != nil {
 			return fmt.Errorf("failed to create run for command: %w", err)
 		}
+		if request.StepNumber, err = store.TakeStepNumber(runID); err != nil {
+			return err
+		}
+	}
+	if err := confirmMachineCommand(cmd, request); err != nil {
+		return err
 	}
 
 	js, err := nc.JetStream()
@@ -367,19 +370,6 @@ func runSingleMachineCommand(cmd *cobra.Command, machineID, commandName string, 
 		return fmt.Errorf("%s command failed: %w", commandName, err)
 	}
 	return nil
-}
-
-// nextMachineRunStep is the step number for the next machine run command of
-// runID: one past the run's highest logged step, or 1 without a project.
-func nextMachineRunStep(store *db.Store, runID string) int {
-	if store == nil {
-		return 1
-	}
-	next, err := store.NextStepNumber(runID)
-	if err != nil || next < 1 {
-		return 1
-	}
-	return next
 }
 
 func newImmediateMachineCommand(config immediateMachineCommandConfig) *cobra.Command {

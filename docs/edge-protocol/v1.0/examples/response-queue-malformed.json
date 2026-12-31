@@ -17,6 +17,7 @@
   },
   "response": {
     "status": "error",
+    "started_at": null,
     "completed_at": "2026-11-24T04:02:52Z",
     "code": "EXECUTION_ERROR",
     "message": "Invalid command envelope: header.message_type: Input should be 'command', 'response', 'log', 'alert' or 'media'",

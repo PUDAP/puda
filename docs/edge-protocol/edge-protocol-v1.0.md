@@ -171,6 +171,7 @@ Commands and responses share one envelope ([schema](v1.0/schemas/nats-message.sc
 
 - `header.protocol_version` is required (§2).
 - `header.command_id` is required on queued commands: a UUID set by the client, new for each command and kept across publish retries. The edge MUST refuse a queued command without it as a malformed envelope (§8.4, §9.2 row 1), and echoes it like any header field ([command](v1.0/examples/command-queue.json), [response](v1.0/examples/response-queue-success.json)). The reference clients also send it as the JetStream `Nats-Msg-Id`, so a retried publish is not queued twice. Immediate commands do not need it: the reply inbox matches the reply to its request.
+- `command.step_number` is the order in which a client sends the commands of a run. Commands with the same number were sent together; a command sent later has a higher number, even if an earlier one is still running. The edge only echoes it: it does not order or hold commands by it.
 - `command.kwargs` is optional; the CLI omits it. Before dispatch the edge MUST merge `kwargs` over `params`, with `kwargs` winning on conflict.
 - `header.run_id` may be a UUID string, `null`, or the empty string. The CLI sends `""` for `pause`, `resume` and `reset` (observed in every capture of those commands).
 - `command.params` of an immediate verb carries its options. The only one defined is `end`'s `abort` (§9.3).
@@ -219,6 +220,7 @@ The response is the received message with these changes:
 ```json
 "response": {
   "status": "success",
+  "started_at": "2026-11-23T13:25:25Z",
   "completed_at": "2026-11-23T13:25:26Z",
   "code": null,
   "message": null,
@@ -229,6 +231,7 @@ The response is the received message with these changes:
 Rules:
 
 - `header.run_id`, `header.machine_id`, `command.step_number` and, for a queued command, `header.command_id` MUST be byte-identical to the request. Clients MUST match the response to a queued command by `header.command_id`; run, step and machine together are not unique.
+- `started_at` and `completed_at` are both from the edge's clock. The response to a queued command MUST contain `started_at`: the time the edge called the driver, taken in the step of §9.6 step 1. It can be much later than the command was sent, because the command may have waited (§8.2, §8.7, §9.4). It is `null` if the driver was not called, and in the outcome-unknown answer of §9.2 row 0b, where the edge cannot tell. For other responses it is `null` or absent. Whether two commands overlapped is read from these times, not from `step_number`.
 - On error, `status` is `"error"`, and `code` (§8.6) and `message` are set.
 - `data` is a JSON object or `null`. A handler result that is not an object MUST be wrapped as `{"result": <value>}`. A handler returning `false` is a **success** with `{"result": false}` ([example](v1.0/examples/response-queue-bool-false.json)).
 - Python adds `"kwargs": {}` to the echoed `command` when it was absent. Edges MAY do the same.
@@ -714,6 +717,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-15 | §8.1, §8.4: **Breaking:** `header.command_id` is required on queued commands. The edge refuses one without it, and clients no longer match responses by run, step and name. | Unreleased |
 | E-16 | §8.6: **Breaking:** the reserved codes `MACHINE_PAUSED`, `ESTOP_NOT_SUPPORTED`, `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR` and `NO_EXECUTION` are removed. No current edge sends them. | Unreleased |
 | E-17 | §9.2 row 7, §10: the state after a queued command is put once its result is stored. The reference put it before, so a finished command stayed in `running` until the next state change. A queued lifecycle hook now also puts `error`, like every other failed command. | Unreleased |
+| E-18 | §8.4: the response to a queued command contains `started_at`, the time the driver was called. §8.1: defines `step_number` as the order of sending. | Unreleased |
 
 ---
 

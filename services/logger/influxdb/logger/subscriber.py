@@ -525,6 +525,7 @@ def to_line(subject: str, payload: bytes) -> str:
             for source, target in (
                 ("code", "response_code"),
                 ("message", "response_message"),
+                ("started_at", "started_at"),
                 ("completed_at", "completed_at"),
             ):
                 value = result.get(source)

@@ -43,6 +43,11 @@ class ConcurrentTests(EdgeTestCase):
         self.assertEqual((await self.wire.response("queue", "record", run, 3))["status"], "success")
         together = self.wire.matching("queue", "record", run, 1)
         self.assertEqual([len(r["response"]["data"]["rows"]) for r in together], [20, 30])
+        # The times show the overlap, and that echo waited although it was sent at once.
+        times = [(r["response"]["started_at"], r["response"]["completed_at"]) for r in together]
+        self.assertLess(max(start for start, _ in times), min(end for _, end in times))
+        echo = self.wire.matching("queue", "echo", run, 2)[0]["response"]
+        self.assertGreater(echo["started_at"], max(end for _, end in times))
         calls = [line.split(" INFO ")[1] for line in self.edge_log().splitlines() if "driver INFO E" in line or "driver INFO D" in line]
         self.assertEqual(sorted(calls[:2]), ["EXEC record ch1", "EXEC record ch2"])
         self.assertEqual(calls[2:], ["DONE record ch1", "DONE record ch2", "EXEC echo alone",
@@ -57,7 +62,8 @@ class ConcurrentTests(EdgeTestCase):
         await self.record(run, 2, 1)
         self.assertEqual((await self.wire.response("queue", "record", run, 2))["code"], "EXECUTION_ERROR")
         await self.record(run, 3, 2)
-        self.assertEqual((await self.wire.response("queue", "record", run, 3))["code"], "RUN_ID_MISMATCH")
+        refused = await self.wire.response("queue", "record", run, 3)
+        self.assertEqual((refused["code"], refused["started_at"]), ("RUN_ID_MISMATCH", None))
         self.assertEqual((await self.wait_state("busy", None))["running"][0]["step_number"], 1)
         first = await self.wire.response("queue", "record", run, 1)
         self.assertEqual((first["status"], len(first["data"]["rows"])), ("success", 20))
@@ -79,7 +85,9 @@ class ConcurrentTests(EdgeTestCase):
                 self.assertEqual([e["params"]["channel"] for e in aborted["aborted"]], [one, two])
                 self.assertEqual(aborted.get("already_ended", False), fail_first)
                 for step in (1, 2):
-                    self.assertEqual((await self.wire.response("queue", "record", run, step))["code"], "COMMAND_CANCELLED")
+                    stopped = await self.wire.response("queue", "record", run, step)
+                    self.assertEqual(stopped["code"], "COMMAND_CANCELLED")
+                    self.assertIsNotNone(stopped["started_at"])
                 self.assertNotIn("running", await self.wait_state("idle", None))
 
     async def test_estop_stops_all_and_discards_the_held_command(self) -> None:

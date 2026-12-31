@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS run (
     status TEXT CHECK (status IN ('running', 'completed', 'failed', 'aborted')),
     ended_at TEXT, -- UTC ISO 8601 with nanoseconds; the latest end for a reused manual run ID
     error TEXT, -- Why the run failed or was aborted
+    last_step INTEGER, -- Highest step number given to a puda machine run command
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
