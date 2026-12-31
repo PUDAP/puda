@@ -59,6 +59,7 @@ func SuccessResponse(request []byte) ([]byte, error) {
 	header["timestamp"] = now
 	message["response"] = map[string]any{
 		"status":       "success",
+		"started_at":   now,
 		"completed_at": now,
 		"data":         map[string]any{"simulated": true},
 	}

@@ -27,4 +27,6 @@ Read only the references and script implementations needed for the selected oper
 
 For run context, `extractor.get_run_info()` and `extractor.list_all_runs()` include stored `steps`, `notes`, the user and how the run ended (`status`, `ended_at`, `error`); `extractor.get_run_protocol(run_id)` returns the exact commands it executed, via `run.protocol_sha256`. See [Extraction](references/extraction.md). After analysis, append conclusions with `puda run note`, following the run-note rules in **puda-protocol**.
 
+Each command's `command_log.payload` has `response.started_at` and `response.completed_at` from the edge's clock. Use these times to see how long a command took and which commands overlapped. `step_number` is only the order of sending: commands with the same number were sent together, and a command sent by hand gets the next number even if the previous one is still running. `started_at` is null if the command never reached the driver, or if an edge restart left its outcome unknown.
+
 To find data by sample, part or lot, start with `puda entity show <entity_id>`: it returns the entity's active links, their runs (scoped by `machine_id`/`command_id` when set) and one hop of lineage (`derived_from`, `used_in`). Then load each run's commands and measurements as usual. Call `show` again on a lineage entity to go further.

@@ -409,7 +409,7 @@ class EdgeRunner:
             return error_response
         try:
             result = await self._execute_publishing(
-                message, handler, params, kwargs, self._queued_stop_reason, self._command_executor
+                message, handler, params, kwargs, self._begin_driver_call, self._command_executor
             )
         except _StoppedBeforeStart as stopped:
             logger.warning("%s not started: stopped by %s", command_name, stopped)
@@ -553,10 +553,10 @@ class EdgeRunner:
 
     # -- helpers -------------------------------------------------------------
 
-    def _queued_stop_reason(self, command_id: str) -> str | None:
-        """Why the queued command must not start now, or None."""
+    def _begin_driver_call(self, command_id: str) -> str | None:
+        """Record the start of the queued command, or return why it must not start."""
         commands = getattr(self.nats_client, "commands", None)
-        return commands.queued_stop_reason(command_id) if commands is not None else None
+        return commands.begin_driver_call(command_id) if commands is not None else None
 
     async def _execute_publishing(
         self,

@@ -439,3 +439,19 @@ def test_one_step_runs_concurrent_commands_of_one_machine_together(e2e) -> None:
     path, _ = e2e.protocol([_step(m, 1, "record", channel=1, points=1), _echo(m, 1, "together")])
     refused = cli("protocol", "run", "--file", str(path), "--yes", ok=False)
     assert "not concurrent" in refused.err
+
+
+def test_commands_sent_by_hand_get_their_own_step_while_one_runs(e2e) -> None:
+    cli = e2e.cli
+    m = e2e.edge().machine_id
+    cli("machine", "start", m, "--run-id", "overlap")
+    first = cli.start("machine", "run", m, "record", '{"channel":1,"points":60,"interval":0.1}', "--run-id", "overlap")
+    wait_log(e2e.edges[0], "EXEC record ch1")
+    cli("machine", "run", m, "record", '{"channel":2,"points":5,"interval":0.1}', "--run-id", "overlap")
+    first.wait()
+    cli("machine", "end", m, "--run-id", "overlap")
+    one, two = (json.loads(row["payload"]) for row in cli.db(
+        "SELECT payload FROM command_log WHERE command_type = 'queue' ORDER BY step_number"))
+    assert [(p["command"]["step_number"], p["command"]["params"]["channel"]) for p in (one, two)] == [(1, 1), (2, 2)]
+    assert one["response"]["started_at"] < two["response"]["started_at"] < two["response"]["completed_at"]
+    assert two["response"]["completed_at"] < one["response"]["completed_at"]

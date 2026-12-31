@@ -65,6 +65,7 @@ than a microsecond apart. `when` compares numeric-looking labels as numbers
 | `step_number` | `command.step_number` |
 | `event_ns` | `header.timestamp` in nanoseconds (every entry has it) |
 | `response_code` | `response.code` (responses only) |
+| `started_at` | `response.started_at`, when the driver was called (responses to queued commands that ran) |
 | `completed_at` | `response.completed_at` (responses only) |
 | `response` | `response.message`, or `response.data` when message is empty, or `response.code` (responses only; truncated at 4000 chars). Commas are stored as `;` so Grafana's batch label parser does not split the value. |
 

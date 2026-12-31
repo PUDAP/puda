@@ -87,6 +87,8 @@ class CommandRequest(BaseModel):
 class CommandResponse(BaseModel):
     """Result data in a command response."""
     status: CommandResponseStatus = Field(description="Status of the command response.")
+    # Set by the edge on queued commands: when it called the driver. None if it never did, or cannot know.
+    started_at: Optional[str] = Field(default=None, description="When the driver was called (ISO format timestamp)")
     completed_at: str = Field(default_factory=_get_current_timestamp, description="ISO format timestamp (auto-set on creation)")
     # A newer protocol minor may add codes; keep an unknown one as its string.
     code: Optional[CommandResponseCode | str] = Field(

@@ -56,6 +56,9 @@ def check_examples() -> int:
         for path in sorted((HERE / "examples").glob(pattern)):
             if not json.loads(path.read_text())["header"].get("command_id"):
                 failures.append(f"{path.name}: no header.command_id")
+    for path in sorted((HERE / "examples").glob("response-queue*.json")):
+        if "started_at" not in json.loads(path.read_text())["response"]:
+            failures.append(f"{path.name}: no response.started_at")
     keyring = jsonschema.Draft202012Validator(schema("keyring-record"))
     for record in json.loads((HERE / "examples" / "keyring-records.json").read_text()):
         record = {k: v for k, v in record.items() if not k.startswith("_")}

@@ -20,6 +20,7 @@
   },
   "response": {
     "status": "error",
+    "started_at": "2026-11-25T04:21:58Z",
     "completed_at": "2026-11-25T04:22:01Z",
     "code": "COMMAND_CANCELLED",
     "message": "Stopped by end --abort",
