@@ -115,7 +115,8 @@ class StopDuringBusyPutTests(unittest.IsolatedAsyncioTestCase):
         client.publish_state = put  # type: ignore[method-assign]
         processor._running = [{"name": "move", "params": {}, "step_number": 1, "run_id": "run-1", "command_id": "id-1",
                               "concurrent": False,
-                               "started": 0.0, "started_at": None, "stopped_by": None, "returned": False}]
+                               "started": 0.0, "started_at": "2026-12-31T00:00:00.000000000Z",
+                               "called": False, "stopped_by": None, "returned": False}]
         response = await runner._handle_execute(_message("move"))
         return driver, response
 

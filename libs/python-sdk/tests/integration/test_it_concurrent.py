@@ -38,11 +38,13 @@ class ConcurrentTests(EdgeTestCase):
         refused = await self.wire.call("end", run)
         self.assertEqual([e["params"]["channel"] for e in refused["data"]["running"]], [1, 2])
         self.assertEqual(refused["data"]["queued"], 2)
+        started = {e["command_id"]: e["started_at"] for e in (await self.wire.state())["running"]}
 
         self.assertEqual((await self.wire.response("queue", "echo", run, 2))["status"], "success")
         self.assertEqual((await self.wire.response("queue", "record", run, 3))["status"], "success")
         together = self.wire.matching("queue", "record", run, 1)
         self.assertEqual([len(r["response"]["data"]["rows"]) for r in together], [20, 30])
+        self.assertEqual(started, {r["header"]["command_id"]: r["response"]["started_at"] for r in together})
         # The times show the overlap, and that echo waited although it was sent at once.
         times = [(r["response"]["started_at"], r["response"]["completed_at"]) for r in together]
         self.assertLess(max(start for start, _ in times), min(end for _, end in times))

@@ -247,7 +247,7 @@ def test_sdk_state_put_matches_spec():
     async def publish():
         client.kv_state = KV()
         client.commands._running = [{"run_id": "r", "step_number": 3, "name": "home", "params": {"axis": "x"}, "command_id": "id-5",
-                                    "started": 0.0, "stopped_by": None}]
+                                    "started_at": "2026-12-31T00:00:00.000000000Z", "started": 0.0, "stopped_by": None}]
         await client.publish_state({"state": "busy", "run_id": "r"})
         client.commands._running = []
         await client.publish_state({"state": "idle", "run_id": None})
@@ -256,7 +256,8 @@ def test_sdk_state_put_matches_spec():
     for put in puts:
         validate("machine-state", put)
     assert puts[0]["running"] == [
-        {"name": "home", "params": {"axis": "x"}, "step_number": 3, "run_id": "r", "command_id": "id-5"}]
+        {"name": "home", "params": {"axis": "x"}, "step_number": 3, "run_id": "r", "command_id": "id-5",
+         "started_at": "2026-12-31T00:00:00.000000000Z"}]
     assert "running" not in puts[1]
 
 

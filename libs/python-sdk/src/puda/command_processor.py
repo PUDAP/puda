@@ -125,7 +125,7 @@ class CommandProcessor:
         next edge process knows which redelivered command may have acted.
         """
         return [
-            {key: entry[key] for key in ("name", "params", "step_number", "run_id", "command_id")}
+            {key: entry[key] for key in ("name", "params", "step_number", "run_id", "command_id", "started_at")}
             for entry in self._running
         ] or None
 
@@ -356,7 +356,7 @@ class CommandProcessor:
             await msg.ack()
 
     def begin_driver_call(self, command_id: str) -> str | None:
-        """Record that this queued command starts now, or return why it must not.
+        """Record that the driver is called for this queued command, or return why it must not be.
 
         The latch counts even when no command was marked: an estop handled
         between the row 2 check and the start of the command marks nothing.
@@ -367,7 +367,7 @@ class CommandProcessor:
         if self._is_estopped:
             return "estop"
         if entry is not None:
-            entry["started_at"] = _get_current_timestamp()
+            entry["called"] = True
         return None
 
     async def _publish_state(self, payload: dict[str, Any]) -> None:
@@ -512,7 +512,8 @@ class CommandProcessor:
 
             entry = {"name": command, "params": (message.command.params if message.command else None) or {},
                      "step_number": step_number, "run_id": run_id, "command_id": command_id,
-                     "concurrent": concurrent, "started": time.monotonic(), "started_at": None, "stopped_by": None, "returned": False}
+                     "concurrent": concurrent, "started": time.monotonic(), "started_at": _get_current_timestamp(),
+                     "called": False, "stopped_by": None, "returned": False}
             self._running.append(entry)
         except Exception as e:
             logger.error("Handler failed (terminating message): %s", e)
@@ -549,7 +550,7 @@ class CommandProcessor:
                 response = _error(
                     CommandResponseCode.COMMAND_CANCELLED, f"Stopped by {entry['stopped_by']}", response.data
                 )
-            response.started_at = entry["started_at"]
+            response.started_at = entry["started_at"] if entry["called"] else None
             failed = response.status == CommandResponseStatus.ERROR
             if failed and entry["stopped_by"] is None:
                 self._failed = True
@@ -567,7 +568,7 @@ class CommandProcessor:
             logger.info("Handler execution cancelled: run_id=%s, %s", run_id, step)
             # Edge shutting down: try briefly to store the result, then stop.
             response = _error(CommandResponseCode.COMMAND_CANCELLED, "Command cancelled")
-            response.started_at = entry["started_at"]
+            response.started_at = entry["started_at"] if entry["called"] else None
             try:
                 await asyncio.wait_for(
                     self._respond_queue(

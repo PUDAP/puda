@@ -32,3 +32,30 @@ func TestMachineStateOutputShape(t *testing.T) {
 		t.Fatalf("snapshot %s (%v)", encoded, err)
 	}
 }
+
+func TestMachineStateHumanListsRunningCommandsFirst(t *testing.T) {
+	snapshot := machineStateSnapshot{Machines: map[string]machineStateResult{
+		"m": {OK: true, State: json.RawMessage(`{"timestamp":"T2","state":"busy","run_id":"R","last_error":null,"channels":{"1":{}},"running":[
+			{"name":"OCV","params":{"channel":1},"step_number":1,"run_id":"R","command_id":"a","started_at":"T0"},
+			{"name":"OCV","params":{"channel":2},"step_number":2,"run_id":"R","command_id":"b","started_at":"T1"}]}`)},
+		"n": {OK: true, State: json.RawMessage(`{"timestamp":"T3","state":"error","run_id":null,"last_error":"broke"}`)},
+	}}
+	var out bytes.Buffer
+	if err := writeMachineStateHuman(&out, snapshot, []string{"m", "n"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `m: busy, run R (updated T2)
+  step 1 OCV {"channel":1} started T0
+  step 2 OCV {"channel":2} started T1
+  {
+    "channels": {
+      "1": {}
+    }
+  }
+n: error (updated T3)
+  last error: broke
+`
+	if out.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+}

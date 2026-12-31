@@ -448,6 +448,7 @@ def test_commands_sent_by_hand_get_their_own_step_while_one_runs(e2e) -> None:
     first = cli.start("machine", "run", m, "record", '{"channel":1,"points":60,"interval":0.1}', "--run-id", "overlap")
     wait_log(e2e.edges[0], "EXEC record ch1")
     cli("machine", "run", m, "record", '{"channel":2,"points":5,"interval":0.1}', "--run-id", "overlap")
+    assert "started 20" in cli("machine", "state", m, "--human").out
     first.wait()
     cli("machine", "end", m, "--run-id", "overlap")
     one, two = (json.loads(row["payload"]) for row in cli.db(

@@ -37,7 +37,8 @@ var machineStateCmd = &cobra.Command{
 When no machine IDs are provided, state is fetched for all online machines.
 Provide one or more machine IDs to get specific machine state.
 Machine IDs can be comma-separated, e.g. puda machine state first,biologic
-While a command runs, state is busy and running names it (name, run_id, step_number).
+While commands run, state is busy and running lists them: name, params, step_number,
+run_id, command_id and started_at. It is absent when nothing runs.
 Use --human for a text summary.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -138,16 +139,36 @@ func writeMachineStateHuman(w io.Writer, snapshot machineStateSnapshot, machineI
 			fmt.Fprintf(w, "%s: failed: %s\n", machineID, result.Error)
 			continue
 		}
-		var pretty any
-		if err := json.Unmarshal(result.State, &pretty); err != nil {
+		var state map[string]any
+		if err := json.Unmarshal(result.State, &state); err != nil {
 			fmt.Fprintf(w, "%s:\n%s\n", machineID, string(result.State))
 			continue
 		}
-		encoded, err := json.MarshalIndent(pretty, "", "  ")
+		fmt.Fprintf(w, "%s: %v", machineID, state["state"])
+		if state["run_id"] != nil {
+			fmt.Fprintf(w, ", run %v", state["run_id"])
+		}
+		fmt.Fprintf(w, " (updated %v)\n", state["timestamp"])
+		for _, command := range runningCommands(state) {
+			fmt.Fprintf(w, "  %s\n", command)
+		}
+		if state["last_error"] != nil {
+			fmt.Fprintf(w, "  last error: %v\n", state["last_error"])
+		}
+		for _, shown := range []string{"state", "run_id", "timestamp", "last_error"} {
+			delete(state, shown)
+		}
+		if _, ok := state["running"].([]any); ok {
+			delete(state, "running")
+		}
+		if len(state) == 0 {
+			continue
+		}
+		encoded, err := json.MarshalIndent(state, "  ", "  ")
 		if err != nil {
 			return fmt.Errorf("failed to encode %s state: %w", machineID, err)
 		}
-		fmt.Fprintf(w, "%s:\n%s\n", machineID, encoded)
+		fmt.Fprintf(w, "  %s\n", encoded)
 	}
 	return nil
 }

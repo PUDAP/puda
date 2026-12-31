@@ -200,6 +200,23 @@ func finishRunWatch(out io.Writer, result pudanats.RunWatchResult) error {
 	return &exitError{code: code, msg: message}
 }
 
+// runningCommands describes each entry of a machine state's running list.
+func runningCommands(state map[string]any) []string {
+	var commands []string
+	running, _ := state["running"].([]any)
+	for _, entry := range running {
+		if command, ok := entry.(map[string]any); ok {
+			params, _ := json.Marshal(command["params"])
+			text := fmt.Sprintf("step %v %v %s", command["step_number"], command["name"], params)
+			if command["started_at"] != nil {
+				text += fmt.Sprintf(" started %v", command["started_at"])
+			}
+			commands = append(commands, text)
+		}
+	}
+	return commands
+}
+
 func humanRunWatchRecord(record pudanats.RunWatchRecord) string {
 	prefix := record.ReceivedAt + " "
 	switch record.Type {
@@ -207,15 +224,7 @@ func humanRunWatchRecord(record pudanats.RunWatchRecord) string {
 		var state map[string]any
 		_ = json.Unmarshal(record.Data, &state)
 		text := fmt.Sprintf("%s%s %s state=%v run_id=%v", prefix, record.MachineID, record.Type, state["state"], state["run_id"])
-		var commands []string
-		running, _ := state["running"].([]any)
-		for _, entry := range running {
-			if command, ok := entry.(map[string]any); ok {
-				params, _ := json.Marshal(command["params"])
-				commands = append(commands, fmt.Sprintf("step %v %v %s", command["step_number"], command["name"], params))
-			}
-		}
-		if len(commands) > 0 {
+		if commands := runningCommands(state); len(commands) > 0 {
 			text += " running=" + strings.Join(commands, ", ")
 		}
 		if lastError, ok := state["last_error"]; ok && lastError != nil {

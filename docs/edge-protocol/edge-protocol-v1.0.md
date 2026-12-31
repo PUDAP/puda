@@ -231,7 +231,7 @@ The response is the received message with these changes:
 Rules:
 
 - `header.run_id`, `header.machine_id`, `command.step_number` and, for a queued command, `header.command_id` MUST be byte-identical to the request. Clients MUST match the response to a queued command by `header.command_id`; run, step and machine together are not unique.
-- `started_at` and `completed_at` are both from the edge's clock. The response to a queued command MUST contain `started_at`: the time the edge called the driver, taken in the step of §9.6 step 1. It can be much later than the command was sent, because the command may have waited (§8.2, §8.7, §9.4). It is `null` if the driver was not called, and in the outcome-unknown answer of §9.2 row 0b, where the edge cannot tell. For other responses it is `null` or absent. Whether two commands overlapped is read from these times, not from `step_number`.
+- `started_at` and `completed_at` are both from the edge's clock. The response to a queued command MUST contain `started_at`: the time the edge started the command, taken just before it puts the `busy` state and calls the driver. It is the same value as in `running` (§10). It can be much later than the command was sent, because the command may have waited (§8.2, §8.7, §9.4). It is `null` if the driver was not called, and in the outcome-unknown answer of §9.2 row 0b, where the edge cannot tell. For other responses it is `null` or absent. Whether two commands overlapped is read from these times, not from `step_number`.
 - On error, `status` is `"error"`, and `code` (§8.6) and `message` are set.
 - `data` is a JSON object or `null`. A handler result that is not an object MUST be wrapped as `{"result": <value>}`. A handler returning `false` is a **success** with `{"result": false}` ([example](v1.0/examples/response-queue-bool-false.json)).
 - Python adds `"kwargs": {}` to the echoed `command` when it was absent. Edges MAY do the same.
@@ -411,12 +411,12 @@ The value is published to KV `MACHINE_STATE`, key `<id>` ([schema](v1.0/schemas/
 
   ```json
   "running": [
-    {"name": "record", "params": {"channel": 1}, "step_number": 1, "run_id": "22222222-…", "command_id": "6f1c2a4e-…"},
-    {"name": "record", "params": {"channel": 2}, "step_number": 1, "run_id": "22222222-…", "command_id": "b3d9e7f0-…"}
+    {"name": "record", "params": {"channel": 1}, "step_number": 1, "run_id": "22222222-…", "command_id": "6f1c2a4e-…", "started_at": "2026-12-30T07:58:10.5…Z"},
+    {"name": "record", "params": {"channel": 2}, "step_number": 1, "run_id": "22222222-…", "command_id": "b3d9e7f0-…", "started_at": "2026-12-30T08:00:00.1…Z"}
   ]
   ```
 
-  `params` are the command's parameters as received, which tell two commands of the same name apart. `command_id` matches an entry to its live data (§12) and its response. An entry is put with every state from just before the driver call until the result is stored. `running` is absent when nothing has started. An entry stays in the `offline` state when a graceful shutdown could not store that command's result. `offline` carries the active `run_id`. Both exist for the next process of the same edge (§7, §9.2 rows 0b, 0c, 5); clients MUST NOT require them.
+  `params` are the command's parameters as received, which tell two commands of the same name apart. `command_id` matches an entry to its live data (§12) and its response. `started_at` is when the edge started the command (§8.4). An entry is put with every state from just before the driver call until the result is stored. `running` is absent when nothing has started. An entry stays in the `offline` state when a graceful shutdown could not store that command's result. `offline` carries the active `run_id`. Both exist for the next process of the same edge (§7, §9.2 rows 0b, 0c, 5); clients MUST NOT require them.
 - The edge MUST put state at each of these points:
   - startup: `idle`;
   - queued command start: `busy` + run;
@@ -717,7 +717,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-15 | §8.1, §8.4: **Breaking:** `header.command_id` is required on queued commands. The edge refuses one without it, and clients no longer match responses by run, step and name. | Unreleased |
 | E-16 | §8.6: **Breaking:** the reserved codes `MACHINE_PAUSED`, `ESTOP_NOT_SUPPORTED`, `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR` and `NO_EXECUTION` are removed. No current edge sends them. | Unreleased |
 | E-17 | §9.2 row 7, §10: the state after a queued command is put once its result is stored. The reference put it before, so a finished command stayed in `running` until the next state change. A queued lifecycle hook now also puts `error`, like every other failed command. | Unreleased |
-| E-18 | §8.4: the response to a queued command contains `started_at`, the time the driver was called. §8.1: defines `step_number` as the order of sending. | Unreleased |
+| E-18 | §8.4: the response to a queued command contains `started_at`, the time the edge started the command. §10: so does each `running` entry. §8.1: defines `step_number` as the order of sending. | Unreleased |
 
 ---
 
