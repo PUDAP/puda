@@ -2,7 +2,7 @@
 
 ## Protocol Structure
 
-A single protocol can contain commands for **multiple machines**. Each command specifies its own `machine_id`. Step numbers are sequential execution groups across all commands. If commands are meant to be executed in parallel, use the same `step_number`; however, `machine_id` cannot be repeated within the same parallel command group.
+A single protocol can contain commands for **multiple machines**. Each command specifies its own `machine_id`. Step numbers are sequential execution groups across all commands. If commands are meant to be executed in parallel, use the same `step_number`. A `machine_id` can be repeated within that group only if all its commands in the group are marked `concurrent` in the catalog, for example measurements on different channels of one instrument.
 
 Top-level fields:
 - `project_id`: UUID from **project.md** in the project root

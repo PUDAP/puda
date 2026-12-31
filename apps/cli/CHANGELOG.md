@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- A protocol step can use one machine several times if all those commands are `concurrent` in its catalog; they then run at the same time. ([#102](https://github.com/PUDAP/puda/pull/102))
+
 ### Changed
 
 - `puda run watch --human` shows every running command with its parameters. It reads the `running` array of edges on Python SDK 0.2.0rc6 or later. ([#100](https://github.com/PUDAP/puda/pull/100))

@@ -25,6 +25,9 @@ Unused catalog entries are ignored, so an unrelated signature cannot fail
 validation. Unannotated parameters, *args, and **kwargs are accepted without
 a type check.
 
+A step may send several commands to one machine only if its catalog marks all
+of them concurrent. The driver still refuses commands that conflict.
+
 wait is a CLI builtin: it is not looked up in a machine catalog and does not
 require machine_id. params.seconds must be a number >= 0.
 
@@ -77,6 +80,7 @@ type parsedMachineParam struct {
 type parsedMachineCommand struct {
 	Description string
 	Safety      *puda.CommandSafety
+	Concurrent  bool
 	Params      map[string]parsedMachineParam
 	ExtraKwargs *parameterType
 }
@@ -143,6 +147,18 @@ func validateAndEnrichProtocol(protocol *puda.ProtocolFile, fetchCatalog func(st
 		}
 	}
 
+	// How many commands each step sends to each machine.
+	type stepMachine struct {
+		step      int
+		machineID string
+	}
+	sentTogether := make(map[stepMachine]int)
+	for _, command := range protocol.Commands {
+		if !puda.IsWaitCommand(command) {
+			sentTogether[stepMachine{command.StepNumber, command.MachineID}]++
+		}
+	}
+
 	liveErrors := make([]puda.ValidationError, 0)
 	enrichedCommands := make([]validatedProtocolCommand, 0, len(protocol.Commands))
 	confirmationCount := 0
@@ -186,6 +202,10 @@ func validateAndEnrichProtocol(protocol *puda.ProtocolFile, fetchCatalog func(st
 			continue
 		}
 		commandErrors := validateCommandParams(index, command, parsed)
+		if !parsed.Concurrent && sentTogether[stepMachine{command.StepNumber, command.MachineID}] > 1 {
+			commandErrors = append(commandErrors, puda.ValidationError{CommandIndex: index, Field: "step_number", Message: fmt.Sprintf(
+				"step %d sends several commands to %s, but %q is not concurrent; give it its own step_number", command.StepNumber, command.MachineID, command.Name)})
+		}
 		liveErrors = append(liveErrors, commandErrors...)
 		if len(commandErrors) > 0 {
 			continue
@@ -340,7 +360,7 @@ func parseMachineCommand(entry pudanats.MachineCommand) (parsedMachineCommand, e
 	if err != nil {
 		return parsedMachineCommand{}, err
 	}
-	parsed := parsedMachineCommand{Params: make(map[string]parsedMachineParam)}
+	parsed := parsedMachineCommand{Concurrent: entry.Concurrent, Params: make(map[string]parsedMachineParam)}
 	if entry.Doc != nil {
 		parsed.Description = *entry.Doc
 	}

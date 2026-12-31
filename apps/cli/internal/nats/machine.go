@@ -66,7 +66,10 @@ type MachineCommand struct {
 	Doc       *string               `json:"doc"`
 	Safety    *MachineCommandSafety `json:"safety"`
 	// Data describes what the command produces. Nil without @data.
-	Data          *MachineCommandData         `json:"data,omitempty"`
+	Data *MachineCommandData `json:"data,omitempty"`
+	// Concurrent is true if the command may run at the same time as other
+	// concurrent commands of the machine (§8.7).
+	Concurrent    bool                        `json:"concurrent,omitempty"`
 	Parameters    map[string]CatalogParameter `json:"parameters,omitempty"`
 	DocPresent    bool                        `json:"-"`
 	SafetyPresent bool                        `json:"-"`

@@ -105,7 +105,7 @@ class StopDuringBusyPutTests(unittest.IsolatedAsyncioTestCase):
         await processor.run_manager.start_run("run-1")
 
         async def put(payload: dict) -> None:
-            if payload["state"] == MachineState.BUSY and processor._running["stopped_by"] is None:
+            if payload["state"] == MachineState.BUSY and processor._running[0]["stopped_by"] is None:
                 verb = ImmediateCommand.ESTOP if stop == "estop" else ImmediateCommand.END
                 params = {"abort": True} if stop == "abort" else None
                 await processor._dispatch_immediate(
@@ -113,8 +113,9 @@ class StopDuringBusyPutTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         client.publish_state = put  # type: ignore[method-assign]
-        processor._running = {"name": "move", "params": {}, "step_number": 1, "run_id": "run-1", "command_id": "id-1",
-                              "started": 0.0, "stopped_by": None}
+        processor._running = [{"name": "move", "params": {}, "step_number": 1, "run_id": "run-1", "command_id": "id-1",
+                              "concurrent": False,
+                               "started": 0.0, "stopped_by": None, "returned": False}]
         response = await runner._handle_execute(_message("move"))
         return driver, response
 

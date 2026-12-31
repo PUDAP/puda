@@ -15,7 +15,8 @@ Command coverage of ``Driver``:
 - no safety: readbacks and primitive round-trips
 - safety, ``confirm=False``: ``set_heater``
 - safety, ``confirm=True``: ``move_to``
-- data: ``get_position`` (also a telemetry stream), ``record`` (live on ``ch{channel}``)
+- data: ``get_position`` (also a telemetry stream), ``record`` (live on ``ch{channel}``,
+  concurrent)
 - slow: ``hold`` (stopped by estop and abort), ``stuck`` (ignores both, like
   a hung hardware call), ``wait`` (plain sleep)
 - errors: ``fail``
@@ -48,6 +49,8 @@ class Driver:
         self._heater_celsius = 0.0
         self._last_error: str | None = None
         self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._recording: set[int] = set()
 
     def _simulate_work(self) -> None:
         if self._command_delay:
@@ -90,7 +93,7 @@ class Driver:
         """
         return dict(self._position)
 
-    @command
+    @command(concurrent=True)
     @data(
         summary="Simulated voltage (V) vs time (s).",
         format="json",
@@ -100,7 +103,7 @@ class Driver:
     )
     def record(self, channel: int, points: int, interval: float = 0.05) -> dict:
         """
-        Record simulated points and publish each one live.
+        Record simulated points and publish each one live. Channels can record at the same time.
 
         Args:
             channel: Channel number, which also names the stream
@@ -108,13 +111,29 @@ class Driver:
             interval: Seconds between points
 
         Returns:
-            dict: rows, every [time, voltage] point
+            dict: rows, every [time, voltage] point until estop or abort
+
+        Raises:
+            RuntimeError: The channel is already recording
         """
+        with self._lock:
+            if channel in self._recording:
+                raise RuntimeError(f"channel {channel} is already recording")
+            if not self._recording:
+                self._stop.clear()
+            self._recording.add(channel)
+        logger.info("EXEC record ch%s", channel)
         rows = []
-        for index in range(points):
-            rows.append([round(index * interval, 6), index / 10])
-            publish_stream(f"ch{channel}", {"rows": rows[-1:]})
-            time.sleep(interval)
+        try:
+            for index in range(points):
+                rows.append([round(index * interval, 6), index / 10])
+                publish_stream(f"ch{channel}", {"rows": rows[-1:]})
+                if self._stop.wait(interval):
+                    break
+        finally:
+            with self._lock:
+                self._recording.discard(channel)
+            logger.info("DONE record ch%s", channel)
         return {"rows": rows}
 
     @command

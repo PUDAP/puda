@@ -11,15 +11,25 @@ judge compatibility by that, not by package versions.
 
 ## [Unreleased]
 
+### Added
+
+- `@command(concurrent=True)`: the command can run at the same time as other concurrent commands of the same run, for example on two channels of one instrument. Each runs in its own thread, and the driver must refuse commands that conflict. Every other command still has the machine to itself. If one fails, the run ends and the others finish and keep their data (E-14). ([#102](https://github.com/PUDAP/puda/pull/102))
+
+### Fixed
+
+- A finished command stayed in the machine state's `running` until the next state change, for example after `end --abort` (E-17). ([#102](https://github.com/PUDAP/puda/pull/102))
+- After a reconnect while a command ran, the state read `idle`. ([#102](https://github.com/PUDAP/puda/pull/102))
+
 ### Changed
 
-- **Breaking:** `running` in the machine state, and `data.running` and `data.aborted` of `end`, are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. This prepares for concurrent commands (E-14); one command still runs at a time. ([#100](https://github.com/PUDAP/puda/pull/100))
+- **Breaking:** `running` in the machine state, and `data.running` and `data.aborted` of `end`, are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. (E-14). ([#100](https://github.com/PUDAP/puda/pull/100))
 - **Breaking:** queued commands must have a `header.command_id`; the edge refuses one without it. `CommandService` has sent it since 0.1.0rc3 (E-15). ([#100](https://github.com/PUDAP/puda/pull/100))
 
 ### Removed
 
 - **Breaking:** matching a response without `command_id` by run, step and command name. `ResponseHandler.register_pending` takes only the command ID. ([#100](https://github.com/PUDAP/puda/pull/100))
 - **Breaking:** the `CommandResponseCode` members no edge sends: `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `NO_EXECUTION`, `CANCEL_ERROR`, `MACHINE_PAUSED` and `ESTOP_NOT_SUPPORTED`. ([#101](https://github.com/PUDAP/puda/pull/101))
+- **Breaking:** `ExecutionState`. `EdgeRunner` and `CommandProcessor` track running commands themselves. ([#102](https://github.com/PUDAP/puda/pull/102))
 
 ## [0.2.0rc5] - 2026-12-30
 

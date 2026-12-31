@@ -35,6 +35,7 @@ from .tlm_stream import validate_tlm_stream_name
 logger = logging.getLogger(__name__)
 
 _COMMAND_ATTR = "__puda_command__"
+_CONCURRENT_ATTR = "__puda_concurrent__"
 _HOOK_ATTR = "__puda_hook__"
 _SAFETY_ATTR = "__puda_safety__"
 _DATA_ATTR = "__puda_data__"
@@ -106,14 +107,26 @@ class CommandData:
         }
 
 
-def command(func: F) -> F:
+def command(func: F | None = None, *, concurrent: bool = False) -> F | Callable[[F], F]:
     """Mark a driver method as a remotely callable PUDA command.
 
     The method must raise an exception to indicate failure. Returning
     ``False`` is treated as success and serialized as ``{"result": false}``.
+
+    ``@command(concurrent=True)`` lets the command run at the same time as other
+    concurrent commands of the same run, for example on two channels of one
+    instrument. Each then runs in its own thread, so the driver must be safe for
+    that, must raise when two commands conflict (such as two on one channel),
+    and ``estop`` and ``abort`` must stop all of them. Other commands always
+    have the machine to themselves.
     """
-    setattr(func, _COMMAND_ATTR, True)
-    return func
+
+    def decorator(func: F) -> F:
+        setattr(func, _COMMAND_ATTR, True)
+        setattr(func, _CONCURRENT_ATTR, concurrent)
+        return func
+
+    return decorator if func is None else decorator(func)
 
 
 def hook(func: F) -> F:
@@ -247,6 +260,16 @@ def iter_command_methods(driver: Any) -> list[tuple[str, Any]]:
     ]
 
 
+def is_concurrent(func: Any) -> bool:
+    """Return True if *func* was decorated with ``@command(concurrent=True)``."""
+    return bool(getattr(inspect.unwrap(func), _CONCURRENT_ATTR, False))
+
+
+def concurrent_command_names(driver: Any) -> frozenset[str]:
+    """Return the names of the concurrent commands on *driver*."""
+    return frozenset(name for name, func in iter_command_methods(driver) if is_concurrent(func))
+
+
 def resolve_command_names(driver: Any) -> frozenset[str]:
     """Return the names of ``@command`` methods on *driver*."""
     return frozenset(name for name, _ in iter_command_methods(driver))
@@ -343,6 +366,8 @@ def build_command_catalog(driver: Any) -> tuple[str, list[dict[str, Any]]]:
         lines.append(f"{name}{signature}")
         for line in summary:
             lines.append(f"    {line}")
+        if is_concurrent(func):
+            lines.append("    concurrent: can run at the same time as other concurrent commands")
         if meta:
             lines.extend(meta.format_lines())
         if body:
@@ -358,6 +383,7 @@ def build_command_catalog(driver: Any) -> tuple[str, list[dict[str, Any]]]:
                 "doc": doc,
                 "safety": meta.to_dict() if meta else None,
                 "data": data_meta.to_dict() if data_meta else None,
+                "concurrent": is_concurrent(func),
             }
         )
     return "\n".join(lines), catalog

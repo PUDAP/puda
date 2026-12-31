@@ -299,7 +299,7 @@ The edge MUST evaluate these checks in the order of the table: 0a, 1, 0c, 0b, 2,
 | 4 | `run_id` is `null` | `+ACK` | `EXECUTION_ERROR` "Command requires run_id" | — | — |
 | 5 | `run_id` is not the active run | `+ACK` | the first that applies: `COMMAND_CANCELLED` "Skipped: run <run_id> was active when the edge restarted; this command was not run. Send start to begin a new run" (the previous state's `run_id`, or the `run_id` of an entry in its `running`, §7); `RUN_ID_MISMATCH` "Run <run_id> ended: <reason>. This command was not run; send start to begin a new run" (a run this edge ended; reasons below); `RUN_ID_MISMATCH` "No active run: run <run_id> was never started on this edge, or the edge restarted since. This command was not run; send start first" (no run is active) | — | — |
 | 6 | Another run is active, and neither of row 5's first two messages applies | `+ACK` | `RUN_ID_MISMATCH` "Run ID mismatch: run <active> is active, got <run_id>. This command was not run" | — | — |
-| 7 | Command is a lifecycle hook (§11.2) | `+TERM` | `EXECUTION_ERROR` naming the CLI action (§8.5) | cleared | — |
+| 7 | Command is a lifecycle hook (§11.2) | `+TERM` | `EXECUTION_ERROR` naming the CLI action (§8.5) | cleared | `busy` → `error` |
 | 8 | Name not dispatchable | `+TERM` | `UNKNOWN_COMMAND` | cleared | `busy` → `error` |
 | 9 | Handler raises | `+TERM` | `EXECUTION_ERROR` | cleared | `busy` → `error` |
 | 10 | Stopped by `estop` or `end` with `abort`, answered when the driver call returns | `+TERM` | `COMMAND_CANCELLED` "Stopped by estop" / "Stopped by end --abort" (`data` is the handler's result) | cleared | `estopped`, or `idle` + `null` after abort |
@@ -417,7 +417,7 @@ The value is published to KV `MACHINE_STATE`, key `<id>` ([schema](v1.0/schemas/
 - The edge MUST put state at each of these points:
   - startup: `idle`;
   - queued command start: `busy` + run;
-  - queued command finish: `idle` + run, or `error` + run. While others still run (§8.7) it is `busy`; after the last one it is `error` if any of them failed;
+  - queued command finish: `idle` + run, or `error` + run, once the result is stored, so `running` no longer lists the command. While others still run (§8.7) it is `busy` + active run (`null` after a failure ended it); after the last one it is `error` if any of them failed;
   - `start`: `idle` + run;
   - `end`: `idle` + `null`;
   - `pause`: `paused` + active run;
@@ -713,6 +713,7 @@ These fix contradictions in the 1.0 text, and places where the reference disagre
 | E-14 | §8.7: commands marked `concurrent` in the catalog can run at the same time in one run. Without one, queued commands still run one at a time. Adds the optional catalog field `concurrent`. **Breaking:** `running` (state §10, `end` refusal) and `aborted` (§9.8) are arrays with one entry per command instead of a single command. Each entry has the command's `params` and `command_id`; `stream_seq` is gone. | Unreleased |
 | E-15 | §8.1, §8.4: **Breaking:** `header.command_id` is required on queued commands. The edge refuses one without it, and clients no longer match responses by run, step and name. | Unreleased |
 | E-16 | §8.6: **Breaking:** the reserved codes `MACHINE_PAUSED`, `ESTOP_NOT_SUPPORTED`, `JSON_DECODE_ERROR`, `PAUSE_ERROR`, `RESUME_ERROR`, `CANCEL_ERROR` and `NO_EXECUTION` are removed. No current edge sends them. | Unreleased |
+| E-17 | §9.2 row 7, §10: the state after a queued command is put once its result is stored. The reference put it before, so a finished command stayed in `running` until the next state change. A queued lifecycle hook now also puts `error`, like every other failed command. | Unreleased |
 
 ---
 

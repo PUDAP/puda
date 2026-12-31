@@ -246,10 +246,10 @@ def test_sdk_state_put_matches_spec():
 
     async def publish():
         client.kv_state = KV()
-        client.commands._running = {"run_id": "r", "step_number": 3, "name": "home", "params": {"axis": "x"}, "command_id": "id-5",
-                                    "started": 0.0, "stopped_by": None}
+        client.commands._running = [{"run_id": "r", "step_number": 3, "name": "home", "params": {"axis": "x"}, "command_id": "id-5",
+                                    "started": 0.0, "stopped_by": None}]
         await client.publish_state({"state": "busy", "run_id": "r"})
-        client.commands._running = None
+        client.commands._running = []
         await client.publish_state({"state": "idle", "run_id": None})
 
     asyncio.run(publish())
